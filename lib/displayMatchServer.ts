@@ -203,14 +203,13 @@ export async function loadMatchDisplay(
       }
     }
   }
-  const standings = roundDone
-    ? tournamentRanking(
-        ps,
-        rs.map((r) => ({ id: String(r.id), format: r.format })),
-        mRes.data,
-        mpRes.data.map((x) => ({ match_id: x.match_id, player_id: x.player_id, position: x.position }))
-      )
-    : [];
+  // 📟 Live-Tabelle immer (Nutzer 2026-11-28: auch, wenn nur das Match an diesem Flipper fertig ist)
+  const standings = tournamentRanking(
+      ps,
+      rs.map((r) => ({ id: String(r.id), format: r.format })),
+      mRes.data,
+      mpRes.data.map((x) => ({ match_id: x.match_id, player_id: x.player_id, position: x.position }))
+    );
 
   return { hasRounds: true, roundNo, match, roundDone, roundWinners, standings, tournamentBest, events };
 }

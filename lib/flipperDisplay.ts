@@ -214,6 +214,23 @@ export function matchDisplay(input: MatchDisplayInput): DisplayOutput & { slides
     };
   }
   const m = input.match;
+  const flipperName = displayText(input.flipper) || "FLIPPER";
+  // 📟 Wechsel (Nutzer 2026-11-28), je 10 s: Sieger an diesem Flipper / Live-Tabelle (läuft ganz durch)
+  const resultCycle = (round: number): DisplayCycleBlock[] => {
+    const out: DisplayCycleBlock[] = [];
+    if (m?.finished && m.winner) {
+      out.push({ lines: [`SIEGER AUF ${flipperName}`, `RUNDE ${round}`, m.winner.name], lineColors: [YELLOW, ORANGE, GOLD], sec: 10 });
+    }
+    if (input.standings.length) {
+      out.push({
+        lines: ["LIVE TABELLE", `NACH RUNDE ${round}`, input.standings.map((e) => `${e.place}. ${e.name} ${e.points}`).join(" - ")],
+        lineColors: [ORANGE, WHITE, BLUE],
+        sec: 10,
+        waitScroll: true,
+      });
+    }
+    return out;
+  };
   // Runde komplett fertig: alle Sieger der Runde, dann Tabelle Top 3 (Wechselanzeige mit Rahmen)
   if (input.roundDone && input.standings.length) {
     const slides: DisplaySlide[] = [];
@@ -228,14 +245,21 @@ export function matchDisplay(input: MatchDisplayInput): DisplayOutput & { slides
       lines: top3.map((e) => `${e.place}. ${e.name} ${e.points}`),
       lineColors: top3.map((e) => PLACE_COLOR[e.place] ?? WHITE),
     });
-    return { mode: "slides", top: slides[0].top, bottom: slides[0].bottom, topColor: ORANGE, bottomColor: BLUE, slides };
+    const cyc = resultCycle(input.roundNo);
+    return {
+      mode: "slides",
+      top: slides[0].top,
+      bottom: slides[0].bottom,
+      topColor: ORANGE,
+      bottomColor: BLUE,
+      slides,
+      ...(cyc.length ? { cycle: cyc } : {}),
+    };
   }
   // Runde erzeugt, Match hier noch ohne Plätze: oben fest "RUNDE 3", unten läuft die Paarung
   if (m && !m.finished) {
-    // 📟 dreizeilig ab 3 Spielern: 3 → je Zeile ein Name, 4 → "RUNDE 3" + zwei Paare
-    const p = m.players;
-    const lines =
-      p.length === 3 ? p.slice() : p.length >= 4 ? [`RUNDE ${m.round}`, `${p[0]} - ${p[1]}`, p.slice(2).join(" - ")] : undefined;
+    // 📟 dreizeilig (Nutzer 2026-11-28): Flippername / RUNDE x / alle Spieler (läuft, wenn zu lang)
+    const lines = [flipperName, `RUNDE ${m.round}`, m.players.join(" - ")];
     return {
       mode: "mplay",
       top: `RUNDE ${m.round}`,
@@ -244,7 +268,8 @@ export function matchDisplay(input: MatchDisplayInput): DisplayOutput & { slides
       bottomColor: GREEN,
       topStatic: true,
       bottomScroll: true,
-      ...(lines ? { lines, lineColors: p.length === 3 ? [GREEN, GREEN, GREEN] : [ORANGE, GREEN, GREEN] } : {}),
+      lines,
+      lineColors: [ORANGE, WHITE, GREEN],
     };
   }
   // Match hier fertig (andere spielen noch): Sieger (Scores stehen nicht im Fokus)
@@ -257,6 +282,7 @@ export function matchDisplay(input: MatchDisplayInput): DisplayOutput & { slides
       bottomColor: YELLOW,
       topStatic: true,
       bottomScroll: true,
+      cycle: resultCycle(m.round),
     };
   }
   // Flipper diese Runde frei → Turnier-Highscore (sonst Allzeit)
@@ -334,7 +360,18 @@ export type DisplayOutput = {
   timerLine?: boolean;
 };
 
-export type DisplayCycleBlock = { lines: string[]; lineColors: number[] } | { mascot: true };
+export type DisplayCycleBlock =
+  | {
+      lines: string[];
+      lineColors: number[];
+      /** so lange stehen lassen (Sekunden; Standard am Gerät 20) */
+      sec?: number;
+      /** erst weiter, wenn jede zu lange Zeile einmal ganz durchgelaufen ist */
+      waitScroll?: boolean;
+      /** mit Lauflicht-Rahmen */
+      frame?: boolean;
+    }
+  | { mascot: true };
 
 /** 📟 drei Zeilen: Titel / Name / Score */
 function threeLines(title: string, name: string, score: string, titleColor: number): { lines: string[]; lineColors: number[] } {
