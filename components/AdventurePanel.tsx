@@ -9,6 +9,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import AdventureMapView from "@/components/AdventureMapView";
+import AdventureHeroCard from "@/components/AdventureHeroCard";
+import AdventureShop from "@/components/AdventureShop";
+import AdventureCalc from "@/components/AdventureCalc";
+import BotPreviewLine from "@/components/BotPreviewLine";
+import { gearDef, potionDef, spellDef } from "@/lib/adventureItems";
 import {
   ADV_BOT_KINDS,
   advItem,
@@ -70,6 +75,8 @@ export default function AdventurePanel({
   const [toast, setToast] = useState<string | null>(null);
   // 🚶 Held läuft gerade (Animation auf der Karte) → Knöpfe kurz sperren
   const [walking, setWalking] = useState(false);
+  // 🦸 Heldenkarte auf-/zuklappen
+  const [showHero, setShowHero] = useState(false);
   const stateKey = String(data?.tournament?.adventure_updated_at ?? "");
 
   async function loadRun() {
@@ -225,6 +232,14 @@ export default function AdventurePanel({
         </div>
         <div className="text-lg font-bold tabular-nums text-amber-700">💰 {w.gold}</div>
         <div className="text-sm text-neutral-600">🏆 {w.wins} Siege</div>
+        <button
+          type="button"
+          onClick={() => setShowHero((v) => !v)}
+          className={"rounded-full border px-3 py-1 text-sm font-semibold " + (showHero ? "border-indigo-300 bg-indigo-100 text-indigo-900" : "bg-white")}
+          title="Ausrüstung, Tränke und Boni"
+        >
+          🎒 Held {w.potions.length ? `· 🧪${w.potions.length}` : ""}
+        </button>
         {w.items.length ? (
           <div className="flex flex-wrap gap-1">
             {w.items.map((k) => {
@@ -258,6 +273,11 @@ export default function AdventurePanel({
 
       {toast ? <div className="rounded-xl bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow">{toast}</div> : null}
 
+      {showHero ? <AdventureHeroCard world={w} disabled={off} fightRunning={!!fight} onAction={(a, k) => act(a, k)} /> : null}
+
+      {/* 🧮 Rechnung des letzten Kampfs (bis der nächste beginnt) */}
+      {st.lastCalc && !fight ? <AdventureCalc calc={st.lastCalc} /> : null}
+
       {finished ? (
         <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-center text-lg font-bold text-amber-900">
           🎉 Kapitel geschafft! {run.hero?.name} hat {run.map.name} bezwungen.
@@ -290,6 +310,40 @@ export default function AdventurePanel({
             <button type="button" className="ml-auto rounded-lg bg-white px-2 py-1 text-xs font-semibold shadow-sm hover:bg-neutral-50" onClick={onJumpToMatches}>
               ⬇ zum Match
             </button>
+          ) : null}
+          {/* 🧪 Tränke + 🔮 Zauber in diesem Kampf */}
+          {(fight.potions ?? []).length || fight.spell ? (
+            <div className="flex w-full flex-wrap gap-1 text-xs">
+              {(fight.potions ?? []).map((k, i) => (
+                <span key={i} className="rounded-full bg-emerald-100 px-2 py-0.5 text-emerald-800">
+                  {potionDef(k)?.icon} {potionDef(k)?.name}
+                </span>
+              ))}
+              {fight.spell ? (
+                <span className={"rounded-full px-2 py-0.5 " + (fight.spellBlocked ? "bg-neutral-100 text-neutral-500 line-through" : "bg-purple-100 text-purple-800")}>
+                  🔮 {spellDef(fight.spell)?.icon} {spellDef(fight.spell)?.name}
+                  {fight.spellBlocked ? " (🧿 abgewehrt)" : ""}
+                </span>
+              ) : null}
+              {(fight.potions ?? []).includes("glueckstrank") && !fight.rerolled ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => act("reroll")}
+                  className="rounded-full bg-amber-500 px-2 py-0.5 font-bold text-white disabled:opacity-40"
+                  title="Nur bevor ein Score eingetragen ist"
+                >
+                  🎲 Flipper neu auslosen
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+          {/* 👁️ Seherauge: was würfelt der Gegner an diesem Flipper? */}
+          {gearDef(w.equip.amulet)?.effect === "seer" && fight.botPlayerId && fight.code === code ? (
+            <div className="w-full">
+              <span className="text-xs font-semibold text-purple-800">👁️ Seherauge:</span>{" "}
+              <BotPreviewLine code={code} matchId={fight.matchId} playerId={String(fight.botPlayerId)} machineName={fight.machineName} />
+            </div>
           ) : null}
         </div>
       ) : null}
@@ -340,9 +394,22 @@ export default function AdventurePanel({
                   ❤️ Rasten: {sel.healHearts >= 99 ? "alle Herzen" : `${sel.healHearts} Herz`} für {sel.healCost ? `${sel.healCost} Gold` : "gratis"}
                 </div>
               ) : null}
-              {sel.type === "shop" || sel.type === "event" ? (
-                <div className="text-xs text-neutral-500">{sel.type === "shop" ? "🛒 Händler kommt in der nächsten Etappe." : "✨ Ereignisse kommen später."}</div>
-              ) : null}
+              {sel.type === "event" ? <div className="text-xs text-neutral-500">✨ Ereignisse kommen später.</div> : null}
+              {sel.shop !== "none" && !isHere ? <div className="text-xs text-amber-800">🛒 Hier gibt es einen Händler.</div> : null}
+              {isHere ? <AdventureShop map={map} world={w} disabled={off || !!fight} onBuy={(k) => act("buy", k)} /> : null}
+              {/* 🔮 angekündigter Gegner-Zauber */}
+              {isHere && enemy && !fight && w.encounter?.spell
+                ? (() => {
+                    const sp = spellDef(w.encounter?.spell);
+                    const ward = gearDef(w.equip.amulet)?.effect === "ward";
+                    return sp ? (
+                      <div className="rounded-lg border border-purple-200 bg-purple-50 px-2 py-1.5 text-sm text-purple-900">
+                        🔮 <b>{enemy.enemy.name}</b> murmelt einen Zauber … <b>{sp.icon} {sp.name}!</b>{" "}
+                        <span className="text-xs">{ward ? "🧿 Dein Bannring wehrt ihn ab." : sp.hint}</span>
+                      </div>
+                    ) : null;
+                  })()
+                : null}
               {sel.enemies.length ? (
                 <div className="space-y-1">
                   <div className="text-xs text-neutral-600">
@@ -387,6 +454,11 @@ export default function AdventurePanel({
                   >
                     ⚔️ Kämpfen gegen {enemy.enemy.name}
                   </button>
+                ) : null}
+                {isHere && enemy && !fight && w.prep.length ? (
+                  <span className="self-center text-xs text-emerald-700">
+                    🧪 bereit: {w.prep.map((k) => potionDef(k)?.name ?? k).join(", ")}
+                  </span>
                 ) : null}
                 {isHere && sel.healHearts > 0 && !fight ? (
                   <button

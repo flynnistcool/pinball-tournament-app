@@ -6,7 +6,23 @@
 //
 // Etappe 1 (Bauplan Schritte 2–6): Karte, Nebel, Bewegung, Kämpfe (auch mehrere Gegner hintereinander),
 // ❤️ Herzen, 💰 Gold, ⭐ Erfahrung/Stufe/Titel, 🗝️ Schlüssel-Gegenstände, 💾 Speicherpunkte, 💀 Game Over.
-// Später: Händler, Ausrüstung/Zauber, Weg-Ereignisse, Gruppe, TV-Karte …
+// Schritt 7: 🏪 Händler, 🎒 Ausrüstung/Tränke, 🔮 Gegner-Zauber, Bonus-Rechnung (±30 %, Statistik bleibt echt).
+// Später: Zauber/Fähigkeiten des Helden, Weg-Ereignisse, Gruppe, TV-Karte …
+
+import {
+  ADV_BONUS_CAP,
+  POTION_SLOTS,
+  RARITY_ICON,
+  gearDef,
+  gearValue,
+  itemPrice,
+  potionDef,
+  rollLoot,
+  shopOffer,
+  spellDef,
+  type AdvShopSize,
+  type AdvSpellKey,
+} from "@/lib/adventureItems";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Karte
@@ -22,7 +38,17 @@ export const ADV_BOT_KINDS: { kind: AdvBotKind; icon: string; label: string }[] 
   { kind: "champion", icon: "👑", label: "Champion" },
 ];
 
-export type AdvEnemy = { name: string; icon: string; kind: AdvBotKind; elo: number };
+export type AdvEnemy = {
+  name: string;
+  icon: string;
+  kind: AdvBotKind;
+  elo: number;
+  /** 🔮 Zauber dieses Gegners (lib/adventureItems ADV_SPELLS) und wie oft er ihn wirkt (0–100 %) */
+  spell?: AdvSpellKey | null;
+  spellChance?: number;
+  /** 🎁 Beute-Chance in % (leer = Standard: normal 10, stark 25, Boss 100) */
+  lootChance?: number | null;
+};
 
 /** Spielweise eines Kampfs (Nutzer 2026-11-28: je Ort einstellbar; Zufallskämpfe später 40/40/20) */
 export type AdvStyle = "matchplay" | "rotation" | "timeplay";
@@ -44,7 +70,7 @@ export const ADV_PLACE_TYPES: { type: AdvPlaceType; icon: string; label: string 
   { type: "fight", icon: "⚔️", label: "Kampf" },
   { type: "boss", icon: "💀", label: "Boss" },
   { type: "save", icon: "💾", label: "Speicherpunkt" },
-  { type: "shop", icon: "🛒", label: "Händler (kommt später)" },
+  { type: "shop", icon: "🛒", label: "Händler" },
   { type: "event", icon: "✨", label: "Ereignis (kommt später)" },
   { type: "empty", icon: "·", label: "Weg / leer" },
 ];
@@ -88,6 +114,8 @@ export type AdvPlace = {
   /** Flipper-Wahl: 1) Wunschflipper (Name) 2) Wunsch-Tags (lib/machineTags) 3) zufällig */
   wishMachine: string | null;
   wishTags: string[];
+  /** 🏪 Händler hier: kein / klein (Tränke + Einfaches) / groß (wechselndes Angebot) */
+  shop: AdvShopSize;
 };
 
 export type AdvDanger = "safe" | "normal" | "danger";
@@ -110,7 +138,7 @@ export type AdvItemDef = { key: string; icon: string; name: string; hint: string
 export const ADV_ITEMS: AdvItemDef[] = [
   { key: "bergschluessel", icon: "🗝️", name: "Bergschlüssel", hint: "öffnet das Tor am Bergpass" },
   { key: "schlosssiegel", icon: "🔮", name: "Schlosssiegel", hint: "öffnet die Tore von Schloss Schwarzstahl" },
-  { key: "ritterruestung", icon: "🛡️", name: "Ritterrüstung", hint: "wirkt ab der Ausrüstungs-Stufe (Gegner −15 %)" },
+  { key: "ritterruestung", icon: "🛡️", name: "Ritterrüstung", hint: "wird als Rüstung angelegt (Gegner −15 %)" },
   { key: "herzkristall", icon: "💎", name: "Herz-Kristall", hint: "+1 ❤️ für immer (auf dieser Karte)" },
 ];
 
@@ -159,6 +187,16 @@ export type AdvWorld = {
   items: string[];
   /** gewonnene Kämpfe insgesamt (für Voraussetzungen wie "3 Siege") */
   wins: number;
+  /** 🎒 angelegte Ausrüstung (je Platz eine) */
+  equip: { weapon: string | null; armor: string | null; amulet: string | null };
+  /** 🧪 Tränke in der Tasche (höchstens POTION_SLOTS) */
+  potions: string[];
+  /** Tränke, die für den nächsten Kampf bereitliegen */
+  prep: string[];
+  /** Besuche je Ort (Händler-Angebot wechselt je Besuch) */
+  visits: Record<string, number>;
+  /** 🔮 angekündigter Gegner-Zauber am aktuellen Ort (vor dem Kampf) */
+  encounter: { placeId: string; enemyIndex: number; spell: AdvSpellKey | null } | null;
 };
 
 export type AdvFight = {
@@ -173,6 +211,31 @@ export type AdvFight = {
   machineName: string | null;
   /** 🔄 Ausweich-Flipper (kein passender Flipper frei) */
   fallback: boolean;
+  /** 🧪 für diesen Kampf benutzte Tränke */
+  potions?: string[];
+  /** 🔮 Zauber des Gegners in diesem Kampf (spellBlocked = vom Bannring abgewehrt) */
+  spell?: AdvSpellKey | null;
+  spellBlocked?: boolean;
+  /** 🎲 Glückstrank schon benutzt (Flipper neu ausgelost) */
+  rerolled?: boolean;
+  /** Spieler-ID des Bots im Match (👁️ Seherauge zeigt seine Würfe) */
+  botPlayerId?: string | null;
+};
+
+/** 🧮 Bonus-Rechnung eines Kampfs (immer sichtbar – Statistik bleibt echt) */
+export type AdvCalcPart = { label: string; pct: number };
+export type AdvCalc = {
+  enemyName: string;
+  heroScore: number;
+  heroPct: number;
+  heroAdj: number;
+  heroParts: AdvCalcPart[];
+  enemyScore: number;
+  enemyPct: number;
+  enemyAdj: number;
+  enemyParts: AdvCalcPart[];
+  won: boolean;
+  notes: string[];
 };
 
 export type AdvLogEntry = { at: string; icon: string; text: string };
@@ -196,6 +259,8 @@ export type AdvState = {
   history: AdvHistoryEntry[];
   /** ⏪ Stand vor dem laufenden Kampf (Zurück bricht ihn ab; nach dem Verbuchen wird daraus der Schritt) */
   fightBase: AdvSnapshot | null;
+  /** 🧮 Rechnung des letzten Kampfs */
+  lastCalc: AdvCalc | null;
 };
 
 /** Spielstand ohne Verlauf (für den Verlauf selbst) */
@@ -203,7 +268,7 @@ export type AdvSnapshot = Omit<AdvState, "history" | "fightBase">;
 export type AdvHistoryEntry = {
   /** Zählerstand VOR diesem Schritt */
   step: number;
-  kind: "move" | "heal" | "endEvening" | "fight";
+  kind: "move" | "heal" | "endEvening" | "fight" | "buy" | "potion";
   snap: AdvSnapshot;
   /** nur Kampf: Turnier + Match, die beim Zurückgehen gelöscht werden, und die verbuchte Erfahrung */
   code?: string;
@@ -228,6 +293,11 @@ function cloneWorld(w: AdvWorld): AdvWorld {
     defeated: { ...w.defeated },
     cleared: [...w.cleared],
     items: [...w.items],
+    equip: { ...w.equip },
+    potions: [...w.potions],
+    prep: [...w.prep],
+    visits: { ...w.visits },
+    encounter: w.encounter ? { ...w.encounter } : null,
   };
 }
 
@@ -251,6 +321,11 @@ export function initialState(map: AdvMapData, now = new Date()): AdvState {
     cleared: [],
     items: [],
     wins: 0,
+    equip: { weapon: null, armor: null, amulet: null },
+    potions: [],
+    prep: [],
+    visits: start ? { [start.id]: 1 } : {},
+    encounter: null,
   };
   return withLog(
     {
@@ -266,6 +341,7 @@ export function initialState(map: AdvMapData, now = new Date()): AdvState {
       step: 0,
       history: [],
       fightBase: null,
+      lastCalc: null,
     },
     "🗺️",
     `Das Abenteuer beginnt in ${start?.name ?? "?"}.`,
@@ -287,6 +363,15 @@ export function parseState(raw: unknown, map: AdvMapData): AdvState {
     cleared: Array.isArray(w?.cleared) ? w!.cleared.map(String) : [],
     items: Array.isArray(w?.items) ? w!.items.map(String) : [],
     wins: Number(w?.wins ?? 0),
+    equip: {
+      weapon: w?.equip?.weapon ?? null,
+      armor: w?.equip?.armor ?? null,
+      amulet: w?.equip?.amulet ?? null,
+    },
+    potions: Array.isArray(w?.potions) ? w!.potions.map(String) : [],
+    prep: Array.isArray(w?.prep) ? w!.prep.map(String) : [],
+    visits: w?.visits && typeof w.visits === "object" ? { ...w.visits } : {},
+    encounter: w?.encounter ?? null,
   });
   const world = fixWorld(s.world);
   return {
@@ -302,6 +387,7 @@ export function parseState(raw: unknown, map: AdvMapData): AdvState {
     step: Number(s.step ?? 0),
     history: Array.isArray(s.history) ? (s.history as AdvHistoryEntry[]).slice(-HISTORY_MAX) : [],
     fightBase: (s.fightBase as AdvSnapshot | null | undefined) ?? null,
+    lastCalc: (s.lastCalc as AdvCalc | null | undefined) ?? null,
   };
 }
 
@@ -348,7 +434,7 @@ export function undoStep(
   }
   const last = st.history[st.history.length - 1];
   if (!last) return { ok: false, error: "Weiter zurück geht es nicht (Schritt 0)." };
-  const label = { move: "Weg", heal: "Rasten", endEvening: "Abend beenden", fight: "Kampf" }[last.kind];
+  const label = { move: "Weg", heal: "Rasten", endEvening: "Abend beenden", fight: "Kampf", buy: "Einkauf", potion: "Trank" }[last.kind];
   return {
     ok: true,
     state: { ...last.snap, step: last.step, history: st.history.slice(0, -1), fightBase: null },
@@ -417,8 +503,17 @@ function saveHere(st: AdvState, now: Date): AdvState {
   return { ...st, saved: cloneWorld(st.world), savedAt: now.toISOString() };
 }
 
+/** 🔮 Würfelt, ob der Gegner hier (vor dem Kampf) einen Zauber wirkt */
+export function rollEncounter(place: AdvPlace, world: AdvWorld, rnd: () => number = Math.random): AdvWorld["encounter"] {
+  const cur = currentEnemy(place, world);
+  if (!cur) return null;
+  const sp = cur.enemy.spell && spellDef(cur.enemy.spell) ? cur.enemy.spell : null;
+  const chance = Math.max(0, Math.min(100, Number(cur.enemy.spellChance ?? 0)));
+  return { placeId: place.id, enemyIndex: cur.index, spell: sp && rnd() * 100 < chance ? sp : null };
+}
+
 /** ➡️ zu einem benachbarten Ort ziehen */
-export function moveTo(map: AdvMapData, st: AdvState, target: string, now = new Date()): AdvResult {
+export function moveTo(map: AdvMapData, st: AdvState, target: string, now = new Date(), rnd: () => number = Math.random): AdvResult {
   if (st.finished) return { ok: false, error: "Das Abenteuer ist geschafft." };
   if (st.fight) return { ok: false, error: "Erst den laufenden Kampf zu Ende spielen." };
   const here = st.world.place;
@@ -435,7 +530,12 @@ export function moveTo(map: AdvMapData, st: AdvState, target: string, now = new 
   if (!world.visited.includes(target)) world.visited.push(target);
   // 🐀 Wiederkehrer: beim Betreten sind die Gegner wieder da
   if (place.repeat === "respawn") world.defeated[target] = 0;
+  world.visits[target] = (world.visits[target] ?? 0) + 1;
+  world.encounter = rollEncounter(place, world, rnd);
   let next: AdvState = withLog({ ...st, world }, place.icon || "📍", `${place.name} erreicht.`, now);
+  const sp = spellDef(world.encounter?.spell);
+  const foe = currentEnemy(place, world)?.enemy;
+  if (sp && foe) next = withLog(next, "🔮", `${foe.name} murmelt einen Zauber … ${sp.icon} ${sp.name}! (${sp.hint})`, now);
   if (place.save) {
     next = withLog(saveHere(next, now), "💾", `Gespeichert in ${place.name}.`, now);
   }
@@ -475,9 +575,35 @@ export function startFight(
   if (!place) return { ok: false, error: "Ort nicht gefunden." };
   const cur = currentEnemy(place, st.world);
   if (!cur) return { ok: false, error: "Hier wartet kein Gegner." };
+  const world = cloneWorld(st.world);
+  // 🧪 bereitgelegte Tränke werden jetzt getrunken
+  const used: string[] = [];
+  for (const k of world.prep) {
+    const i = world.potions.indexOf(k);
+    if (i >= 0) {
+      world.potions.splice(i, 1);
+      used.push(k);
+    }
+  }
+  world.prep = [];
+  // 🔮 angekündigter Zauber (sonst jetzt würfeln) – 🧿 Bannring wehrt ab
+  const enc =
+    world.encounter && world.encounter.placeId === place.id && world.encounter.enemyIndex === cur.index ? world.encounter : rollEncounter(place, world);
+  const spell = enc?.spell ?? null;
+  const ward = gearDef(world.equip.amulet)?.effect === "ward";
+  world.encounter = null;
   const next: AdvState = {
     ...st,
-    fight: { ...fight, placeId: place.id, enemyIndex: cur.index, enemyName: cur.enemy.name },
+    world,
+    fight: {
+      ...fight,
+      placeId: place.id,
+      enemyIndex: cur.index,
+      enemyName: cur.enemy.name,
+      potions: used,
+      spell,
+      spellBlocked: !!spell && ward,
+    },
   };
   return {
     ok: true,
@@ -490,7 +616,8 @@ export function resolveFight(
   map: AdvMapData,
   st: AdvState,
   r: { won: boolean; heroScore: number | null; enemyScore: number | null },
-  now = new Date()
+  now = new Date(),
+  rnd: () => number = Math.random
 ): { ok: true; state: AdvState; xp: number; finishedNow: boolean } | { ok: false; error: string } {
   const f = st.fight;
   if (!f) return { ok: false, error: "Kein laufender Kampf." };
@@ -498,11 +625,38 @@ export function resolveFight(
   const place = placeById(map, f.placeId);
   if (!place) return { ok: false, error: "Ort nicht gefunden." };
   let world = cloneWorld(st.world);
-  let next: AdvState = { ...st, fight: null, resolved: [...st.resolved, f.matchId].slice(-200) };
+  // 🧮 Bonus-Rechnung: angepasste Scores entscheiden (ohne Scores – nur Platz – zählt das echte Ergebnis)
+  const mods = fightMods(world, f.potions ?? [], f.spell ?? null, !!f.spellBlocked);
+  let won = r.won;
+  let calc: AdvCalc | null = null;
+  const notes: string[] = [];
+  if (f.spell && f.spellBlocked) notes.push(`🧿 Bannring wehrt ${spellDef(f.spell)?.name ?? "den Zauber"} ab`);
+  if (mods.banned) notes.push("🕸️ Bann: deine Tränke wirken nicht");
+  if (r.heroScore != null && r.enemyScore != null) {
+    const heroAdj = r.heroScore * (1 + mods.heroPct / 100);
+    const enemyAdj = r.enemyScore * (1 + mods.enemyPct / 100);
+    won = heroAdj > enemyAdj;
+    calc = {
+      enemyName: f.enemyName,
+      heroScore: r.heroScore,
+      heroPct: mods.heroPct,
+      heroAdj,
+      heroParts: mods.hero,
+      enemyScore: r.enemyScore,
+      enemyPct: mods.enemyPct,
+      enemyAdj,
+      enemyParts: mods.enemy,
+      won,
+      notes,
+    };
+  }
+  let next: AdvState = { ...st, fight: null, resolved: [...st.resolved, f.matchId].slice(-200), lastCalc: calc };
   let xp = 0;
   let finishedNow = false;
+  const amulet = gearDef(world.equip.amulet)?.effect ?? null;
+  const spellHit = f.spell && !f.spellBlocked ? f.spell : null;
 
-  if (r.won) {
+  if (won) {
     xp = Math.max(0, Math.round(place.rewardXp));
     world.wins += 1;
     world.defeated[place.id] = (world.defeated[place.id] ?? 0) + 1;
@@ -510,12 +664,7 @@ export function resolveFight(
     let gold = 0;
     const extras: string[] = [];
     if (place.repeat === "respawn") gold += place.rewardGold; // Wiederkehrer: Gold je Sieg
-    if (
-      r.heroScore != null &&
-      r.enemyScore != null &&
-      r.enemyScore > 0 &&
-      r.heroScore >= r.enemyScore * CLEAR_WIN_FACTOR
-    ) {
+    if (calc && calc.enemyAdj > 0 && calc.heroAdj >= calc.enemyAdj * CLEAR_WIN_FACTOR) {
       gold += CLEAR_WIN_GOLD;
       extras.push(`deutlicher Sieg +${CLEAR_WIN_GOLD}`);
     }
@@ -525,17 +674,33 @@ export function resolveFight(
         gold += place.rewardGold;
       }
       if (place.rewardItem && !world.items.includes(place.rewardItem)) {
-        world.items.push(place.rewardItem);
         const it = advItem(place.rewardItem);
+        // Story-Gegenstand (Schlüssel, Siegel …) in die Tasche
+        if (it) world.items.push(place.rewardItem);
         if (place.rewardItem === "herzkristall") {
           world.maxHearts += 1;
           world.hearts += 1;
         }
-        extras.push(`${it?.icon ?? "🎁"} ${it?.name ?? place.rewardItem}`);
+        if (it && !gearDef(place.rewardItem)) extras.push(`${it.icon} ${it.name}`);
+        // 🛡️ Ausrüstung als feste Belohnung (z. B. Ritterrüstung, Sternenklinge): anlegen, wenn besser
+        if (gearDef(place.rewardItem)) extras.push(takeFind(world, place.rewardItem));
       }
       if (place.final) finishedNow = true;
     }
+    // 🎁 Zufallsbeute (legendär nur beim Endboss)
+    const foe = place.enemies[f.enemyIndex];
+    const loot = foe
+      ? rollLoot({ elo: foe.elo, boss: place.type === "boss", finalBoss: place.final, chance: foe.lootChance }, rnd)
+      : null;
+    if (loot) extras.push(takeFind(world, loot));
+    if (amulet === "goldplus" && gold > 0) {
+      const plus = Math.round(gold * 0.25);
+      gold += plus;
+      extras.push(`🪙 Glückspfennig +${plus}`);
+    }
     world.gold += gold;
+    // nächster Gegner im Dungeon: kündigt vielleicht einen Zauber an
+    world.encounter = rollEncounter(place, world);
     next = withLog(
       { ...next, world, xpGained: st.xpGained + xp },
       "🏆",
@@ -549,10 +714,28 @@ export function resolveFight(
     return { ok: true, state: next, xp, finishedNow };
   }
 
-  // verloren: ein Herz weniger – bei 0 Game Over
-  world.hearts -= 1;
+  // verloren: ein Herz weniger (🩸 Lebensraub: zwei; 🔁 Kickback-Ring: knapp verloren → keins) – bei 0 Game Over
+  const close = calc ? calc.heroAdj >= calc.enemyAdj * 0.95 : false;
+  let lose = spellHit === "drain" ? 2 : 1;
+  const lossNotes: string[] = [];
+  if (amulet === "kickback" && close) {
+    lose = 0;
+    lossNotes.push("🔁 Kickback-Ring: knapp verloren, kein Herz weg");
+  } else if (spellHit === "drain") lossNotes.push("🩸 Lebensraub: 2 Herzen");
+  if (spellHit === "steal" && world.gold > 0) {
+    const stolen = Math.ceil(world.gold * 0.15);
+    world.gold -= stolen;
+    lossNotes.push(`💰 Diebstahl: −${stolen} Gold`);
+  }
+  world.hearts -= lose;
+  world.encounter = rollEncounter(place, world);
   if (world.hearts > 0) {
-    next = withLog({ ...next, world }, "💔", `Niederlage gegen ${f.enemyName}. Noch ${world.hearts} ❤️.`, now);
+    next = withLog(
+      { ...next, world },
+      "💔",
+      `Niederlage gegen ${f.enemyName}. Noch ${world.hearts} ❤️.${lossNotes.length ? ` ${lossNotes.join(" · ")}` : ""}`,
+      now
+    );
     return { ok: true, state: next, xp: 0, finishedNow: false };
   }
   // 💀 Game Over: zurück zum Speicherpunkt, die Hälfte des seitdem gesammelten Golds ist weg
@@ -585,6 +768,132 @@ export function endEvening(map: AdvMapData, st: AdvState, now = new Date()): Adv
       now
     ),
   };
+}
+
+/** 🎁 Fund verarbeiten: Ausrüstung anlegen, wenn besser (sonst für den halben Wert verkaufen), Trank einstecken
+ *  (Tasche voll → verkaufen). Gibt den Text für die Meldung zurück. Ändert world. */
+function takeFind(world: AdvWorld, key: string): string {
+  const g = gearDef(key);
+  const p = potionDef(key);
+  if (g) {
+    const cur = gearDef(world.equip[g.slot]);
+    const score = (x: typeof g | null) => (x ? (x.heroPct ?? 0) + (x.enemyPct ?? 0) + (x.effect ? 1 : 0) : -1);
+    if (!cur || (g.slot !== "amulet" && score(g) > score(cur)) || (g.slot === "amulet" && !cur)) {
+      world.equip[g.slot] = g.key;
+      return `🎁 ${g.icon} ${g.name} ${RARITY_ICON[g.rarity]} gefunden und angelegt`;
+    }
+    const v = Math.floor(gearValue(key) / 2);
+    world.gold += v;
+    return `🎁 ${g.icon} ${g.name} gefunden – schwächer als deins, für ${v} Gold verkauft`;
+  }
+  if (p) {
+    if (world.potions.length < POTION_SLOTS) {
+      world.potions.push(key);
+      return `🎁 ${p.icon} ${p.name} gefunden`;
+    }
+    const v = Math.floor(p.price / 2);
+    world.gold += v;
+    return `🎁 ${p.icon} ${p.name} gefunden – Tasche voll, für ${v} Gold verkauft`;
+  }
+  return "";
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 🧮 Bonus-Rechnung + 🏪 Händler + 🧪 Tränke (Schritt 7)
+
+/** Boni im Kampf: Ausrüstung, Tränke, Gegner-Zauber – je Seite höchstens ±ADV_BONUS_CAP % */
+export function fightMods(world: AdvWorld, potions: string[], spell: AdvSpellKey | null, spellBlocked: boolean) {
+  const hero: AdvCalcPart[] = [];
+  const enemy: AdvCalcPart[] = [];
+  const w = gearDef(world.equip.weapon);
+  if (w?.heroPct) hero.push({ label: `${w.icon} ${w.name}`, pct: w.heroPct });
+  const a = gearDef(world.equip.armor);
+  if (a?.enemyPct) enemy.push({ label: `${a.icon} ${a.name}`, pct: -a.enemyPct });
+  const sp = spell && !spellBlocked ? spellDef(spell) : null;
+  const banned = sp?.key === "ban";
+  if (!banned) {
+    for (const k of potions) {
+      const p = potionDef(k);
+      if (p?.heroPct) hero.push({ label: `${p.icon} ${p.name}`, pct: p.heroPct });
+      if (p?.enemyPct) enemy.push({ label: `${p.icon} ${p.name}`, pct: -p.enemyPct });
+    }
+  }
+  if (sp?.heroPct) hero.push({ label: `${sp.icon} ${sp.name}`, pct: sp.heroPct });
+  if (sp?.enemyPct) enemy.push({ label: `${sp.icon} ${sp.name}`, pct: sp.enemyPct });
+  const clamp = (x: number) => Math.max(-ADV_BONUS_CAP, Math.min(ADV_BONUS_CAP, x));
+  const sum = (l: AdvCalcPart[]) => l.reduce((t, x) => t + x.pct, 0);
+  return { hero, enemy, heroPct: clamp(sum(hero)), enemyPct: clamp(sum(enemy)), banned };
+}
+
+/** 🏪 Angebot des Händlers am aktuellen Ort (wechselt je Besuch) */
+export function shopHere(map: AdvMapData, world: AdvWorld): string[] {
+  const place = placeById(map, world.place);
+  if (!place || place.shop === "none") return [];
+  return shopOffer(place.shop, `${place.id}|${world.visits[place.id] ?? 1}`);
+}
+
+/** 💰 Kaufen: Trank in die Tasche (max. POTION_SLOTS) oder Ausrüstung anlegen (die alte geht für die Hälfte zurück) */
+export function buy(map: AdvMapData, st: AdvState, key: string, now = new Date()): AdvResult {
+  if (st.fight) return { ok: false, error: "Erst den laufenden Kampf zu Ende spielen." };
+  if (!shopHere(map, st.world).includes(key)) return { ok: false, error: "Das gibt es hier nicht." };
+  const price = itemPrice(key);
+  if (price == null) return { ok: false, error: "Nicht zu kaufen." };
+  const world = cloneWorld(st.world);
+  const pot = potionDef(key);
+  const gear = gearDef(key);
+  let refund = 0;
+  let oldName = "";
+  if (pot) {
+    if (world.potions.length >= POTION_SLOTS) return { ok: false, error: `Die Tasche ist voll (${POTION_SLOTS} Tränke).` };
+  } else if (gear) {
+    if (world.equip[gear.slot] === key) return { ok: false, error: "Hast du schon angelegt." };
+    const old = gearDef(world.equip[gear.slot]);
+    if (old) {
+      refund = Math.floor((old.price ?? 0) / 2);
+      oldName = old.name;
+    }
+  }
+  if (world.gold + refund < price) return { ok: false, error: `Zu wenig Gold (${price} nötig).` };
+  world.gold = world.gold + refund - price;
+  if (pot) world.potions.push(key);
+  else if (gear) world.equip[gear.slot] = key;
+  const name = pot ? `${pot.icon} ${pot.name}` : `${gear?.icon} ${gear?.name}`;
+  return {
+    ok: true,
+    state: withLog(
+      { ...st, world },
+      "🛒",
+      `${name} gekauft (−${price} Gold)${oldName ? ` · ${oldName} für ${refund} Gold zurückgegeben` : ""}.`,
+      now
+    ),
+  };
+}
+
+/** 🧪 Heiltrank sofort trinken */
+export function drinkNow(st: AdvState, key: string, now = new Date()): AdvResult {
+  const pot = potionDef(key);
+  if (!pot || pot.use !== "now") return { ok: false, error: "Diesen Trank legt man für den Kampf bereit." };
+  const i = st.world.potions.indexOf(key);
+  if (i < 0) return { ok: false, error: "Hast du nicht in der Tasche." };
+  if (st.world.hearts >= st.world.maxHearts) return { ok: false, error: "Du hast schon alle Herzen." };
+  const world = cloneWorld(st.world);
+  world.potions.splice(i, 1);
+  world.hearts = Math.min(world.maxHearts, world.hearts + 1);
+  return { ok: true, state: withLog({ ...st, world }, "🧪", `Heiltrank getrunken: ${world.hearts}/${world.maxHearts} ❤️.`, now) };
+}
+
+/** 🧪 Trank für den nächsten Kampf bereitlegen / wieder weglegen */
+export function togglePrep(st: AdvState, key: string): AdvResult {
+  if (st.fight) return { ok: false, error: "Der Kampf läuft schon." };
+  const pot = potionDef(key);
+  if (!pot || pot.use !== "fight") return { ok: false, error: "Diesen Trank trinkt man sofort." };
+  const world = cloneWorld(st.world);
+  const have = world.potions.filter((x) => x === key).length;
+  const ready = world.prep.filter((x) => x === key).length;
+  if (ready > 0) world.prep.splice(world.prep.indexOf(key), 1);
+  else if (have > ready) world.prep.push(key);
+  else return { ok: false, error: "Hast du nicht in der Tasche." };
+  return { ok: true, state: { ...st, world } };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -656,6 +965,9 @@ export function normalizeMap(raw: unknown): { ok: true; data: AdvMapData } | { o
         icon: str(e.icon, "👹") || "👹",
         kind: ADV_BOT_KINDS.some((k) => k.kind === e.kind) ? (e.kind as AdvBotKind) : "fixed",
         elo: Math.round(num(e.elo, 1400, 800, 3000)),
+        spell: spellDef(e.spell ?? null) ? (e.spell as AdvSpellKey) : null,
+        spellChance: Math.round(num(e.spellChance, 0, 0, 100)),
+        lootChance: e.lootChance == null || (e.lootChance as unknown) === "" ? null : Math.round(num(e.lootChance, 0, 0, 100)),
       }));
     const style: AdvStyle = ADV_STYLES.some((x) => x.style === p.style) ? (p.style as AdvStyle) : "matchplay";
     places.push({
@@ -671,7 +983,7 @@ export function normalizeMap(raw: unknown): { ok: true; data: AdvMapData } | { o
       playMinutes: style === "rotation" ? Math.round(num(p.playMinutes, 10, 1, 60)) : null,
       rewardGold: Math.round(num(p.rewardGold, 0, 0, 10000)),
       rewardXp: Math.round(num(p.rewardXp, 0, 0, 10000)),
-      rewardItem: advItem(p.rewardItem ?? null) ? String(p.rewardItem) : null,
+      rewardItem: advItem(p.rewardItem ?? null) || gearDef(p.rewardItem ?? null) ? String(p.rewardItem) : null,
       requiresWins: Math.round(num(p.requiresWins, 0, 0, 1000)),
       requiresItem: advItem(p.requiresItem ?? null) ? String(p.requiresItem) : null,
       save: p.save === true,
@@ -681,6 +993,7 @@ export function normalizeMap(raw: unknown): { ok: true; data: AdvMapData } | { o
       final: p.final === true,
       wishMachine: str(p.wishMachine) || null,
       wishTags: Array.isArray(p.wishTags) ? p.wishTags.map(String).slice(0, 10) : [],
+      shop: p.shop === "small" || p.shop === "big" || p.shop === "none" ? p.shop : type === "shop" ? "big" : "none",
     });
   }
   if (!places.length) return { ok: false, error: "Karte ohne Orte" };
@@ -721,6 +1034,7 @@ function P(p: Partial<AdvPlace> & Pick<AdvPlace, "id" | "name" | "icon" | "x" | 
     final: false,
     wishMachine: null,
     wishTags: [],
+    shop: p.type === "shop" ? "big" : "none",
     ...p,
   };
 }
@@ -731,10 +1045,10 @@ export const KUGELTAL: { name: string; chapter: number; data: AdvMapData } = {
   data: {
     start: "kugelheim",
     places: [
-      P({ id: "kugelheim", x: 110, y: 575, icon: "🏘️", name: "Kugelheim", type: "town", save: true, healHearts: 1, healCost: 15,
-        text: "Dein Heimatdorf. Im Gasthaus „Zum goldenen Bumper“ kannst du für 15 Gold ein Herz heilen." }),
+      P({ id: "kugelheim", x: 110, y: 575, icon: "🏘️", name: "Kugelheim", type: "town", save: true, healHearts: 1, healCost: 15, shop: "small",
+        text: "Dein Heimatdorf. Im Gasthaus „Zum goldenen Bumper“ kannst du für 15 Gold ein Herz heilen. Ein kleiner Laden hat Tränke." }),
       P({ id: "wald", x: 250, y: 430, icon: "🌲", name: "Flüsterwald", type: "fight", repeat: "respawn", rewardGold: 15, rewardXp: 20,
-        enemies: [{ name: "Waldräuber", icon: "🗡️", kind: "fixed", elo: 1300 }], wishTags: ["natur"],
+        enemies: [{ name: "Waldräuber", icon: "🗡️", kind: "fixed", elo: 1300, spell: "steal", spellChance: 20 }], wishTags: ["natur"],
         text: "Dichter Wald voller Räuber. Sie kommen bei jedem Besuch wieder – gut zum Gold sammeln." }),
       P({ id: "wiese", x: 260, y: 620, icon: "🌾", name: "Wiesenpfad", type: "event",
         text: "Ein ruhiger Weg. Später passiert hier jedes Mal etwas Zufälliges." }),
@@ -759,7 +1073,7 @@ export const KUGELTAL: { name: string; chapter: number; data: AdvMapData } = {
         text: "Ein heiliger Ort. Die Mönche heilen für 40 Gold alle Wunden." }),
       P({ id: "see", x: 790, y: 560, icon: "🌊", name: "Nebelsee", type: "fight", rewardGold: 40, rewardXp: 40,
         rewardItem: "schlosssiegel", wishTags: ["wasser"],
-        enemies: [{ name: "Seehexe", icon: "🧙", kind: "pro", elo: 2000 }],
+        enemies: [{ name: "Seehexe", icon: "🧙", kind: "pro", elo: 2000, spell: "weaken", spellChance: 50 }],
         text: "Auf der Insel im Nebel wohnt die Seehexe. Sie hütet das Schlosssiegel." }),
       P({ id: "pass", x: 560, y: 245, icon: "🏔️", name: "Bergpass", type: "fight", rewardGold: 50, rewardXp: 40,
         requiresItem: "bergschluessel", wishTags: ["eis"],
@@ -767,18 +1081,36 @@ export const KUGELTAL: { name: string; chapter: number; data: AdvMapData } = {
         text: "Ein eisiger Pass hinauf zum Drachenhorst, versperrt von einem schweren Tor." }),
       P({ id: "schloss", x: 840, y: 345, icon: "🏰", name: "Schloss Schwarzstahl", type: "fight", rewardGold: 60, rewardXp: 60,
         requiresItem: "schlosssiegel", rewardItem: "ritterruestung", wishTags: ["ritter"],
-        enemies: [{ name: "Schwarzer Ritter", icon: "🛡️", kind: "pro", elo: 2200 }],
+        enemies: [{ name: "Schwarzer Ritter", icon: "🛡️", kind: "pro", elo: 2200, spell: "shield", spellChance: 30 }],
         text: "Die Tore öffnen sich nur mit dem Siegel der Seehexe. Drinnen wartet der Schwarze Ritter." }),
       P({ id: "drache", style: "rotation", playMinutes: 10, x: 760, y: 120, icon: "🐉", name: "Drachenhorst", type: "boss",
         rewardGold: 200, rewardXp: 150, final: true, wishTags: ["feuer", "magie"],
-        enemies: [{ name: "Glutzahn", icon: "🐉", kind: "champion", elo: 2400 }],
+        enemies: [{ name: "Glutzahn", icon: "🐉", kind: "champion", elo: 2400, spell: "ban", spellChance: 30 }],
         text: "Der Endboss von Kapitel 1. Glutzahn spielt wie die Besten am Flipper." }),
       P({ id: "gruft", style: "rotation", playMinutes: 10, x: 165, y: 180, icon: "💀", name: "Vergessene Gruft", type: "boss",
         rewardGold: 200, rewardXp: 120, rewardItem: "herzkristall", wishTags: ["horror", "klassiker"],
-        enemies: [{ name: "Lichkönig", icon: "💀", kind: "champion", elo: 2500 }],
+        enemies: [{ name: "Lichkönig", icon: "💀", kind: "champion", elo: 2500, spell: "drain", spellChance: 40 }],
         text: "Von Anfang an offen, aber übermächtig. Wer zu früh hineingeht, verliert fast sicher ein Herz." }),
+      // 🌫️ Nebenpfad (optional, wird immer härter, am Ende eine Überraschung) – Nutzer 2026-11-28
+      P({ id: "moorrand", x: 430, y: 175, icon: "🌿", name: "Moorrand", type: "fight", rewardGold: 20, rewardXp: 25, wishTags: ["natur", "wasser"],
+        enemies: [{ name: "Sumpfratten", icon: "🐀", kind: "fixed", elo: 1500 }],
+        text: "Hier beginnt der Moorpfad. Niemand muss ihn gehen – und kaum jemand kommt zurück." }),
+      P({ id: "irrlicht", x: 545, y: 110, icon: "🌫️", name: "Irrlichtsumpf", type: "fight", style: "rotation", playMinutes: 5, rewardGold: 40, rewardXp: 35,
+        wishTags: ["horror", "magie"],
+        enemies: [
+          { name: "Irrlicht", icon: "👻", kind: "specialist", elo: 1800, spell: "ban", spellChance: 40 },
+          { name: "Sumpfhexe", icon: "🧙", kind: "character", elo: 1900, spell: "weaken", spellChance: 40 },
+        ],
+        text: "Lichter tanzen über dem Wasser. Wer ihnen folgt, verliert den Weg – und die Kraft seiner Tränke." }),
+      P({ id: "kapelle", x: 655, y: 62, icon: "🕯️", name: "Versunkene Kapelle", type: "boss", rewardGold: 80, rewardXp: 60, rewardItem: "sternenklinge",
+        wishTags: ["horror", "klassiker"],
+        enemies: [{ name: "Moorwächter", icon: "🧟", kind: "champion", elo: 2300, spell: "drain", spellChance: 50 }],
+        text: "Halb im Moor versunken. Was hier bewacht wird, erfährt nur, wer den Wächter besiegt." }),
     ],
     paths: [
+      { from: "mine", to: "moorrand", danger: "danger" },
+      { from: "moorrand", to: "irrlicht", danger: "danger" },
+      { from: "irrlicht", to: "kapelle", danger: "danger" },
       { from: "kugelheim", to: "wald", danger: "normal" },
       { from: "kugelheim", to: "wiese", danger: "safe" },
       { from: "wiese", to: "bach", danger: "safe" },

@@ -23,6 +23,7 @@ import {
   type AdvStyle,
 } from "@/lib/adventure";
 import { PLAY_MINUTE_OPTIONS } from "@/lib/playMinutes";
+import { ADV_GEAR, ADV_SPELLS, RARITY_ICON, type AdvShopSize, type AdvSpellKey } from "@/lib/adventureItems";
 import { MACHINE_TAGS } from "@/lib/machineTags";
 
 type MapRow = { id: string | null; name: string; chapter: number; active: boolean; data: AdvMapData };
@@ -145,6 +146,7 @@ export default function AdventureMapsAdmin() {
         final: false,
         wishMachine: null,
         wishTags: [],
+        shop: "none",
       });
     });
     setSel(id);
@@ -230,6 +232,19 @@ export default function AdventureMapsAdmin() {
           <input type="checkbox" checked={draft.active} onChange={(e) => update((d) => void (d.active = e.target.checked))} />
           spielbar
         </label>
+      </div>
+      <div>
+        <button
+          type="button"
+          className="text-xs font-semibold text-indigo-600 hover:underline"
+          onClick={() => {
+            if (!confirm("Orte und Wege dieser Karte durch die aktuelle Kugeltal-Vorlage ersetzen (mit Händlern, Gegner-Zaubern, Spielweisen)? Eigene Änderungen an der Karte gehen verloren – erst nach „Karte speichern“ endgültig.")) return;
+            update((d) => void (d.data = clone(KUGELTAL.data)));
+            setSel(null);
+          }}
+        >
+          ↺ Kugeltal-Vorlage übernehmen
+        </button>
       </div>
 
       <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -318,6 +333,57 @@ export default function AdventureMapsAdmin() {
                       onChange={(e) => updPlace((p) => void (p.enemies[i].elo = Number(e.target.value) || 1400))}
                     />
                     </div>
+                    {/* 🔮 Zauber des Gegners + wie oft (in % der Kämpfe) */}
+                    <div className="grid grid-cols-[minmax(0,1fr)_6rem] items-center gap-1">
+                      <select
+                        className={inp}
+                        value={en.spell ?? ""}
+                        onChange={(e) =>
+                          updPlace((p) => {
+                            p.enemies[i].spell = (e.target.value || null) as AdvSpellKey | null;
+                            if (e.target.value && !p.enemies[i].spellChance) p.enemies[i].spellChance = 30;
+                          })
+                        }
+                      >
+                        <option value="">🔮 kein Zauber</option>
+                        {ADV_SPELLS.map((x) => (
+                          <option key={x.key} value={x.key}>
+                            {x.icon} {x.name} – {x.hint}
+                          </option>
+                        ))}
+                      </select>
+                      {en.spell ? (
+                        <label className="flex items-center gap-1 text-xs text-neutral-500" title="so oft wirkt er den Zauber">
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            step={10}
+                            className={inp}
+                            value={en.spellChance ?? 0}
+                            onChange={(e) => updPlace((p) => void (p.enemies[i].spellChance = Math.max(0, Math.min(100, Number(e.target.value) || 0))))}
+                          />
+                          %
+                        </label>
+                      ) : null}
+                    </div>
+                    {/* 🎁 Beute-Chance (leer = Standard) */}
+                    <label className="flex items-center gap-2 text-xs text-neutral-500">
+                      🎁 Beute-Chance
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        step={5}
+                        placeholder="Standard"
+                        className="h-8 w-24 rounded-lg border px-2 text-sm"
+                        value={en.lootChance ?? ""}
+                        onChange={(e) =>
+                          updPlace((p) => void (p.enemies[i].lootChance = e.target.value === "" ? null : Math.max(0, Math.min(100, Number(e.target.value) || 0))))
+                        }
+                      />
+                      % <span className="text-[10px]">(leer: normal 10 · ab Elo 2000: 25 · Boss: 100)</span>
+                    </label>
                   </div>
                 ))}
                 <button
@@ -403,11 +469,20 @@ export default function AdventureMapsAdmin() {
                   🎁 Gegenstand
                   <select className={inp} value={place.rewardItem ?? ""} onChange={(e) => updPlace((p) => void (p.rewardItem = e.target.value || null))}>
                     <option value="">–</option>
-                    {ADV_ITEMS.map((it) => (
-                      <option key={it.key} value={it.key}>
-                        {it.icon} {it.name}
-                      </option>
-                    ))}
+                    <optgroup label="Geschichte">
+                      {ADV_ITEMS.filter((it) => it.key !== "ritterruestung").map((it) => (
+                        <option key={it.key} value={it.key}>
+                          {it.icon} {it.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="Ausrüstung">
+                      {ADV_GEAR.map((g) => (
+                        <option key={g.key} value={g.key}>
+                          {g.icon} {g.name} {RARITY_ICON[g.rarity]}
+                        </option>
+                      ))}
+                    </optgroup>
                   </select>
                 </label>
                 <label className={lbl}>
@@ -426,6 +501,16 @@ export default function AdventureMapsAdmin() {
                   </select>
                 </label>
               </div>
+
+              {/* 🏪 Händler */}
+              <label className={lbl}>
+                🛒 Händler hier
+                <select className={inp} value={place.shop} onChange={(e) => updPlace((p) => void (p.shop = e.target.value as AdvShopSize))}>
+                  <option value="none">kein Händler</option>
+                  <option value="small">klein (Tränke + Einfaches)</option>
+                  <option value="big">groß (wechselndes Angebot je Besuch)</option>
+                </select>
+              </label>
 
               {/* Speichern / Heilen */}
               <div className="grid grid-cols-3 items-end gap-2">

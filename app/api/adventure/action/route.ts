@@ -8,6 +8,10 @@
 //                                                       (Held vs. Bot), Flipper nach Wunsch/Tags/zufällig
 //   action "resolve"                                  → Ergebnis des laufenden Kampfs verbuchen (❤️/Gold/⭐)
 //   action "endEvening"                               → zurück zum letzten Speicherpunkt
+//   action "buy"     target = Gegenstand            → 🏪 beim Händler kaufen
+//   action "drink"   target = Trank                 → 🧪 Heiltrank sofort trinken
+//   action "prep"    target = Trank                 → 🧪 für den nächsten Kampf bereitlegen / weglegen
+//   action "reroll"                                   → 🎲 Glückstrank: Flipper im laufenden Kampf neu auslosen
 //   action "undo"                                     → ⏪ einen Schritt zurück (Kampf: Runde/Match wird gelöscht,
 //                                                       Erfahrung wieder abgezogen – als ob es nie passiert wäre)
 // Spiellogik: lib/adventure.ts
@@ -27,6 +31,10 @@ import {
   recordStep,
   snapshotOf,
   undoStep,
+  buy,
+  drinkNow,
+  togglePrep,
+  parseState,
   type AdvState,
 } from "@/lib/adventure";
 import { arcadeDuelWon } from "@/lib/arcade";
@@ -82,6 +90,23 @@ export async function POST(req: Request) {
       if (!res.ok) return fail(res.error, res.status);
       next = recordStep(run.state, res.state, "fight", { code: f?.code, matchId: f?.matchId, xp: res.xp ?? 0 });
       message = res.message;
+    } else if (action === "buy") {
+      const res = buy(map, run.state, String(body?.target ?? ""));
+      if (!res.ok) return fail(res.error, 400);
+      next = recordStep(run.state, res.state, "buy");
+    } else if (action === "drink") {
+      const res = drinkNow(run.state, String(body?.target ?? ""));
+      if (!res.ok) return fail(res.error, 400);
+      next = recordStep(run.state, res.state, "potion");
+    } else if (action === "prep") {
+      const res = togglePrep(run.state, String(body?.target ?? ""));
+      if (!res.ok) return fail(res.error, 400);
+      next = res.state;
+    } else if (action === "reroll") {
+      const res = await rerollMachine(sb, run);
+      if (!res.ok) return fail(res.error, res.status);
+      next = res.state;
+      message = res.message;
     } else if (action === "undo") {
       const u = undoStep(run.state);
       if (!u.ok) return fail(u.error, 400);
@@ -90,7 +115,7 @@ export async function POST(req: Request) {
         if (err) return fail(err, 500);
       }
       if (u.xp) await addHeroXp(sb, run.hero.id, -u.xp);
-      next = u.state;
+      next = parseState(u.state, map); // ältere Stände ergänzen (z. B. ohne Ausrüstung)
       message = `⏪ ${u.text}`;
     } else {
       return fail("Unbekannte Aktion", 400);
@@ -247,6 +272,7 @@ async function createFight(sb: Sb, run: AdvRun): Promise<Res> {
     roundNumber: nextNumber,
     machineName: pick.machine.name,
     fallback: pick.fallback,
+    botPlayerId: String(botPlayer.id),
   });
   if (!res.ok) return { ok: false, error: res.error, status: 400 };
   return { ok: true, state: res.state };
@@ -283,4 +309,46 @@ async function resolve(sb: Sb, run: AdvRun): Promise<Res> {
   if (res.xp) await addHeroXp(sb, run.hero.id, res.xp);
   const last = res.state.log[res.state.log.length - 1];
   return { ok: true, state: res.state, message: last ? `${last.icon} ${last.text}` : undefined, xp: res.xp };
+}
+
+/** 🎲 Glückstrank: Flipper des laufenden Kampfs neu auslosen (nur solange noch kein Score eingetragen ist) */
+async function rerollMachine(sb: Sb, run: AdvRun): Promise<Res> {
+  const st = run.state;
+  const f = st.fight;
+  if (!f) return { ok: false, error: "Kein laufender Kampf", status: 400 };
+  if (!(f.potions ?? []).includes("glueckstrank")) return { ok: false, error: "Dafür brauchst du einen bereitgelegten 🎲 Glückstrank", status: 400 };
+  if (f.rerolled) return { ok: false, error: "Der Glückstrank ist schon verbraucht", status: 400 };
+  const { data: mps, error: mpErr } = await sb.from("match_players").select("score, position").eq("match_id", f.matchId);
+  if (mpErr) return { ok: false, error: mpErr.message, status: 500 };
+  if ((mps ?? []).some((x: { score: unknown; position: unknown }) => x.score != null || x.position != null)) {
+    return { ok: false, error: "Es ist schon ein Ergebnis eingetragen – neu auslosen geht nur vorher", status: 409 };
+  }
+  const { data: m, error: mErr } = await sb.from("matches").select("id, machine_id, rounds(tournament_id)").eq("id", f.matchId).maybeSingle();
+  if (mErr || !m) return { ok: false, error: mErr?.message ?? "Match nicht gefunden", status: 500 };
+  const roundRel = (m as { rounds?: { tournament_id?: string } | { tournament_id?: string }[] | null }).rounds;
+  const tid = String((Array.isArray(roundRel) ? roundRel[0] : roundRel)?.tournament_id ?? "");
+  const { data: machines } = await sb.from("machines").select("id, name, active").eq("tournament_id", tid);
+  const active = ((machines ?? []) as { id: string; name: string | null; active: boolean | null }[]).filter((x) => x.active !== false);
+  const tagsByName = new Map<string, string[]>();
+  if (run.locationId) {
+    const { data: lm, error: lmErr } = await sb.from("location_machines").select("name, tags").eq("location_id", run.locationId);
+    if (!lmErr) for (const x of (lm ?? []) as { name: string | null; tags?: unknown }[]) tagsByName.set(String(x.name ?? "").trim().toLowerCase(), normalizeMachineTags(x.tags));
+  }
+  const curId = String((m as { machine_id: string | null }).machine_id ?? "");
+  const others = active
+    .filter((x) => String(x.id) !== curId)
+    .map((x) => ({ id: String(x.id), name: x.name, tags: tagsByName.get(String(x.name ?? "").trim().toLowerCase()) ?? [] }));
+  if (!others.length) return { ok: false, error: "Es gibt keinen anderen Flipper", status: 400 };
+  const place = placeById(run.map.data, f.placeId);
+  const pick = pickMachine(others, place ?? { wishMachine: null, wishTags: [] }, null);
+  if (!pick.machine) return { ok: false, error: "Kein Flipper gefunden", status: 400 };
+  const { error: upErr } = await sb.from("matches").update({ machine_id: pick.machine.id }).eq("id", f.matchId);
+  if (upErr) return { ok: false, error: `Flipper wechseln fehlgeschlagen: ${upErr.message}`, status: 500 };
+  const msg = `🎲 Glückstrank: neuer Flipper ${pick.machine.name ?? "?"}`;
+  const next: AdvState = {
+    ...st,
+    fight: { ...f, machineName: pick.machine.name, fallback: pick.fallback, rerolled: true },
+    log: [...st.log, { at: new Date().toISOString(), icon: "🎲", text: msg.slice(3) }].slice(-40),
+  };
+  return { ok: true, state: next, message: msg };
 }
