@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button, Card, CardBody, CardHeader, Input, Pill, Select } from "@/components/ui";
 import MachineStatsLine from "@/components/MachineStatsLine";
+import { MACHINE_TAGS, machineTagById, normalizeMachineTags } from "@/lib/machineTags";
 
 type Location = { id: string; name: string; created_at?: string; machine_count?: number };
 type LocationMachine = {
@@ -14,6 +15,8 @@ type LocationMachine = {
   icon_emoji?: string | null;
   /** 🎱 Flipper? false = Arcade/Kicker/… → kommt nur in DYP-Turniere (und nicht in Single Play) */
   is_pinball?: boolean;
+  /** 🏷️ Tags (lib/machineTags.ts) – zuerst für den Abenteuer-Modus, nur Stimmung */
+  tags?: string[];
 };
 
 function suggestEmojiForMachine(name: string): string {
@@ -51,6 +54,8 @@ export default function LocationsTab() {
   const [machinesBusy, setMachinesBusy] = useState(false);
   const [machines, setMachines] = useState<LocationMachine[]>([]);
   const [machineNewName, setMachineNewName] = useState("");
+  // 🏷️ bei welchem Flipper ist die Tag-Auswahl offen? (Schlüssel = id bzw. "neu-<idx>")
+  const [tagPickerKey, setTagPickerKey] = useState<string | null>(null);
 
 
 // Machine Tasks UI
@@ -109,6 +114,7 @@ const [newTaskDifficulty, setNewTaskDifficulty] = useState<TaskDifficulty>("easy
         sort_order: m.sort_order ?? idx,
         icon_emoji: m.icon_emoji ?? "", // <-- Emoji aus Backend übernehmen
         is_pinball: m.is_pinball !== false,
+        tags: normalizeMachineTags(m.tags),
       }));
       setMachines(list);
     } finally {
@@ -131,6 +137,7 @@ const [newTaskDifficulty, setNewTaskDifficulty] = useState<TaskDifficulty>("easy
             sort_order: typeof m.sort_order === "number" ? m.sort_order : idx,
             icon_emoji: m.icon_emoji ?? null, // <-- Emoji mit speichern
             is_pinball: m.is_pinball !== false,
+            tags: normalizeMachineTags(m.tags ?? []),
           })),
         }),
       });
@@ -470,6 +477,7 @@ const [newTaskDifficulty, setNewTaskDifficulty] = useState<TaskDifficulty>("easy
                         sort_order: machines.length,
                         icon_emoji: "",
                         is_pinball: true,
+                        tags: [],
                       },
                     ];
                     setMachineNewName("");
@@ -592,6 +600,66 @@ const [newTaskDifficulty, setNewTaskDifficulty] = useState<TaskDifficulty>("easy
                         🗑 Löschen
                       </button>
                     </div>
+
+                    {/* 🏷️ Tags (für den Abenteuer-Modus: passender Flipper zum Ort – nur Stimmung) */}
+                    {(() => {
+                      const rowKey = m.id ?? `neu-${idx}`;
+                      const tags = normalizeMachineTags(m.tags ?? []);
+                      const open = tagPickerKey === rowKey;
+                      const toggle = (id: string) => {
+                        const next = machines.slice();
+                        const cur = normalizeMachineTags(next[idx].tags ?? []);
+                        next[idx] = { ...next[idx], tags: normalizeMachineTags(cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]) };
+                        setMachines(next);
+                      };
+                      return (
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs text-neutral-500" title="Tags – zuerst für den Abenteuer-Modus (passender Flipper zum Ort). Speichern nicht vergessen.">
+                              🏷️ Tags
+                            </span>
+                            {tags.length === 0 ? <span className="text-xs text-neutral-400">keine</span> : null}
+                            {tags.map((id) => {
+                              const t = machineTagById(id);
+                              if (!t) return null;
+                              return (
+                                <span key={id} className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-xs font-medium text-violet-800">
+                                  {t.icon} {t.label}
+                                </span>
+                              );
+                            })}
+                            <button
+                              type="button"
+                              className="rounded-full border px-2 py-0.5 text-xs font-medium text-neutral-600 hover:bg-neutral-100"
+                              onClick={() => setTagPickerKey(open ? null : rowKey)}
+                            >
+                              {open ? "✓ fertig" : "+ Tag"}
+                            </button>
+                          </div>
+                          {open ? (
+                            <div className="flex flex-wrap gap-1.5 rounded-xl bg-neutral-50 p-2">
+                              {MACHINE_TAGS.map((t) => {
+                                const on = tags.includes(t.id);
+                                return (
+                                  <button
+                                    key={t.id}
+                                    type="button"
+                                    className={
+                                      "rounded-full border px-2.5 py-1 text-xs font-medium " +
+                                      (on ? "border-violet-300 bg-violet-100 text-violet-900" : "bg-white text-neutral-600 hover:bg-neutral-100")
+                                    }
+                                    onClick={() => toggle(t.id)}
+                                  >
+                                    {on ? "✓ " : ""}
+                                    {t.icon} {t.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })()}
 
                     {/* 📊 Statistik + Timeplay Tasks (unter "mehr") */}
                     <MachineStatsLine

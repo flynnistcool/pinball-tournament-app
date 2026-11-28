@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
+import { normalizeMachineTags } from "@/lib/machineTags";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -23,7 +24,9 @@ export async function GET(req: Request) {
   const load = (cols: string) =>
     sb.from("location_machines").select(cols).eq("location_id", locationId).order("sort_order").order("created_at");
   // 🎱 is_pinball (supabase_location_machines_is_pinball.sql) – fehlt die Spalte noch: ohne laden (= alle Flipper)
-  let { data, error } = await load("id, name, active, sort_order, icon_emoji, is_pinball");
+  // 🏷️ tags (supabase_location_machines_tags.sql) – fehlt die Spalte noch: ohne laden (= keine Tags)
+  let { data, error } = await load("id, name, active, sort_order, icon_emoji, is_pinball, tags");
+  if (error && /tags/i.test(error.message)) ({ data, error } = await load("id, name, active, sort_order, icon_emoji, is_pinball"));
   if (error && /is_pinball/i.test(error.message)) ({ data, error } = await load("id, name, active, sort_order, icon_emoji"));
 
   if (error) return noStoreJson({ error: error.message }, 500);
@@ -67,6 +70,8 @@ export async function POST(req: Request) {
         icon_emoji: m?.icon_emoji ? String(m.icon_emoji).trim() : null,
         // 🎱 Flipper? (Arcade/Kicker = false → nur in DYP-Turnieren)
         is_pinball: m?.is_pinball !== false,
+        // 🏷️ Tags nur mitschicken, wenn der Aufrufer sie kennt (sonst bleiben die gespeicherten unverändert)
+        ...(Array.isArray(m?.tags) ? { tags: normalizeMachineTags(m.tags) } : {}),
       };
     })
     .filter((x: any) => x.name);
@@ -75,6 +80,11 @@ export async function POST(req: Request) {
   const { error: colErr } = await sb.from("location_machines").select("is_pinball").limit(1);
   if (colErr && /is_pinball/i.test(colErr.message)) {
     for (const m of normalized) delete (m as any).is_pinball;
+  }
+  // Spalte tags noch nicht angelegt → ohne sie speichern
+  const { error: tagColErr } = await sb.from("location_machines").select("tags").limit(1);
+  if (tagColErr && /tags/i.test(tagColErr.message)) {
+    for (const m of normalized) delete (m as any).tags;
   }
 
   const toUpsert = normalized.filter((m: any) => m.id); // bestehende + ggf. editierte
