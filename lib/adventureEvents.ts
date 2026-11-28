@@ -1,7 +1,7 @@
 // 🛤️ Abenteuer – Weg-Ereignisse (Schritt 10a, Nutzer 2026-11-28) + 🎚️ Schwierigkeit. Reine Daten/Würfel.
 // Unterwegs (je nach Gefahr des Wegs) hält der Held an: Räuber, wilde Tiere, wandernder Händler, Schatz, Falle,
-// Glücksrad, Abkürzung. Zufallskämpfe: Gegner + Spielweise werden ausgelost (bis Time-Attack fertig ist: 50/50
-// Matchplay / Round the Pinball 5 min; danach 40/40/20).
+// Glücksrad, Abkürzung. Zufallskämpfe: Gegner + Spielweise werden ausgelost: 40 % Matchplay, 40 % Round the
+// Pinball (5 min), 20 % ⏱️ Time-Attack (hat kein Flipper Aufgaben, wird daraus Matchplay).
 
 import type { AdvBotKind, AdvDanger, AdvEnemy } from "@/lib/adventure";
 import { ADV_GEAR, ADV_POTIONS } from "@/lib/adventureItems";
@@ -32,7 +32,7 @@ export type AdvEvent = {
   kind: AdvEventKind;
   /** Kampf (Räuber / Tiere): Gegner, Spielweise, Belohnung */
   enemy?: AdvEnemy;
-  style?: "matchplay" | "rotation";
+  style?: "matchplay" | "rotation" | "timeplay";
   playMinutes?: number | null;
   gold?: number;
   xp?: number;
@@ -106,12 +106,14 @@ export function rollPathEvent(
     // Elo auf 100 runden → wenige verschiedene Bots
     const elo = Math.max(900, Math.round((lo + rnd() * (hi - lo) + diff.elo) / 100) * 100);
     const who = pick(kind === "robbers" ? ROBBERS : BEASTS, rnd);
-    const rotation = rnd() < 0.5; // bis Time-Attack fertig ist: 50/50
+    const roll = rnd(); // 40 % Matchplay · 40 % RtP · 20 % Time-Attack
+    const rotation = roll >= 0.4 && roll < 0.8;
+    const timeplay = roll >= 0.8;
     const gold = Math.round((kind === "robbers" ? 25 + rnd() * 30 : 10 + rnd() * 10) * goldF);
     return {
       kind,
       enemy: { name: who.name, icon: who.icon, kind: pick(KINDS, rnd), elo },
-      style: rotation ? "rotation" : "matchplay",
+      style: timeplay ? "timeplay" : rotation ? "rotation" : "matchplay",
       playMinutes: rotation ? 5 : null,
       gold,
       xp: kind === "robbers" ? 20 : 15,

@@ -51,7 +51,7 @@ type Run = {
 type DashData = {
   tournament?: { status?: string | null; adventure_updated_at?: string | null } | null;
   players?: readonly { id: string; profile_id?: string | null }[];
-  match_players?: readonly { match_id: string; player_id: string; position: number | null; score: number | string | null }[];
+  match_players?: readonly { match_id: string; player_id: string; position: number | null; score: number | string | null; time_ms?: number | string | null }[];
 };
 
 const DANGER_LABEL = { safe: "🟢 sicherer Weg", normal: "🟡 normaler Weg", danger: "🔴 gefährlicher Weg" } as const;
@@ -138,6 +138,16 @@ export default function AdventurePanel({
   useEffect(() => {
     if (!fight || !run?.hero || fight.code !== code) return; // Ergebnis steht im Turnier des Kampfs
     const rows = (data?.match_players ?? []).filter((x) => String(x.match_id) === fight.matchId);
+    if (fight.task) {
+      // ⏱️ Time-Attack: sobald die Zeit des Helden eingetragen ist
+      if (!rows.some((x) => x.time_ms != null && x.time_ms !== "")) return;
+      if (resolvingRef.current === fight.matchId) return;
+      resolvingRef.current = fight.matchId;
+      act("resolve", undefined, true).then((ok) => {
+        if (!ok) resolvingRef.current = null;
+      });
+      return;
+    }
     if (rows.length < 2) return;
     const heroPlayerIds = new Set(
       (data?.players ?? []).filter((p) => String(p.profile_id ?? "") === String(run.hero?.profile_id)).map((p) => String(p.id))
@@ -375,8 +385,35 @@ export default function AdventurePanel({
           <span className="rounded-full bg-white px-2 py-0.5 text-xs">
             {advStyleDef(fight.style).icon} {advStyleDef(fight.style).label}
           </span>
+          {fight.task ? (
+            <div className="flex w-full flex-wrap items-center gap-2 rounded-lg bg-white px-2 py-1">
+              <span>
+                📋 <b>{fight.task.title}</b> <span className="text-xs text-neutral-500">({{ easy: "leicht", medium: "mittel", hard: "schwer" }[fight.task.difficulty] ?? fight.task.difficulty})</span>
+              </span>
+              <span className="font-bold tabular-nums text-red-700">
+                ⏳ Limit {Math.floor(fight.task.limitSec / 60)}:{String(fight.task.limitSec % 60).padStart(2, "0")}
+              </span>
+              {fight.task.limitSec !== fight.task.baseLimitSec ? (
+                <span className="text-xs text-neutral-500">
+                  (Basis {Math.floor(fight.task.baseLimitSec / 60)}:{String(fight.task.baseLimitSec % 60).padStart(2, "0")}, mit deinen Boni)
+                </span>
+              ) : null}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  if (confirm("❌ Aufgabe nicht geschafft? Das zählt als Niederlage.")) act("giveup");
+                }}
+                className="ml-auto rounded-lg bg-neutral-800 px-2 py-1 text-xs font-bold text-white disabled:opacity-40"
+              >
+                ❌ Nicht geschafft
+              </button>
+            </div>
+          ) : null}
           {fight.code === code ? (
-            <span className="text-neutral-600">Scores unten im Match eintragen – das Ergebnis wird automatisch verbucht.</span>
+            <span className="text-neutral-600">
+              {fight.task ? "Zeit unten im Match eintragen – innerhalb des Limits = Sieg." : "Scores unten im Match eintragen – das Ergebnis wird automatisch verbucht."}
+            </span>
           ) : (
             <button type="button" className="rounded-lg bg-red-600 px-2 py-1 text-xs font-bold text-white" onClick={() => onOpenCode?.(fight.code)}>
               ↪ zum Kampf wechseln
@@ -429,7 +466,7 @@ export default function AdventurePanel({
         </div>
       ) : null}
 
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      <div className="grid gap-3">
         <div className="space-y-1">
           <AdventureMapView map={map} world={w} selectedId={selId} onSelect={setSelected} onWalkChange={setWalking} />
           <div className="text-[11px] text-neutral-500">
@@ -519,7 +556,7 @@ export default function AdventurePanel({
                   <div className="text-xs text-neutral-600">
                     {advStyleDef(sel.style).icon} {advStyleDef(sel.style).label}
                     {sel.style === "rotation" && sel.playMinutes ? ` · ⏱️ ${sel.playMinutes} min` : ""}
-                    {sel.style === "timeplay" ? " · kommt im nächsten Schritt" : ""}
+                    {sel.style === "timeplay" ? " · Aufgabe gegen die Uhr" : ""}
                   </div>
                   {sel.together && enemiesOf(sel, w).length > 1 ? (
                     <div className="text-xs font-semibold text-red-700">⚔️ Alle gleichzeitig – ein Matchplay-Match, du musst vor allen liegen.</div>

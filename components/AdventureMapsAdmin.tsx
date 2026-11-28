@@ -152,6 +152,7 @@ export default function AdventureMapsAdmin() {
         noRetreat: false,
         together: false,
         random: null,
+        timeTight: 100,
       });
     });
     setSel(id);
@@ -252,7 +253,7 @@ export default function AdventureMapsAdmin() {
         </button>
       </div>
 
-      <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div className="grid gap-3">
         <div className="space-y-1">
           <AdventureMapView
             map={draft.data}
@@ -271,7 +272,7 @@ export default function AdventureMapsAdmin() {
             }
           />
           <div className="text-[11px] text-neutral-500">
-            Orte antippen zum Bearbeiten, ziehen zum Verschieben. Wege: 🟢 sicher · 🟡 normal · 🔴 gefährlich (Weg-Ereignisse kommen später).
+            Orte antippen zum Bearbeiten, ziehen zum Verschieben. Wege: 🟢 sicher · 🟡 normal · 🔴 gefährlich (so oft passiert unterwegs etwas). Darunter: den angetippten Ort bearbeiten.
           </div>
           <button type="button" onClick={addPlace} className="rounded-lg border px-3 py-1.5 text-sm">
             ＋ Ort hinzufügen
@@ -520,6 +521,20 @@ export default function AdventureMapsAdmin() {
                       </select>
                       <span className="mt-0.5 block text-[11px] font-normal text-neutral-500">{advStyleDefOf(place.style).hint}</span>
                     </label>
+                    {place.style === "timeplay" ? (
+                      <label className={lbl} title="⏱️ so viel % vom normalen Zeitlimit (leicht 3 / mittel 5 / schwer 8 min bzw. euer Ø + 20 %)">
+                        ⏱️ Zeit %
+                        <input
+                          type="number"
+                          min={30}
+                          max={200}
+                          step={5}
+                          className={inp}
+                          value={place.timeTight}
+                          onChange={(e) => updPlace((p) => void (p.timeTight = Math.max(30, Math.min(200, Number(e.target.value) || 100))))}
+                        />
+                      </label>
+                    ) : null}
                     {place.style === "rotation" ? (
                       <label className={lbl}>
                         ⏱️ Spielzeit

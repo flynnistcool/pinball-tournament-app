@@ -76,7 +76,7 @@ export type AdvStyle = "matchplay" | "rotation" | "timeplay";
 export const ADV_STYLES: { style: AdvStyle; icon: string; label: string; hint: string }[] = [
   { style: "matchplay", icon: "⚔️", label: "Matchplay", hint: "Duell, ohne Extraball" },
   { style: "rotation", icon: "🔄", label: "Round the Pinball", hint: "mit Extraball, feste Spielzeit" },
-  { style: "timeplay", icon: "⏱️", label: "Time-Attack", hint: "Aufgabe gegen die Uhr (kommt im nächsten Schritt)" },
+  { style: "timeplay", icon: "⏱️", label: "Time-Attack", hint: "Aufgabe am Flipper gegen die Uhr (Flipper braucht Timeplay-Aufgaben)" },
 ];
 
 export function advStyleDef(s: string | null | undefined) {
@@ -144,6 +144,8 @@ export type AdvPlace = {
   noRetreat: boolean;
   /** ⚔️ alle Gegner gleichzeitig in EINEM Matchplay-Match (höchstens 3 + Held); sonst nacheinander */
   together: boolean;
+  /** ⏱️ Time-Attack: so viel % vom normalen Zeitlimit (100 = normal, Boss z. B. 80 = knapper) */
+  timeTight: number;
   /** 🎲 Zufallsort: Gegner werden bei jedem Besuch neu ausgewürfelt (enemies wird dann nicht benutzt) */
   random: AdvRandomSpec | null;
 };
@@ -272,6 +274,8 @@ export type AdvFight = {
   together?: boolean;
   /** Spieler-IDs aller Bots im Match (gleichzeitig) */
   botPlayerIds?: string[];
+  /** ⏱️ Time-Attack: Aufgabe + Zeitlimit (Sekunden; limitSec = mit Boni) */
+  task?: { id: string; title: string; difficulty: string; baseLimitSec: number; limitSec: number; learned: boolean } | null;
 };
 
 /** 🧮 Bonus-Rechnung eines Kampfs (immer sichtbar – Statistik bleibt echt) */
@@ -288,6 +292,8 @@ export type AdvCalc = {
   enemyParts: AdvCalcPart[];
   /** 👑 Boss-Zuschlag (zusätzlich zur Grenze) */
   bossPct?: number;
+  /** ⏱️ Time-Attack: Zeit gegen Limit */
+  time?: { timeMs: number | null; baseLimitSec: number; limitSec: number; task: string } | null;
   won: boolean;
   notes: string[];
 };
@@ -922,9 +928,75 @@ export function startFight(
 export function resolveFight(
   map: AdvMapData,
   st: AdvState,
-  r: { won: boolean; heroScore: number | null; enemyScore: number | null; enemyScores?: (number | null)[] },
+  r: { won: boolean; heroScore: number | null; enemyScore: number | null; enemyScores?: (number | null)[]; timeMs?: number | null; gaveUp?: boolean },
   now = new Date(),
   rnd: () => number = Math.random
+): { ok: true; state: AdvState; xp: number; finishedNow: boolean } | { ok: false; error: string } {
+  const f0 = st.fight;
+  // ⏱️ Time-Attack: Zeit innerhalb des Limits (mit Boni) = Sieg
+  if (f0?.task) {
+    const tc = timeAttackCalc(f0, r.timeMs ?? null, !!r.gaveUp);
+    st = { ...st, fight: { ...f0 } };
+    r = { ...r, won: tc.won, heroScore: null, enemyScore: null };
+    const res = f0.pathEnemy ? resolvePathFight(map, st, r, now, rnd) : resolveFightInner(map, st, r, now, rnd);
+    if (!res.ok) return res;
+    return { ...res, state: { ...res.state, lastCalc: tc.calc } };
+  }
+  return resolveFightInner(map, st, r, now, rnd);
+}
+
+/** ⏱️ Time-Attack-Rechnung (Limit steht schon mit Boni in fight.task.limitSec) */
+export function timeAttackCalc(f: AdvFight, timeMs: number | null, gaveUp: boolean): { won: boolean; calc: AdvCalc } {
+  const t = f.task as NonNullable<AdvFight["task"]>;
+  const won = !gaveUp && timeMs != null && timeMs <= t.limitSec * 1000;
+  const notes: string[] = [];
+  if (gaveUp) notes.push("❌ Aufgabe nicht geschafft");
+  if (t.learned) notes.push("📏 Limit aus euren bisherigen Zeiten (Ø + 20 %)");
+  return {
+    won,
+    calc: {
+      enemyName: f.enemyName,
+      heroScore: 0,
+      heroPct: 0,
+      heroAdj: 0,
+      heroParts: [],
+      enemyScore: 0,
+      enemyPct: 0,
+      enemyAdj: 0,
+      enemyParts: [],
+      time: { timeMs, baseLimitSec: t.baseLimitSec, limitSec: t.limitSec, task: t.title },
+      won,
+      notes,
+    },
+  };
+}
+
+/** ⏱️ Zeitlimit aus Schwierigkeit der Aufgabe (oder gelernt: Ø + 20 %), Knappheit des Orts und Spiel-Schwierigkeit */
+export const TIME_LIMIT_SEC: Record<string, number> = { easy: 180, medium: 300, hard: 480 };
+export function baseTimeLimit(
+  taskDifficulty: string,
+  learnedAvgMs: number | null,
+  placeTight: number,
+  difficulty: AdvDifficulty
+): { sec: number; learned: boolean } {
+  const learned = learnedAvgMs != null && learnedAvgMs > 0;
+  const raw = learned ? (learnedAvgMs as number) * 1.2 / 1000 : TIME_LIMIT_SEC[taskDifficulty] ?? 300;
+  const diff = difficulty === "easy" ? 1.15 : difficulty === "hard" ? 0.85 : 1;
+  return { sec: Math.max(30, Math.round(raw * (Math.max(30, Math.min(200, placeTight)) / 100) * diff)), learned };
+}
+
+/** ⏱️ Boni aufs Zeitlimit: eigener Bonus und geschwächter Gegner = mehr Zeit, Boss-Zuschlag = weniger */
+export function boostedTimeLimit(baseSec: number, mods: { heroPct: number; enemyPct: number; bossPct: number }): number {
+  const f = (1 + mods.heroPct / 100 - mods.enemyPct / 100) / (1 + mods.bossPct / 100);
+  return Math.max(20, Math.round(baseSec * f));
+}
+
+function resolveFightInner(
+  map: AdvMapData,
+  st: AdvState,
+  r: { won: boolean; heroScore: number | null; enemyScore: number | null; enemyScores?: (number | null)[] },
+  now: Date,
+  rnd: () => number
 ): { ok: true; state: AdvState; xp: number; finishedNow: boolean } | { ok: false; error: string } {
   const f = st.fight;
   if (!f) return { ok: false, error: "Kein laufender Kampf." };
@@ -932,6 +1004,7 @@ export function resolveFight(
   const place = placeById(map, f.placeId);
   if (!place) return { ok: false, error: "Ort nicht gefunden." };
   if (f.pathEnemy) return resolvePathFight(map, st, r, now, rnd);
+
   let world = cloneWorld(st.world);
   // 🧮 Bonus-Rechnung: angepasste Scores entscheiden (ohne Scores – nur Platz – zählt das echte Ergebnis)
   const list = enemiesOf(place, st.world);
@@ -1522,6 +1595,7 @@ export function normalizeMap(raw: unknown): { ok: true; data: AdvMapData } | { o
       rewardSpell: heroSpellDef(p.rewardSpell ?? null) ? String(p.rewardSpell) : null,
       noRetreat: p.noRetreat === true,
       together: p.together === true,
+      timeTight: Math.round(num(p.timeTight, type === "boss" ? 80 : 100, 30, 200)),
       random:
         p.random && typeof p.random === "object"
           ? {
@@ -1579,6 +1653,7 @@ function P(p: Partial<AdvPlace> & Pick<AdvPlace, "id" | "name" | "icon" | "x" | 
     noRetreat: false,
     together: false,
     random: null,
+    timeTight: p.type === "boss" ? 80 : 100,
     ...p,
   };
 }

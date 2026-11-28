@@ -18,6 +18,7 @@
 //   action "timeloop"                                 → ⏳ Zeitschleife: verlorenen Kampf ungeschehen machen
 //   action "chooseSkill" target = Fähigkeit          → ⭐ beim Stufenaufstieg eine Fähigkeit wählen
 //   action "event"   target = fight|pay|ok|spin|buy:<key> → 🛤️ Weg-Ereignis klären (fight = Kampf unterwegs)
+//   action "giveup"                                   → ⏱️ Time-Attack: Aufgabe nicht geschafft (= Niederlage)
 //   action "undo"                                     → ⏪ einen Schritt zurück (Kampf: Runde/Match wird gelöscht,
 //                                                       Erfahrung wieder abgezogen – als ob es nie passiert wäre)
 // Spiellogik: lib/adventure.ts
@@ -49,6 +50,11 @@ import {
   eventChoice,
   startPathFight,
   remainingEnemies,
+  enemiesOf,
+  baseTimeLimit,
+  boostedTimeLimit,
+  fightMods,
+  type AdvPlace,
   type AdvEnemy,
   type AdvState,
 } from "@/lib/adventure";
@@ -102,9 +108,9 @@ export async function POST(req: Request) {
       if (!res.ok) return fail(res.error, res.status);
       next = { ...res.state, fightBase: snapshotOf(run.state) }; // ⏪ Stand vor dem Kampf merken
       openCode = res.state.fight?.code;
-    } else if (action === "resolve") {
+    } else if (action === "resolve" || action === "giveup") {
       const f = run.state.fight;
-      const res = await resolve(sb, run);
+      const res = await resolve(sb, run, action === "giveup");
       if (!res.ok) return fail(res.error, res.status);
       next = recordStep(run.state, res.state, "fight", { code: f?.code, matchId: f?.matchId, xp: res.xp ?? 0 });
       message = res.message;
@@ -221,10 +227,15 @@ async function createFight(sb: Sb, run: AdvRun, onPath = false): Promise<Res> {
   if (!place) return { ok: false, error: "Ort nicht gefunden", status: 400 };
   const cur = onPath ? null : currentEnemy(place, st.world);
   if (!onPath && !cur) return { ok: false, error: "Hier wartet kein Gegner", status: 400 };
-  const style = onPath ? travel?.event.style ?? "matchplay" : place.style;
+  let style = onPath ? travel?.event.style ?? "matchplay" : place.style;
   const minutes = onPath ? travel?.event.playMinutes ?? null : place.playMinutes;
+  let fallbackNote: string | undefined;
   if (style === "timeplay") {
-    return { ok: false, error: "⏱️ Time-Attack-Kämpfe kommen im nächsten Schritt – im Admin vorerst Matchplay oder Round the Pinball wählen.", status: 400 };
+    const tf = await createTimeFight(sb, run, onPath, place);
+    if (tf.ok || tf.status !== 404) return tf;
+    // kein passender Flipper mit Aufgaben → Matchplay
+    style = "matchplay";
+    fallbackNote = "⏱️ Kein Flipper mit Timeplay-Aufgaben – statt Time-Attack gibt es Matchplay";
   }
   // 🎚️ Schwierigkeit: Gegner der Karte ±Elo (unterwegs schon beim Auswürfeln eingerechnet)
   const foe: AdvEnemy = onPath
@@ -373,21 +384,42 @@ async function createFight(sb: Sb, run: AdvRun, onPath = false): Promise<Res> {
   };
   const res = onPath ? startPathFight(st, fightInfo) : startFight(map, st, fightInfo);
   if (!res.ok) return { ok: false, error: res.error, status: 400 };
+  if (fallbackNote) return { ok: true, state: res.state, message: fallbackNote };
   return { ok: true, state: res.state };
 }
 
 /** 🏁 Ergebnis des laufenden Kampfs verbuchen */
-async function resolve(sb: Sb, run: AdvRun): Promise<Res> {
+async function resolve(sb: Sb, run: AdvRun, gaveUp = false): Promise<Res> {
   const f = run.state.fight;
   if (!f) return { ok: false, error: "Kein laufender Kampf", status: 400 };
-  const { data: mps, error } = await sb.from("match_players").select("player_id, position, score, players(profile_id)").eq("match_id", f.matchId);
+  const { data: mps, error } = await sb
+    .from("match_players")
+    .select("player_id, position, score, time_ms, players(profile_id)")
+    .eq("match_id", f.matchId);
   if (error) return { ok: false, error: error.message, status: 500 };
   const rows = (mps ?? []) as {
     player_id: string;
     position: number | null;
     score: number | string | null;
+    time_ms?: number | string | null;
     players: { profile_id?: string | null } | { profile_id?: string | null }[] | null;
   }[];
+  // ⏱️ Time-Attack: nur der Held im Match – seine Zeit gegen das Limit
+  if (f.task) {
+    const heroP = String(run.hero.profile_id);
+    const me = rows.find((x) => {
+      const pr = Array.isArray(x.players) ? x.players[0] : x.players;
+      return String(pr?.profile_id ?? "") === heroP;
+    });
+    const timeMs = me?.time_ms != null && me.time_ms !== "" ? Number(me.time_ms) : null;
+    if (timeMs == null && !gaveUp) return { ok: false, error: "Noch keine Zeit eingetragen", status: 409 };
+    const res = resolveFight(run.map.data, run.state, { won: false, heroScore: null, enemyScore: null, timeMs, gaveUp });
+    if (!res.ok) return { ok: false, error: res.error, status: 409 };
+    if (res.xp) await addHeroXp(sb, run.hero.id, res.xp);
+    const last = res.state.log[res.state.log.length - 1];
+    return { ok: true, state: res.state, message: last ? `${last.icon} ${last.text}` : undefined, xp: res.xp };
+  }
+  if (gaveUp) return { ok: false, error: "Aufgeben gibt es nur bei Time-Attack", status: 400 };
   const profOf = (x: (typeof rows)[number]) => {
     const p = Array.isArray(x.players) ? x.players[0] : x.players;
     return p?.profile_id ? String(p.profile_id) : null;
@@ -461,4 +493,110 @@ async function rerollMachine(sb: Sb, run: AdvRun): Promise<Res> {
     log: [...st.log, { at: new Date().toISOString(), icon: "🎲", text: msg.slice(3) }].slice(-40),
   };
   return { ok: true, state: next, message: msg };
+}
+
+/** ⏱️ Time-Attack-Kampf: eigenes Timeplay-Turnier, Flipper mit Aufgaben (Wunsch/Tags), Aufgabe + Zeitlimit,
+ *  nur der Held im Match. status 404 = kein Flipper mit Aufgaben (→ die Route nimmt dann Matchplay). */
+async function createTimeFight(sb: Sb, run: AdvRun, onPath: boolean, place: AdvPlace): Promise<Res> {
+  const map = run.map.data;
+  const st = run.state;
+  if (!run.locationId) return { ok: false, error: "Das Abenteuer hat keine Location", status: 400 };
+  // Flipper der Location mit aktiven Aufgaben
+  const { data: lms, error: lmErr } = await sb.from("location_machines").select("id, name, tags").eq("location_id", run.locationId);
+  if (lmErr) return { ok: false, error: lmErr.message, status: 500 };
+  const lmList = (lms ?? []) as { id: string; name: string | null; tags?: unknown }[];
+  const { data: tasks, error: tkErr } = lmList.length
+    ? await sb
+        .from("machine_tasks")
+        .select("id, title, difficulty, active, location_machine_id")
+        .in("location_machine_id", lmList.map((x) => x.id))
+    : { data: [], error: null };
+  if (tkErr) return { ok: false, error: tkErr.message, status: 500 };
+  const activeTasks = ((tasks ?? []) as { id: string; title: string | null; difficulty: string | null; active: boolean | null; location_machine_id: string }[]).filter(
+    (t) => t.active !== false
+  );
+  const tasksByName = new Map<string, typeof activeTasks>();
+  for (const lm of lmList) {
+    const list = activeTasks.filter((t) => String(t.location_machine_id) === String(lm.id));
+    if (list.length) tasksByName.set(String(lm.name ?? "").trim().toLowerCase(), list);
+  }
+  if (!tasksByName.size) return { ok: false, error: "Keine Timeplay-Aufgaben", status: 404 };
+
+  const ens = await ensureStyleTournament(sb, run, "timeplay", null);
+  if (!ens.t) return { ok: false, error: ens.error ?? "Turnier fehlt", status: 500 };
+  const tid = ens.t.id;
+  const { data: players, error: plErr } = await sb.from("players").select("id, profile_id").eq("tournament_id", tid);
+  if (plErr) return { ok: false, error: plErr.message, status: 500 };
+  const me = (players ?? []).find((p: { profile_id: string | null }) => String(p.profile_id) === String(run.hero.profile_id)) as { id: string } | undefined;
+  if (!me) return { ok: false, error: "Der Held fehlt im Turnier", status: 400 };
+
+  const { data: machines, error: mcErr } = await sb.from("machines").select("id, name, active").eq("tournament_id", tid);
+  if (mcErr) return { ok: false, error: mcErr.message, status: 500 };
+  const tagsByName = new Map(lmList.map((x) => [String(x.name ?? "").trim().toLowerCase(), normalizeMachineTags(x.tags)]));
+  const candidates = ((machines ?? []) as { id: string; name: string | null; active: boolean | null }[])
+    .filter((m) => m.active !== false && tasksByName.has(String(m.name ?? "").trim().toLowerCase()))
+    .map((m) => ({ id: String(m.id), name: m.name, tags: tagsByName.get(String(m.name ?? "").trim().toLowerCase()) ?? [] }));
+  if (!candidates.length) return { ok: false, error: "Keine Timeplay-Aufgaben", status: 404 };
+  const pick = pickMachine(candidates, place, null);
+  if (!pick.machine) return { ok: false, error: "Kein Flipper gefunden", status: 404 };
+  const mTasks = tasksByName.get(String(pick.machine.name ?? "").trim().toLowerCase()) ?? [];
+  const task = mTasks[Math.floor(Math.random() * mTasks.length)];
+
+  // 📏 gelernt: ab 5 echten Zeiten zu dieser Aufgabe → Ø + 20 %
+  let avgMs: number | null = null;
+  const { data: tm } = await sb.from("matches").select("id").eq("task_id", task.id).limit(500);
+  const tmIds = ((tm ?? []) as { id: string }[]).map((x) => String(x.id));
+  if (tmIds.length) {
+    const { data: times } = await sb.from("match_players").select("time_ms").in("match_id", tmIds.slice(0, 200)).not("time_ms", "is", null);
+    const vals = ((times ?? []) as { time_ms: number | string }[]).map((x) => Number(x.time_ms)).filter((x) => Number.isFinite(x) && x > 0);
+    if (vals.length >= 5) avgMs = vals.reduce((a, b) => a + b, 0) / vals.length;
+  }
+  const base = baseTimeLimit(String(task.difficulty ?? "medium"), avgMs, onPath ? 100 : place.timeTight, st.difficulty);
+
+  const { data: rounds } = await sb.from("rounds").select("number").eq("tournament_id", tid);
+  const nextNumber = Math.max(0, ...((rounds ?? []) as { number: number | null }[]).map((x) => x.number ?? 0)) + 1;
+  const { data: round, error: nrErr } = await sb
+    .from("rounds")
+    .insert({ tournament_id: tid, format: "timeplay", number: nextNumber, status: "open", elo_enabled: false })
+    .select("id")
+    .single();
+  if (nrErr || !round) return { ok: false, error: `Runde anlegen fehlgeschlagen: ${nrErr?.message ?? "?"}`, status: 500 };
+  const { data: match, error: nmErr } = await sb
+    .from("matches")
+    .insert({ round_id: (round as { id: string }).id, machine_id: pick.machine.id, status: "open", game_number: 1, task_id: task.id })
+    .select("id")
+    .single();
+  if (nmErr || !match) return { ok: false, error: `Match anlegen fehlgeschlagen: ${nmErr?.message ?? "?"}`, status: 500 };
+  const { error: mpErr } = await sb
+    .from("match_players")
+    .insert({ match_id: (match as { id: string }).id, player_id: me.id, position: null, start_position: 1 });
+  if (mpErr) return { ok: false, error: `Spieler ins Match setzen fehlgeschlagen: ${mpErr.message}`, status: 500 };
+
+  const fightInfo = {
+    code: ens.t.code,
+    style: "timeplay" as const,
+    matchId: String((match as { id: string }).id),
+    roundNumber: nextNumber,
+    machineName: pick.machine.name,
+    fallback: pick.fallback,
+    botPlayerId: null,
+    task: {
+      id: String(task.id),
+      title: String(task.title ?? "Aufgabe"),
+      difficulty: String(task.difficulty ?? "medium"),
+      baseLimitSec: base.sec,
+      limitSec: base.sec,
+      learned: base.learned,
+    },
+  };
+  const res = onPath ? startPathFight(st, fightInfo) : startFight(map, st, fightInfo);
+  if (!res.ok) return { ok: false, error: res.error, status: 400 };
+  // ⏱️ Boni (Ausrüstung, Tränke, Zauber, Fähigkeiten, Gegner) aufs Limit rechnen
+  const f = res.state.fight;
+  if (f?.task) {
+    const foe = f.pathEnemy ?? (enemiesOf(place, res.state.world)[f.enemyIndex] ?? null);
+    const mods = fightMods(res.state.world, f.potions ?? [], f.spell ?? null, !!f.spellBlocked, f.spellsCast ?? [], st.heroSkills ?? [], foe);
+    f.task.limitSec = boostedTimeLimit(base.sec, mods);
+  }
+  return { ok: true, state: res.state };
 }

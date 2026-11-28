@@ -7,7 +7,23 @@ import type { AdvCalc } from "@/lib/adventure";
 const fmt = (n: number) => Math.round(n).toLocaleString("de-DE");
 const pctTxt = (p: number) => `${p > 0 ? "+" : "−"} ${Math.abs(p)} %`;
 
+const mmss = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, "0")}`;
+
 export default function AdventureCalc({ calc }: { calc: AdvCalc }) {
+  if (calc.time) {
+    const t = calc.time;
+    return (
+      <div className={"rounded-xl border px-3 py-2 text-sm " + (calc.won ? "border-emerald-200 bg-emerald-50" : "border-red-200 bg-red-50")}>
+        <div className="mb-0.5 text-xs font-semibold text-neutral-600">⏱️ Time-Attack ({calc.enemyName})</div>
+        <div>
+          📋 {t.task}: deine Zeit <b>{t.timeMs != null ? mmss(t.timeMs / 1000) : "–"}</b> · Limit <b>{mmss(t.limitSec)}</b>
+          {t.limitSec !== t.baseLimitSec ? <span className="text-neutral-500"> (Basis {mmss(t.baseLimitSec)} mit Boni)</span> : null}
+        </div>
+        <div className="font-bold">{calc.won ? "🏆 Geschafft – Sieg im Abenteuer" : "💔 Nicht geschafft – Niederlage"}</div>
+        {calc.notes.length ? <div className="text-xs text-neutral-600">{calc.notes.join(" · ")}</div> : null}
+      </div>
+    );
+  }
   const line = (score: number, parts: AdvCalc["heroParts"], adj: number, capped: number, force = false) => {
     const sum = parts.reduce((t, x) => t + x.pct, 0);
     return (
