@@ -15,6 +15,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { fetchAllIn } from "@/lib/supabaseChunks";
 import { cleanFeedItem } from "@/lib/feed";
+import { adventureFeedAllowed, isAdventureTournament } from "@/lib/adventureFeed";
 import { currentAge, feedCandidates, feedFingerprint, type FeedContext } from "@/lib/feedReplay";
 import { loadMachineRecords, loadPriorWins, loadStartElo } from "@/lib/feedContextServer";
 import { NOTIFICATION_SETTINGS_KEY, normalizeNotificationSettings, notifSetting, serverFeedOn } from "@/lib/notifications";
@@ -60,6 +61,7 @@ export async function POST(req: Request) {
   if (tErr) return fail(`Turnier laden fehlgeschlagen: ${tErr.message}`, 500);
   if (!t) return fail("Turnier nicht gefunden", 404);
   const tid = String(t.id);
+  const isAdv = await isAdventureTournament(sb, tid); // 🗺️ Abenteuer: nur passende Arten
 
   // Merkzettel (Fingerabdruck + offene Meldungen)
   const st = await sb.from("tournament_feed_state").select("fingerprint, pending").eq("tournament_id", tid).maybeSingle();
@@ -147,6 +149,7 @@ export async function POST(req: Request) {
     (c) =>
       !existing.has(c.item.key) &&
       notifSetting(settings, c.item.kind, "ticker").enabled &&
+      (!isAdv || adventureFeedAllowed(c.item.kind)) &&
       (c.age == null || c.age >= nowAge - 1)
   );
 

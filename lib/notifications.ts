@@ -516,6 +516,14 @@ export const NOTIFICATIONS: readonly NotificationDef[] = [
     },
   },
   {
+    id: "adventure",
+    icon: "🗺️",
+    title: "Abenteuer: Kampf, Boss, Ort, Stufe, Herausforderung, Auftrag",
+    when:
+      "Im Abenteuer: ⚔️ Sieg/Niederlage, 💀 Game Over, 🎉 Kapitel geschafft, 🗺️ neuer Ort entdeckt, ⭐ Stufenaufstieg, 🎸 Herausforderung geschafft, 📋 Auftrag erfüllt. Im Abenteuer erscheinen sonst nur Highscores, Score-Form und Bot-Sahnetage im Ticker.",
+    devices: { ticker: TICKER },
+  },
+  {
     id: "timer",
     icon: "⏱️",
     title: "Round-the-Pinball-Timer: Ansagen & End-Ton",

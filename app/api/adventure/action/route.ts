@@ -75,6 +75,7 @@ import {
 import { arcadeDuelWon } from "@/lib/arcade";
 import { ensureArcadeBots } from "@/lib/arcadeServer";
 import { addHeroXp, ensureStyleTournament, loadRunByCode, saveRun, type AdvRun } from "@/lib/adventureServer";
+import { adventureFeedItems, postAdventureFeed } from "@/lib/adventureFeed";
 import { skillChoices } from "@/lib/adventureItems";
 import { difficultyDef } from "@/lib/adventureEvents";
 import { normalizeMachineTags } from "@/lib/machineTags";
@@ -225,6 +226,21 @@ export async function POST(req: Request) {
 
     const err = await saveRun(sb, run.id, next);
     if (err) return fail(err, 500);
+    // 📣 wichtige neue Tagebuch-Einträge in den Ticker (alle Turniere des Abenteuers); nicht beim ⏪ Zurück
+    if (action !== "undo") {
+      const xpBefore = Number(run.hero.xp ?? 0);
+      const xpAfter = Math.max(0, xpBefore + (Number(next.xpGained ?? 0) - Number(run.state.xpGained ?? 0)));
+      await postAdventureFeed(
+        sb,
+        run.id,
+        adventureFeedItems(map, run.state, next, {
+          runId: run.id,
+          heroName: run.hero.name,
+          levelBefore: levelForXp(xpBefore),
+          levelAfter: levelForXp(xpAfter),
+        })
+      );
+    }
     return NextResponse.json({ ok: true, state: next, message, openCode });
   } catch (e: unknown) {
     console.error("adventure/action crash:", e);

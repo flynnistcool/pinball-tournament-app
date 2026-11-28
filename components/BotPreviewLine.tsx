@@ -12,6 +12,8 @@ export type BotPreview = {
   settings: { outlierChance: number; outlierMax: number };
   specialist: { isFavorite: boolean; isFlop: boolean } | null;
   fallback: string | null;
+  /** ⏱️ Spielzeit des Matches (Minuten) + Umrechnungs-Exponent wie beim Bot */
+  time?: { minutes: number | null; exponent: number };
 };
 
 const cache = new Map<string, Promise<BotPreview | null>>();

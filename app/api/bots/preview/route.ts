@@ -28,6 +28,8 @@ export async function GET(req: Request) {
         ok: true,
         range: c.range,
         settings: { outlierChance: c.settings.outlierChance, outlierMax: c.settings.outlierMax },
+        // ⏱️ Spielzeit des Matches + Umrechnung (für "Siegchance nach deinen Scores": eigene Scores gleich umrechnen)
+        time: { minutes: c.tournament.minutes ?? null, exponent: c.settings.timeExponent },
         machine: c.machine,
         specialist: c.specialist ? { isFavorite: c.specialist.isFavorite, isFlop: c.specialist.isFlop ?? false } : null,
         fallback: c.mirror?.fallback ?? null,

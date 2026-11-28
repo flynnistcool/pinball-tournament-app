@@ -5,12 +5,15 @@
 //   "nach Scores"     = in wie vielen deiner letzten Spiele an DIESEM Flipper (diese Location) hättest du diesen Bot
 //                       geschlagen? Je Score: Anteil seiner Würfe darunter (lib/botScoreRating botRollCdf), dann Mittelwert.
 // Nur Anzeige – noch nicht in der Favoriten-Rechnung. Ab MIN_SCORES eigenen Scores am Flipper.
+// ⏱️ Spielzeit (Nutzer 2026-11-29): Der Bot würfelt schon auf die Spielzeit des Matches umgerechnet – deine Scores
+//   werden genauso umgerechnet (Faktor wie beim Bot). Gibt es MIN_SCORES Scores mit GLEICHER Spielzeit, zählen nur diese.
 
 import { useEffect, useState } from "react";
 import { loadBotPreview, type BotPreview } from "@/components/BotPreviewLine";
 import { useMachineRecords } from "@/components/MatchRecordsLine";
 import { botRollCdf } from "@/lib/botScoreRating";
 import { machineKey, personalKey } from "@/lib/recordWatch";
+import { DEFAULT_PLAY_MINUTES, effectiveMinutes, timeFactor } from "@/lib/playMinutes";
 
 const MIN_SCORES = 5;
 const LAST_N = 10;
@@ -46,7 +49,16 @@ export default function BotScoreChance({
   }, [key, code, matchId, botPlayerId, machineName]);
 
   if (!machineName || !profileId || !pv?.range || !loaded?.enabled) return null;
-  const hist = (loaded.personalHistory?.[personalKey(String(profileId), machineKey(machineName))] ?? []).slice(-LAST_N);
+  const all = loaded.personalHistory?.[personalKey(String(profileId), machineKey(machineName))] ?? [];
+  const target = Number(pv.time?.minutes ?? DEFAULT_PLAY_MINUTES);
+  const exponent = Number(pv.time?.exponent ?? 1);
+  const withFactor = all.map((h) => {
+    const from = effectiveMinutes(h.format, h.minutes);
+    return { score: h.score * timeFactor(from, target, exponent), same: from === target };
+  });
+  const sameTime = withFactor.filter((h) => h.same);
+  const hist = (sameTime.length >= MIN_SCORES ? sameTime : withFactor).slice(-LAST_N);
+  const convertedN = hist.filter((h) => !h.same).length;
   const shape = { low: pv.range.low, high: pv.range.high, outlierChance: pv.settings.outlierChance, outlierMax: pv.settings.outlierMax };
   const scoreChance = hist.length >= MIN_SCORES ? hist.reduce((s, h) => s + botRollCdf(h.score, shape), 0) / hist.length : null;
   const pct = (x: number) => `${Math.round(x * 100)} %`;
@@ -60,7 +72,10 @@ export default function BotScoreChance({
         "• nach Elo: so rechnet die App heute (Balken, Favorit, TV, Handy).\n" +
         `• nach deinen Scores: In wie vielen deiner letzten ${LAST_N} Spiele an ${machineName} (diese Location) hättest du diesen Bot geschlagen? ` +
         "Für jeden Score zählt, wie viele seiner Würfe darunter liegen – davon der Durchschnitt.\n" +
-        `Ab ${MIN_SCORES} Spielen am Flipper. Noch nicht in der Favoriten-Rechnung.`
+        `Ab ${MIN_SCORES} Spielen am Flipper. Noch nicht in der Favoriten-Rechnung.\n` +
+        (convertedN
+          ? `⏱️ ${convertedN} von ${hist.length} Scores aus anderer Spielzeit auf ${target} min umgerechnet (wie beim Bot).`
+          : `⏱️ Alle Scores mit ${target} min Spielzeit.`)
       }
     >
       <span>📊 Siegchance</span>
@@ -71,7 +86,9 @@ export default function BotScoreChance({
       {scoreChance != null ? (
         <span>
           nach deinen Scores hier <b className="text-indigo-700">{pct(scoreChance)}</b>{" "}
-          <span className="text-neutral-400">({hist.length} Spiele)</span>
+          <span className="text-neutral-400">
+            ({hist.length} Spiele{convertedN ? `, ${convertedN} auf ${target} min umgerechnet` : ""})
+          </span>
           {diff != null && Math.abs(diff) >= 5 ? (
             <span className={diff > 0 ? "ml-1 text-emerald-600" : "ml-1 text-rose-500"}>
               {diff > 0 ? "▲" : "▼"} {Math.abs(diff)}

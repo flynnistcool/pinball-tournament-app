@@ -12303,6 +12303,41 @@ async function registerFinalWin(playerId: string, winnerName: string, tvWin: Win
     
     const isFinished = data?.tournament?.status === "finished";
 
+    // 🗺️ Abenteuer: Löschen entfernt das GANZE Abenteuer (alle Turniere, Spielstand, Erfahrung)
+    if (data?.tournament?.adventure_run_id) {
+      let list = "";
+      try {
+        const rr = await fetch(`/api/adventure/run?code=${encodeURIComponent(code)}`, { cache: "no-store" });
+        const jj = await rr.json().catch(() => ({}));
+        const styleName = (t: any) =>
+          t.format === "rotation" ? `🔄 Round the Pinball${t.play_minutes ? ` (${t.play_minutes} Min)` : ""}` : t.format === "timeplay" ? "⏱️ Time-Attack" : "⚔️ Matchplay";
+        list = (jj?.tournaments ?? []).map((t: any) => `• ${styleName(t)} – ${t.code}`).join("\n");
+      } catch {
+        /* Liste ist nur Zusatz */
+      }
+      const advMsg =
+        "🗑 ABENTEUER wirklich ENDGÜLTIG löschen?\n\n" +
+        "Gelöscht werden ALLE Turniere dieses Abenteuers" +
+        (list ? ":\n" + list : "") +
+        "\n\nmit allen Matches, Scores und Ticker-Meldungen, dazu der Spielstand. " +
+        "Die Erfahrung, die der Held in diesem Abenteuer bekommen hat, wird wieder abgezogen.\n" +
+        "Elo ändert sich nicht (gegen Bots zählt keine Elo).";
+      if (!confirm(advMsg)) return;
+      const res = await fetch("/api/tournaments/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || j?.ok === false) {
+        alert(j.error ?? "Löschen fehlgeschlagen");
+        return;
+      }
+      localStorage.removeItem("pb_code");
+      location.href = "/t";
+      return;
+    }
+
     const msg = isFinished
       ? "⚠️ Turnier wirklich ENDGÜLTIG löschen?\n\nHinweis: Das Turnier ist bereits beendet. Elo-Werte der Spieler bleiben unverändert."
       : "⚠️ Turnier wirklich ENDGÜLTIG löschen?\n\nHinweis: Dieses Turnier ist noch nicht beendet. Die Elo-Werte der Spieler werden auf den Stand vor diesem Turnier zurückgesetzt.";

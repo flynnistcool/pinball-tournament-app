@@ -5,6 +5,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { cleanFeedItem, type FeedItemInput } from "@/lib/feed";
+import { adventureFeedAllowed, isAdventureTournament } from "@/lib/adventureFeed";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -14,7 +15,7 @@ const fail = (error: string, status: number) => NextResponse.json({ ok: false, e
 export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
   const code = String(body?.code ?? "").trim().toUpperCase();
-  const items = ((Array.isArray(body?.items) ? body.items : []) as unknown[])
+  let items = ((Array.isArray(body?.items) ? body.items : []) as unknown[])
     .map(cleanFeedItem)
     .filter((x): x is FeedItemInput => !!x)
     .slice(0, 20);
@@ -25,6 +26,11 @@ export async function POST(req: Request) {
   const { data: t, error: tErr } = await sb.from("tournaments").select("id").eq("code", code).maybeSingle();
   if (tErr) return fail(`Turnier laden fehlgeschlagen: ${tErr.message}`, 500);
   if (!t) return fail("Turnier nicht gefunden", 404);
+  // 🗺️ Abenteuer: nur passende Arten (Highscores, Score-Form, Bot-Sahnetag, Abenteuer-Meldungen)
+  if (await isAdventureTournament(sb, String(t.id))) {
+    items = items.filter((it) => adventureFeedAllowed(it.kind));
+    if (!items.length) return NextResponse.json({ ok: true, added: 0 });
+  }
 
   const baseRows = items.map((it) => ({
     tournament_id: t.id,

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { unbookElo } from "@/lib/eloBooking";
+import { deleteAdventure } from "@/lib/adventureDelete";
 
 export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
@@ -27,6 +28,18 @@ export async function POST(req: Request) {
   }
 
   const tid = t.id;
+
+  // 🗺️ Gehört das Turnier zu einem Abenteuer → das GANZE Abenteuer löschen (alle Turniere, Spielstand, Erfahrung)
+  const { data: adv } = await sb.from("tournaments").select("adventure_run_id").eq("id", tid).maybeSingle();
+  const advRunId = (adv as { adventure_run_id?: string | null } | null)?.adventure_run_id ?? null;
+  if (advRunId) {
+    try {
+      const info = await deleteAdventure(sb, String(advRunId));
+      return NextResponse.json({ ok: true, adventure: true, ...info });
+    } catch (e: any) {
+      return NextResponse.json({ ok: false, error: String(e?.message ?? e) }, { status: 500 });
+    }
+  }
 
   // 2️⃣ Wenn Turnier NICHT beendet ist → Elo / Stat-Werte der Profile zurücksetzen
   if (t.status !== "finished") {
