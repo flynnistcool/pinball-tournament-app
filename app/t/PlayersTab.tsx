@@ -199,6 +199,8 @@ import { Button, Card, CardBody, CardHeader, Input, Select } from "@/components/
 import { EloSparkline, WinrateSparkline } from "@/components/charts";
 import RivalsPanel from "@/components/RivalsPanel";
 import PlayerOverviewCard from "@/components/PlayerOverviewCard";
+import PlayerScoreBalanceCard from "@/components/PlayerScoreBalanceCard";
+import TournamentBalancePanel from "@/components/TournamentBalancePanel";
 import AchievementsPanel from "@/components/AchievementsPanel";
 import { SUPER_FINAL_TP_BONUS } from "@/lib/points";
 import { joinTournamentByCode } from "@/lib/joinTournament";
@@ -735,6 +737,8 @@ function Sparkline({ values }: { values: number[] }) {
 export default function PlayersTab({ isAdmin, joined, setJoined }: PlayersTabProps){
   const router = useRouter();
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  // 🏅 Turniererfolge: welches Turnier ist aufgeklappt (Bilanz aller Spieler)? – immer nur eins
+  const [openSuccessKey, setOpenSuccessKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -5746,6 +5750,8 @@ return (
                             machineStats={machineStatsArray}
                           />
                         ) : null}
+                        {/* 📈 Bilanz der letzten 10 Spiele (Score vs. eigener Ø / Bestwert) */}
+                        {!p.exclude_from_stats ? <PlayerScoreBalanceCard profileId={String(p.id)} /> : null}
                         {/* 🤖 Bilanz gegen die KI-Bots */}
                         <BotStatsCard profileId={p.id} />
                         {/* Performance-Blöcke: Matches, Turniere, Super-Finale */}
@@ -6330,7 +6336,7 @@ return (
                                     subtitle="Turnierpunkte, Turnierplatzierung, Super-Finale Platzierung, Elo"
                                   />
                                 </div>
-<div className="space-y-1 max-h-40 overflow-y-auto pr-1">
+<div className={"space-y-1 overflow-y-auto pr-1 " + (openSuccessKey ? "max-h-[80vh]" : "max-h-[21rem]")}>
   {withDelta
     .slice()
     .reverse()
@@ -6360,10 +6366,31 @@ return (
       const isWorst =
         !isStartRow && worstRow && pt.tournamentId === worstRow.tournamentId;
 
+      // 📈 aufklappbar (Bilanz aller Spieler), wenn das Turnier einen Code hat
+      const rowCode = !isStartRow ? String(pt.code ?? "").trim() : "";
+      const rowKey = `${pt.tournamentId ?? "start"}-${pt.created_at ?? idx}`;
+      const rowOpen = !!rowCode && openSuccessKey === rowKey;
+
       return (
+        <div key={rowKey} id={`success-row-${rowKey}`} className={rowOpen ? "rounded-lg ring-1 ring-indigo-200" : ""}>
         <div
-          key={`${pt.tournamentId ?? "start"}-${pt.created_at ?? idx}`}
-          className="group relative flex items-center justify-between gap-2 rounded-lg bg-neutral-50 px-2 py-1.5"
+          className={
+            "group relative flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 " +
+            (rowCode ? "cursor-pointer hover:bg-neutral-100 " : "") +
+            (rowOpen ? "bg-indigo-50" : "bg-neutral-50")
+          }
+          role={rowCode ? "button" : undefined}
+          title={rowCode ? (rowOpen ? "Bilanz zuklappen" : "Bilanz aller Spieler aufklappen") : undefined}
+          onClick={() => {
+            if (!rowCode) return;
+            const next = rowOpen ? null : rowKey;
+            setOpenSuccessKey(next);
+            if (next)
+              setTimeout(
+                () => document.getElementById(`success-row-${next}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" }),
+                80
+              );
+          }}
         >
           <div className="min-w-0">
             <div className="truncate text-sm font-medium flex items-center gap-2">
@@ -6373,7 +6400,8 @@ return (
     type="button"
     title="Turnier öffnen"
     className="opacity-60 hover:opacity-100 transition"
-    onClick={() => {
+    onClick={(e) => {
+      e.stopPropagation();
       const c = String(pt.code ?? "").trim();
       if (c) openByCode(c);
     }}
@@ -6457,6 +6485,15 @@ return (
               </div>
             )}
           </div>
+          {rowCode ? (
+            <span className={"shrink-0 text-neutral-400 transition-transform " + (rowOpen ? "rotate-90" : "")}>▸</span>
+          ) : null}
+        </div>
+        {rowOpen ? (
+          <div className="rounded-b-lg bg-white p-3">
+            <TournamentBalancePanel code={rowCode} profiles={profiles} />
+          </div>
+        ) : null}
         </div>
       );
     })}

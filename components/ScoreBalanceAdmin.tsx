@@ -21,7 +21,7 @@ type AdminData = {
   match_players?: readonly { match_id: string; player_id: string; score: number | string | null }[];
 };
 
-function pctTxt(p: number) {
+export function pctTxt(p: number) {
   return `${p > 0 ? "+" : ""}${p} %`;
 }
 
@@ -40,7 +40,8 @@ function Bar({ label, value, max, cls, strong }: { label: string; value: number 
   );
 }
 
-function MatchBlock({ r }: { r: BalanceRow }) {
+/** Ein Spiel: Balken Score / Ø / Bestwert – auch in der Spieler-Statistik (PlayerScoreBalanceCard) */
+export function MatchBlock({ r, scoreLabel = "Heute" }: { r: BalanceRow; scoreLabel?: string }) {
   const max = Math.max(r.score, r.avg ?? 0, r.best ?? 0);
   const above = r.avg != null ? r.score > r.avg : null;
   const noRef = r.avg == null && r.best == null;
@@ -62,7 +63,7 @@ function MatchBlock({ r }: { r: BalanceRow }) {
       </div>
       <div className="space-y-0.5">
         <Bar
-          label="Heute"
+          label={scoreLabel}
           value={r.score}
           max={max}
           strong
@@ -125,9 +126,12 @@ const ScoreBalanceAdmin = forwardRef<
     profiles?: readonly { id: string; is_bot?: boolean | null }[];
     /** wird hochgezählt (Sprungknopf) → Karte aufklappen */
     openNonce?: number;
+    /** eingebettet (z. B. Spieler-Statistik → Turniererfolge): immer offen, ohne eigene Kopfzeile */
+    embedded?: boolean;
   }
->(function ScoreBalanceAdmin({ code, data, profiles, openNonce = 0 }, ref) {
-  const [open, setOpen] = useState(false);
+>(function ScoreBalanceAdmin({ code, data, profiles, openNonce = 0, embedded = false }, ref) {
+  const [openState, setOpen] = useState(false);
+  const open = embedded || openState;
   useEffect(() => {
     if (!openNonce) return;
     setOpen(true);
@@ -138,6 +142,7 @@ const ScoreBalanceAdmin = forwardRef<
     }
   }, [openNonce]);
   useEffect(() => {
+    if (embedded) return;
     try {
       if (window.localStorage.getItem(OPEN_KEY) === "1") setOpen(true);
     } catch {
@@ -173,7 +178,8 @@ const ScoreBalanceAdmin = forwardRef<
   );
 
   return (
-    <div ref={ref} className="mt-6 rounded-2xl border bg-white">
+    <div ref={ref} className={embedded ? "" : "mt-6 rounded-2xl border bg-white"}>
+      {embedded ? null : (
       <button type="button" onClick={toggle} className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left">
         <div>
           <div className="font-semibold">📈 Bilanz</div>
@@ -181,8 +187,9 @@ const ScoreBalanceAdmin = forwardRef<
         </div>
         <span className="text-neutral-400">{open ? "▲" : "▼"}</span>
       </button>
+      )}
       {open ? (
-        <div className="border-t px-4 py-3">
+        <div className={embedded ? "" : "border-t px-4 py-3"}>
           {!refs ? (
             <div className="text-sm text-neutral-500">{error ? "Vergleichswerte konnten nicht geladen werden." : "Lade …"}</div>
           ) : !refs.enabled ? (
