@@ -79,7 +79,8 @@ export async function POST(req: Request) {
     let message: string | undefined;
     let openCode: string | undefined;
     if (action === "move") {
-      const res = moveTo(map, run.state, String(body?.target ?? ""));
+      // flee: true = mit 🏃 Fluchttrank aus einem Ort ohne Rückzug fliehen
+      const res = moveTo(map, run.state, String(body?.target ?? ""), new Date(), Math.random, body?.flee === true);
       if (!res.ok) return fail(res.error, 400);
       next = recordStep(run.state, res.state, "move");
     } else if (action === "heal") {

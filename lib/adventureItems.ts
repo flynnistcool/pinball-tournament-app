@@ -7,6 +7,18 @@ export const ADV_BONUS_CAP = 30;
 export type AdvRarity = "common" | "rare" | "epic" | "legendary";
 export const RARITY_ICON: Record<AdvRarity, string> = { common: "⚪", rare: "🔵", epic: "🟣", legendary: "🟡" };
 
+// 🔥🧊💀🌿 Elemente der Gegner (Schritt 9) – manche Ausrüstung/Tränke wirken dagegen stärker
+export type AdvElement = "fire" | "ice" | "undead" | "nature";
+export const ELEMENTS: { key: AdvElement; icon: string; name: string }[] = [
+  { key: "fire", icon: "🔥", name: "Feuer" },
+  { key: "ice", icon: "🧊", name: "Eis" },
+  { key: "undead", icon: "💀", name: "Untot" },
+  { key: "nature", icon: "🌿", name: "Natur" },
+];
+export function elementDef(key: string | null | undefined) {
+  return ELEMENTS.find((e) => e.key === key) ?? null;
+}
+
 export type AdvGearSlot = "weapon" | "armor" | "amulet";
 export const SLOT_LABEL: Record<AdvGearSlot, { icon: string; label: string }> = {
   weapon: { icon: "⚔️", label: "Waffe" },
@@ -28,13 +40,15 @@ export type AdvGear = {
   enemyPct?: number;
   /** Amulett-Wirkungen */
   effect?: "kickback" | "goldplus" | "seer" | "ward";
+  /** zusätzlicher Bonus gegen ein Element (z. B. Glutklinge gegen Eis +10 %) */
+  vs?: { element: AdvElement; pct: number };
   hint: string;
 };
 
 export const ADV_GEAR: AdvGear[] = [
   { key: "holzflipper", slot: "weapon", icon: "🗡️", name: "Holzflipper", rarity: "common", price: 30, heroPct: 5, hint: "+5 % Score" },
   { key: "stahlflipper", slot: "weapon", icon: "⚔️", name: "Stahlflipper", rarity: "rare", price: 70, heroPct: 10, hint: "+10 % Score" },
-  { key: "glutklinge", slot: "weapon", icon: "🔥", name: "Glutklinge", rarity: "epic", price: 120, heroPct: 15, hint: "+15 % Score" },
+  { key: "glutklinge", slot: "weapon", icon: "🔥", name: "Glutklinge", rarity: "epic", price: 120, heroPct: 15, vs: { element: "ice", pct: 10 }, hint: "+15 % Score, gegen 🧊 Eis +25 %" },
   { key: "sternenklinge", slot: "weapon", icon: "✨", name: "Sternenklinge", rarity: "legendary", price: null, heroPct: 20, hint: "+20 % Score (nur an besonderen Orten / bei Endbossen)" },
   { key: "lederweste", slot: "armor", icon: "🧥", name: "Lederweste", rarity: "common", price: 30, enemyPct: 5, hint: "Gegner −5 %" },
   { key: "magnetschild", slot: "armor", icon: "🛡️", name: "Magnet-Schild", rarity: "rare", price: 80, enemyPct: 10, hint: "Gegner −10 %" },
@@ -50,8 +64,10 @@ export type AdvPotion = {
   icon: string;
   name: string;
   price: number;
-  /** "now" = sofort (Heiltrank), "fight" = für den nächsten Kampf bereitlegen */
-  use: "now" | "fight";
+  /** "now" = sofort (Heiltrank), "fight" = für den nächsten Kampf bereitlegen, "flee" = Flucht (Ort ohne Rückzug) */
+  use: "now" | "fight" | "flee";
+  /** wirkt nur gegen dieses Element (Gegner −pct %) */
+  vs?: { element: AdvElement; pct: number };
   heroPct?: number;
   enemyPct?: number;
   /** Glückstrank: Flipper neu auslosen (im Kampf, vor dem ersten Score) */
@@ -64,6 +80,8 @@ export const ADV_POTIONS: AdvPotion[] = [
   { key: "kraftrank", icon: "💪", name: "Kraftrank", price: 25, use: "fight", heroPct: 15, hint: "+15 % Score für einen Kampf" },
   { key: "nebeltrank", icon: "🌀", name: "Nebeltrank", price: 25, use: "fight", enemyPct: 15, hint: "Gegner −15 % für einen Kampf" },
   { key: "glueckstrank", icon: "🎲", name: "Glückstrank", price: 20, use: "fight", reroll: true, hint: "Flipper im Kampf neu auslosen (vor dem ersten Score)" },
+  { key: "fluchttrank", icon: "🏃", name: "Fluchttrank", price: 30, use: "flee", hint: "aus einem Ort ohne Rückzug fliehen" },
+  { key: "weihwasser", icon: "💧", name: "Weihwasser", price: 30, use: "fight", vs: { element: "undead", pct: 20 }, hint: "gegen 💀 Untote: Gegner −20 % (sonst ohne Wirkung)" },
 ];
 
 export const POTION_SLOTS = 3;
@@ -78,7 +96,7 @@ export function potionDef(key: string | null | undefined): AdvPotion | null {
 // ─────────────────────────────────────────────────────────────────────────────
 // 🔮 Gegner-Zauber (im Editor je Gegner + Chance; vor dem Kampf angekündigt)
 
-export type AdvSpellKey = "weaken" | "shield" | "drain" | "steal" | "ban";
+export type AdvSpellKey = "weaken" | "shield" | "drain" | "steal" | "ban" | "curse";
 export type AdvSpell = { key: AdvSpellKey; icon: string; name: string; hint: string; heroPct?: number; enemyPct?: number };
 
 export const ADV_SPELLS: AdvSpell[] = [
@@ -87,6 +105,7 @@ export const ADV_SPELLS: AdvSpell[] = [
   { key: "drain", icon: "🩸", name: "Lebensraub", hint: "verlierst du, kostet es 2 ❤️" },
   { key: "steal", icon: "💰", name: "Diebstahl", hint: "verlierst du, klaut er 15 % deines Golds" },
   { key: "ban", icon: "🕸️", name: "Bann", hint: "deine Tränke wirken in diesem Kampf nicht" },
+  { key: "curse", icon: "💀", name: "Fluch", hint: "bleibt an dir haften: −5 % Score, bis du im Tempel rastest" },
 ];
 
 export function spellDef(key: string | null | undefined): AdvSpell | null {

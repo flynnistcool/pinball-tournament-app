@@ -13,13 +13,14 @@ import AdventureHeroCard from "@/components/AdventureHeroCard";
 import AdventureShop from "@/components/AdventureShop";
 import AdventureCalc from "@/components/AdventureCalc";
 import BotPreviewLine from "@/components/BotPreviewLine";
-import { gearDef, heroSpellDef, potionDef, skillChoices, skillDef, spellDef } from "@/lib/adventureItems";
+import { elementDef, gearDef, heroSpellDef, potionDef, skillChoices, skillDef, spellDef } from "@/lib/adventureItems";
 import {
   ADV_BOT_KINDS,
   advItem,
   advStyleDef,
   blockedBy,
   canEnter,
+  trappedHere,
   currentEnemy,
   heroTitle,
   levelForXp,
@@ -97,14 +98,14 @@ export default function AdventurePanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [code, stateKey]);
 
-  async function act(action: string, target?: string, quiet = false) {
+  async function act(action: string, target?: string, quiet = false, extra?: Record<string, unknown>) {
     if (busy) return;
     setBusy(true);
     try {
       const r = await fetch("/api/adventure/action", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code, action, target }),
+        body: JSON.stringify({ code, action, target, ...(extra ?? {}) }),
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j?.ok) {
@@ -194,7 +195,8 @@ export default function AdventurePanel({
   const selVis = visibility(map, w, selId);
   const isHere = selId === w.place;
   const isNeighbor = neighbors(map, w.place).includes(selId);
-  const guard = sel && !isHere ? blockedBy(map, w, sel.id) : null;
+  const trapped = trappedHere(map, w);
+  const guard = sel && !isHere && !trapped ? blockedBy(map, w, sel.id) : null;
   const gate0 = sel ? canEnter(sel, w) : { ok: false, reason: null };
   const gate = gate0.ok && guard ? { ok: false, reason: `🚧 ${guard.icon} ${guard.name} versperrt den Weg – erst besiegen oder zurückgehen` } : gate0;
   const enemy = sel ? currentEnemy(sel, w) : null;
@@ -233,6 +235,11 @@ export default function AdventurePanel({
           {Array.from({ length: w.maxHearts }, (_, i) => (i < w.hearts ? "❤️" : "🖤")).join("")}
         </div>
         <div className="text-lg font-bold tabular-nums text-amber-700">💰 {w.gold}</div>
+        {w.cursed ? (
+          <div className="rounded-full bg-purple-100 px-2 py-0.5 text-xs font-semibold text-purple-800" title="−5 % Score, bis du im Tempel (volle Heilung) rastest">
+            💀 verflucht −5 %
+          </div>
+        ) : null}
         <div className="text-sm text-neutral-600">🏆 {w.wins} Siege</div>
         <button
           type="button"
@@ -307,6 +314,10 @@ export default function AdventurePanel({
         <AdventureHeroCard
           world={w}
           skills={heroSkills}
+          foe={(() => {
+            const pl = placeById(map, w.place);
+            return pl ? currentEnemy(pl, w)?.enemy ?? null : null;
+          })()}
           disabled={off}
           fightRunning={!!fight}
           onAction={(a, k) => act(a === "light" ? "light" : a, k)}
@@ -447,6 +458,9 @@ export default function AdventurePanel({
               {sel.text ? <div className="text-sm text-neutral-600">{sel.text}</div> : null}
               {!gate.ok ? <div className="text-sm font-semibold text-amber-700">{gate.reason}</div> : null}
               {sel.save ? <div className="text-xs text-blue-700">💾 Speicherpunkt</div> : null}
+              {sel.noRetreat ? (
+                <div className="text-xs font-semibold text-red-700">🚪 Kein Rückzug – wer reingeht, muss alle Gegner besiegen (oder 🏃 Fluchttrank).</div>
+              ) : null}
               {sel.healHearts > 0 ? (
                 <div className="text-xs text-rose-700">
                   ❤️ Rasten: {sel.healHearts >= 99 ? "alle Herzen" : `${sel.healHearts} Herz`} für {sel.healCost ? `${sel.healCost} Gold` : "gratis"}
@@ -495,6 +509,8 @@ export default function AdventurePanel({
                         <span className="font-semibold">{e.name}</span>
                         <span className="text-xs text-neutral-500">
                           {k?.icon} {k?.label} · Elo {e.elo}
+                          {e.element ? ` · ${elementDef(e.element)?.icon} ${elementDef(e.element)?.name}` : ""}
+                          {e.bossPct ? ` · 👑 Boss +${e.bossPct} %` : ""}
                         </span>
                       </div>
                     );
@@ -537,7 +553,7 @@ export default function AdventurePanel({
                     ❤️ Rasten{sel.healCost ? ` (${sel.healCost} Gold)` : ""}
                   </button>
                 ) : null}
-                {!isHere && isNeighbor && !fight ? (
+                {!isHere && isNeighbor && !fight && !trapped ? (
                   <button
                     type="button"
                     disabled={off || !gate.ok}
@@ -546,6 +562,23 @@ export default function AdventurePanel({
                   >
                     ➡️ Hinziehen
                   </button>
+                ) : null}
+                {!isHere && isNeighbor && !fight && trapped && w.visited.includes(sel.id) ? (
+                  <button
+                    type="button"
+                    disabled={off || !w.potions.includes("fluchttrank")}
+                    onClick={() => {
+                      if (confirm("🏃 Mit dem Fluchttrank fliehen? Der Trank ist danach weg."))
+                        act("move", sel.id, false, { flee: true }).then((ok) => ok && setSelected(null));
+                    }}
+                    className="rounded-xl bg-amber-600 px-3 py-2 text-sm font-bold text-white shadow disabled:opacity-40"
+                    title={w.potions.includes("fluchttrank") ? "Fluchttrank trinken und fliehen" : "Du hast keinen Fluchttrank"}
+                  >
+                    🏃 Fliehen {w.potions.includes("fluchttrank") ? "" : "(kein Fluchttrank)"}
+                  </button>
+                ) : null}
+                {!isHere && trapped ? (
+                  <div className="w-full text-xs font-semibold text-red-700">🚪 Kein Rückzug – erst alle Gegner hier besiegen.</div>
                 ) : null}
                 {!isHere && !isNeighbor ? <div className="text-xs text-neutral-500">Von {here?.name ?? "hier"} führt kein direkter Weg dorthin.</div> : null}
               </div>

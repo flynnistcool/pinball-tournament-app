@@ -8,7 +8,7 @@ const fmt = (n: number) => Math.round(n).toLocaleString("de-DE");
 const pctTxt = (p: number) => `${p > 0 ? "+" : "−"} ${Math.abs(p)} %`;
 
 export default function AdventureCalc({ calc }: { calc: AdvCalc }) {
-  const line = (score: number, parts: AdvCalc["heroParts"], adj: number, capped: number) => {
+  const line = (score: number, parts: AdvCalc["heroParts"], adj: number, capped: number, force = false) => {
     const sum = parts.reduce((t, x) => t + x.pct, 0);
     return (
       <>
@@ -20,7 +20,7 @@ export default function AdventureCalc({ calc }: { calc: AdvCalc }) {
           </span>
         ))}
         {sum !== capped ? <span className="text-neutral-500"> (begrenzt auf {capped > 0 ? "+" : ""}{capped} %)</span> : null}
-        {parts.length ? <b> = {fmt(adj)}</b> : null}
+        {parts.length || force ? <b> = {fmt(adj)}</b> : null}
       </>
     );
   };
@@ -31,7 +31,8 @@ export default function AdventureCalc({ calc }: { calc: AdvCalc }) {
         <span className="text-neutral-500">Du:</span> {line(calc.heroScore, calc.heroParts, calc.heroAdj, calc.heroPct)}
       </div>
       <div>
-        <span className="text-neutral-500">Gegner:</span> {line(calc.enemyScore, calc.enemyParts, calc.enemyAdj, calc.enemyPct)}
+        <span className="text-neutral-500">Gegner:</span> {line(calc.enemyScore, calc.enemyParts, calc.enemyAdj, calc.enemyPct, !!calc.bossPct)}
+        {calc.bossPct ? <span className="text-red-700"> (inkl. 👑 Boss-Zuschlag + {calc.bossPct} %)</span> : null}
       </div>
       <div className="font-bold">{calc.won ? "🏆 Sieg im Abenteuer" : "💔 Niederlage im Abenteuer"}</div>
       {calc.notes.length ? <div className="text-xs text-neutral-600">{calc.notes.join(" · ")}</div> : null}

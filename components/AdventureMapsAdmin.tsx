@@ -23,7 +23,7 @@ import {
   type AdvStyle,
 } from "@/lib/adventure";
 import { PLAY_MINUTE_OPTIONS } from "@/lib/playMinutes";
-import { ADV_GEAR, ADV_SPELLS, HERO_SPELLS, RARITY_ICON, type AdvShopSize, type AdvSpellKey } from "@/lib/adventureItems";
+import { ADV_GEAR, ADV_SPELLS, ELEMENTS, HERO_SPELLS, RARITY_ICON, type AdvElement, type AdvShopSize, type AdvSpellKey } from "@/lib/adventureItems";
 import { MACHINE_TAGS } from "@/lib/machineTags";
 
 type MapRow = { id: string | null; name: string; chapter: number; active: boolean; data: AdvMapData };
@@ -149,6 +149,7 @@ export default function AdventureMapsAdmin() {
         shop: "none",
         teach: [],
         rewardSpell: null,
+        noRetreat: false,
       });
     });
     setSel(id);
@@ -369,6 +370,34 @@ export default function AdventureMapsAdmin() {
                         </label>
                       ) : null}
                     </div>
+                    {/* 🔥🧊💀🌿 Element + 👑 Boss-Zuschlag */}
+                    <div className="grid grid-cols-[minmax(0,1fr)_7rem] items-center gap-1">
+                      <select
+                        className={inp}
+                        value={en.element ?? ""}
+                        onChange={(e) => updPlace((p) => void (p.enemies[i].element = (e.target.value || null) as AdvElement | null))}
+                      >
+                        <option value="">kein Element</option>
+                        {ELEMENTS.map((x) => (
+                          <option key={x.key} value={x.key}>
+                            {x.icon} {x.name}
+                          </option>
+                        ))}
+                      </select>
+                      <label className="flex items-center gap-1 text-xs text-neutral-500" title="👑 Boss-Zuschlag auf seinen Score (zusätzlich zur ±30-%-Grenze)">
+                        👑+
+                        <input
+                          type="number"
+                          min={0}
+                          max={200}
+                          step={10}
+                          className={inp}
+                          value={en.bossPct ?? 0}
+                          onChange={(e) => updPlace((p) => void (p.enemies[i].bossPct = Math.max(0, Math.min(200, Number(e.target.value) || 0))))}
+                        />
+                        %
+                      </label>
+                    </div>
                     {/* 🎁 Beute-Chance (leer = Standard) */}
                     <label className="flex items-center gap-2 text-xs text-neutral-500">
                       🎁 Beute-Chance
@@ -452,6 +481,10 @@ export default function AdventureMapsAdmin() {
                     <label className="flex items-center gap-1">
                       <input type="checkbox" checked={place.final} onChange={(e) => updPlace((p) => void (p.final = e.target.checked))} />
                       🏁 Kapitel geschafft, wenn besiegt
+                    </label>
+                    <label className="flex items-center gap-1" title="Wer hier ist, kommt erst raus, wenn alle Gegner besiegt sind – oder mit 🏃 Fluchttrank">
+                      <input type="checkbox" checked={place.noRetreat} onChange={(e) => updPlace((p) => void (p.noRetreat = e.target.checked))} />
+                      🚪 kein Rückzug
                     </label>
                   </div>
                 ) : null}
