@@ -293,7 +293,12 @@ export default function AdventurePanel({
       ) : null}
 
       <div className="grid gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <AdventureMapView map={map} world={w} selectedId={selId} onSelect={setSelected} />
+        <div className="space-y-1">
+          <AdventureMapView map={map} world={w} selectedId={selId} onSelect={setSelected} />
+          <div className="text-[11px] text-neutral-500">
+            👆 Orte mit <span className="font-semibold text-amber-600">gelb gestricheltem Ring</span> erreichst du direkt: antippen, dann rechts ➡️ Hinziehen.
+          </div>
+        </div>
 
         {/* gewählter Ort */}
         <div className="space-y-2 rounded-xl border bg-white p-3">
@@ -301,6 +306,23 @@ export default function AdventurePanel({
             <>
               <div className="text-lg font-bold">❔ Unbekannter Ort</div>
               <div className="text-sm text-neutral-600">🌫️ Im Nebel – erst wer hingeht, sieht, was dort wartet.</div>
+              {!gate.ok ? <div className="text-sm font-semibold text-amber-700">{gate.reason}</div> : null}
+              {isNeighbor && !fight ? (
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    disabled={off || !gate.ok}
+                    onClick={() => act("move", sel.id).then((ok) => ok && setSelected(null))}
+                    className="rounded-xl bg-indigo-600 px-3 py-2 text-sm font-bold text-white shadow hover:bg-indigo-700 disabled:opacity-40"
+                  >
+                    ➡️ Hinziehen
+                  </button>
+                  {(() => {
+                    const q = pathBetween(map, w.place, sel.id);
+                    return q ? <div className="mt-1 text-[11px] text-neutral-500">{DANGER_LABEL[q.danger]}</div> : null;
+                  })()}
+                </div>
+              ) : null}
             </>
           ) : sel ? (
             <>
