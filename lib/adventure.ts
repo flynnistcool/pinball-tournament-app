@@ -806,7 +806,7 @@ export function moveTo(
     const path = pathBetween(map, here, target);
     const ev = path ? rollPathEvent(path.danger, { difficulty: st.difficulty, gold: world.gold }, rnd) : null;
     if (ev) {
-      world.travel = { from: here, to: target, at: 0.35 + rnd() * 0.3, event: ev };
+      world.travel = { from: here, to: target, at: 0.5, event: ev }; // 🛤️ immer auf halber Strecke (Nutzer 2026-11-29)
       const info = EVENT_INFO[ev.kind];
       return { ok: true, state: withLog({ ...st, world }, info.icon, `Unterwegs nach ${place.name}: ${info.label}`, now) };
     }

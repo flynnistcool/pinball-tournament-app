@@ -146,7 +146,10 @@ export default function AdventureMapView({
   const reachable = shown && !walk ? new Set(neighbors(map, shown.place)) : new Set<string>();
 
   // Position des laufenden Helden (mit Halt unterwegs)
-  let walker: { x: number; y: number; bob: number; stopped: WalkStop | null } | null = null;
+  let walker: { x: number; y: number; bob: number; lift: number; stopped: WalkStop | null } | null = null;
+  // Höhe über dem Weg: am Ort 46 (steht über dem Kreis, wie der stehende Held), in der Wegmitte auf dem Weg
+  // → sonst wirkt er unterwegs viel weiter vorne, als er ist
+  const liftAt = (tt: number) => 46 - 38 * Math.sin(Math.PI * Math.max(0, Math.min(1, tt)));
   if (walk) {
     const a = byId.get(walk.from);
     const b = byId.get(walk.to);
@@ -165,7 +168,7 @@ export default function AdventureMapView({
       t = Math.max(0, Math.min(1, t));
       const tt = walk.tStart + (walk.tEnd - walk.tStart) * t;
       const p = pointOn(a, b, tt);
-      walker = { x: p.x, y: p.y, bob: stopped ? 0 : Math.abs(Math.sin(el / 180)) * 4, stopped };
+      walker = { x: p.x, y: p.y, bob: stopped ? 0 : Math.abs(Math.sin(el / 180)) * 4, lift: liftAt(tt), stopped };
     }
   } else if (shown?.travel) {
     // 🛤️ steht unterwegs (Ereignis offen) – Schild darüber
@@ -174,7 +177,7 @@ export default function AdventureMapView({
     if (a && b) {
       const p = pointOn(a, b, shown.travel.at);
       const info = EVENT_INFO[shown.travel.event.kind];
-      walker = { x: p.x, y: p.y, bob: 0, stopped: { at: shown.travel.at, ms: 0, icon: info.icon, label: info.label } };
+      walker = { x: p.x, y: p.y, bob: 0, lift: liftAt(shown.travel.at), stopped: { at: shown.travel.at, ms: 0, icon: info.icon, label: info.label } };
     }
   }
 
@@ -314,8 +317,8 @@ export default function AdventureMapView({
 
       {/* 🚶 laufender Held (über allem) */}
       {walker ? (
-        // gleiche Höhe + Größe wie der stehende Held (translate 0 -46, Schrift 30) → kein Sprung am Anfang/Ende
-        <g transform={`translate(${walker.x} ${walker.y - 46 - walker.bob})`} style={{ pointerEvents: "none" }}>
+        // an den Orten gleiche Höhe + Größe wie der stehende Held (translate 0 -46, Schrift 30) → kein Sprung am Anfang/Ende
+        <g transform={`translate(${walker.x} ${walker.y - walker.lift - walker.bob})`} style={{ pointerEvents: "none" }}>
           <text textAnchor="middle" fontSize={30}>
             🦸
           </text>
