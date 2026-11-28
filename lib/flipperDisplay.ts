@@ -117,8 +117,9 @@ export const MATCH_SAYINGS = [
   "GIB ALLES",
 ];
 
-/** Ein Bildschirm der Wechselanzeige (Rahmen; oben Text, unten Zahl/Name) */
-export type DisplaySlide = { top: string; bottom: string };
+/** Ein Bildschirm der Wechselanzeige (Rahmen; oben Text, unten Zahl/Name).
+ *  lines/lineColors: 📟 dreizeilig in kleiner Schrift (neues Gerät) – top/bottom bleiben für ältere Geräte */
+export type DisplaySlide = { top: string; bottom: string; lines?: string[]; lineColors?: number[] };
 
 /** Match dieses Flippers in der aktuellen Runde */
 export type DisplayMatch = {
@@ -215,13 +216,22 @@ export function matchDisplay(input: MatchDisplayInput): DisplayOutput & { slides
     const winners = input.roundWinners?.length ? input.roundWinners : m?.winner ? [m.winner.name] : [];
     if (winners.length) slides.push({ top: `SIEGER RUNDE ${input.roundNo}`, bottom: winners.join(" - ") });
     slides.push({ top: `TABELLE NACH RUNDE ${input.roundNo}`, bottom: "" });
-    for (const e of input.standings.slice(0, 3)) {
-      slides.push({ top: `${e.place}. ${e.name}`, bottom: `${e.points} PKT` });
-    }
+    const top3 = input.standings.slice(0, 3);
+    // 📟 dreizeilig: alle drei Plätze auf einem Bild (ältere Geräte: Lauftext oben)
+    slides.push({
+      top: top3.map((e) => `${e.place}. ${e.name} ${e.points}`).join(" - "),
+      bottom: "",
+      lines: top3.map((e) => `${e.place}. ${e.name} ${e.points}`),
+      lineColors: top3.map((e) => PLACE_COLOR[e.place] ?? WHITE),
+    });
     return { mode: "slides", top: slides[0].top, bottom: slides[0].bottom, topColor: ORANGE, bottomColor: BLUE, slides };
   }
   // Runde erzeugt, Match hier noch ohne Plätze: oben fest "RUNDE 3", unten läuft die Paarung
   if (m && !m.finished) {
+    // 📟 dreizeilig ab 3 Spielern: 3 → je Zeile ein Name, 4 → "RUNDE 3" + zwei Paare
+    const p = m.players;
+    const lines =
+      p.length === 3 ? p.slice() : p.length >= 4 ? [`RUNDE ${m.round}`, `${p[0]} - ${p[1]}`, p.slice(2).join(" - ")] : undefined;
     return {
       mode: "mplay",
       top: `RUNDE ${m.round}`,
@@ -230,6 +240,7 @@ export function matchDisplay(input: MatchDisplayInput): DisplayOutput & { slides
       bottomColor: GREEN,
       topStatic: true,
       bottomScroll: true,
+      ...(lines ? { lines, lineColors: p.length === 3 ? [GREEN, GREEN, GREEN] : [ORANGE, GREEN, GREEN] } : {}),
     };
   }
   // Match hier fertig (andere spielen noch): Sieger (Scores stehen nicht im Fokus)
@@ -253,6 +264,7 @@ export function matchDisplay(input: MatchDisplayInput): DisplayOutput & { slides
       bottom: displayScore(input.tournamentBest.score),
       topColor: ORANGE,
       bottomColor: BLUE,
+      ...(holder ? threeLines("TURNIER HS", holder, displayScore(input.tournamentBest.score), ORANGE) : {}),
     };
   }
   return allTimeView(input.flipper, input.allTime);
@@ -306,7 +318,16 @@ export type DisplayOutput = {
   topStatic?: boolean;
   /** untere Zeile läuft durch, wenn sie nicht passt (z. B. Paarung) */
   bottomScroll?: boolean;
+  /** 📟 dreizeilig (kleine 5×7-Schrift; eine reine Score-Zeile unten zeigt das Gerät in großen Ziffern).
+   *  Nur in ruhigen Momenten – top/bottom bleiben für ältere Geräte */
+  lines?: string[];
+  lineColors?: number[];
 };
+
+/** 📟 drei Zeilen: Titel / Name / Score */
+function threeLines(title: string, name: string, score: string, titleColor: number): { lines: string[]; lineColors: number[] } {
+  return { lines: [title, name, score], lineColors: [titleColor, WHITE, BLUE] };
+}
 
 /** 🎉 Rekord im laufenden Match (Display blendet ihn einmal ein) */
 export type DisplayEvent = {
@@ -322,6 +343,10 @@ const GREEN = 0x00cc44;
 const YELLOW = 0xffcc00;
 const PINK = 0xff3399;
 const GRAY = 0x666666;
+const WHITE = 0xffffff;
+const GOLD = 0xffb000;
+/** Platzfarben fürs Podest (Gold, Silber, Bronze – wie am Gerät) */
+const PLACE_COLOR: Record<number, number> = { 1: GOLD, 2: 0xb0c4de, 3: 0xcd6a20 };
 
 /** Sprüche vor dem Spielen – je Flipper (und Spieler) ein anderer */
 export const TURN_SAYINGS = [
@@ -418,6 +443,7 @@ function allTimeView(flipper: string, allTime: DisplayRecord | null): DisplayOut
     bottom: displayScore(allTime.score),
     topColor: YELLOW,
     bottomColor: BLUE,
+    ...(holder ? threeLines("HIGHSCORE", holder, displayScore(allTime.score), GOLD) : {}),
   };
 }
 
