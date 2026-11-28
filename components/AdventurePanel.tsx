@@ -79,6 +79,7 @@ export default function AdventurePanel({
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   // 🚶 Held läuft gerade (Animation auf der Karte) → Knöpfe kurz sperren
   const [walking, setWalking] = useState(false);
   // 🦸 Heldenkarte auf-/zuklappen
@@ -128,6 +129,8 @@ export default function AdventurePanel({
       await onReload();
       await loadRun();
       if (startsFight) setTimeout(() => onJumpToMatches?.(), 300);
+      // 🏁 Kampf verbucht → zurück nach oben zu Ergebnis-Meldung und Karte
+      if (action === "resolve") setTimeout(() => rootRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 300);
       return true;
     } finally {
       setBusy(false);
@@ -208,7 +211,7 @@ export default function AdventurePanel({
 
   useEffect(() => {
     if (!toast) return;
-    const id = window.setTimeout(() => setToast(null), 6000);
+    const id = window.setTimeout(() => setToast(null), 10000);
     return () => window.clearTimeout(id);
   }, [toast]);
 
@@ -246,7 +249,7 @@ export default function AdventurePanel({
   const kindOf = (k: string) => ADV_BOT_KINDS.find((x) => x.kind === k);
 
   return (
-    <div className="space-y-3 rounded-2xl border border-indigo-200 bg-gradient-to-br from-indigo-50 via-white to-white p-3 shadow-sm">
+    <div ref={rootRef} className="space-y-3 rounded-2xl border border-indigo-200 bg-gradient-to-br from-indigo-50 via-white to-white p-3 shadow-sm">
       {/* Status */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="min-w-0">
