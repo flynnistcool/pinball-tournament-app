@@ -1,0 +1,423 @@
+"use client";
+
+// 🗺️ Abenteuer im Turnier (Admin-iPad): Karte mit Held + Nebel, Infos zum gewählten Ort, Aktionen
+// (hinziehen, kämpfen, rasten, Abend beenden), Status (❤️ 💰 ⭐ 🎒) und Tagebuch.
+// Ein Kampf = neue Runde mit 1 Match im Turnier seiner Spielweise (⚔️ Matchplay / 🔄 RtP je Spielzeit) – hat der
+// Kampf eine andere Spielweise als das offene Turnier, wechselt die App dorthin (onOpenCode); die Karte bleibt.
+// Sobald das Ergebnis feststeht, wird es hier automatisch verbucht.
+// Logik: lib/adventure.ts · Server: /api/adventure/run + /api/adventure/action
+
+import { useEffect, useRef, useState } from "react";
+import AdventureMapView from "@/components/AdventureMapView";
+import {
+  ADV_BOT_KINDS,
+  advItem,
+  advStyleDef,
+  blockedBy,
+  canEnter,
+  currentEnemy,
+  heroTitle,
+  levelForXp,
+  MAX_LEVEL,
+  neighbors,
+  pathBetween,
+  placeById,
+  visibility,
+  xpForLevel,
+  type AdvMapData,
+  type AdvState,
+} from "@/lib/adventure";
+import { arcadeDuelWon } from "@/lib/arcade";
+
+type Hero = { id: string; name: string; xp: number; profile_id: string };
+type TInfo = { code: string; format: string | null; play_minutes: number | null; status: string | null };
+type Run = {
+  status: string;
+  map: { id: string; name: string; chapter: number; data: AdvMapData };
+  state: AdvState;
+  hero: Hero | null;
+  tournaments: TInfo[];
+};
+
+type DashData = {
+  tournament?: { status?: string | null; adventure_updated_at?: string | null } | null;
+  players?: readonly { id: string; profile_id?: string | null }[];
+  match_players?: readonly { match_id: string; player_id: string; position: number | null; score: number | string | null }[];
+};
+
+const DANGER_LABEL = { safe: "🟢 sicherer Weg", normal: "🟡 normaler Weg", danger: "🔴 gefährlicher Weg" } as const;
+
+export default function AdventurePanel({
+  code,
+  data,
+  onReload,
+  onJumpToMatches,
+  onOpenCode,
+  disabled,
+}: {
+  code: string;
+  data: DashData | null;
+  onReload: () => Promise<void> | void;
+  onJumpToMatches?: () => void;
+  /** anderes Turnier des Abenteuers öffnen (Kampf in anderer Spielweise) */
+  onOpenCode?: (code: string) => void;
+  disabled?: boolean;
+}) {
+  const [run, setRun] = useState<Run | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const stateKey = String(data?.tournament?.adventure_updated_at ?? "");
+
+  async function loadRun() {
+    try {
+      const r = await fetch(`/api/adventure/run?code=${encodeURIComponent(code)}&ts=${Date.now()}`, { cache: "no-store" });
+      const j = await r.json();
+      if (!j?.ok) setErr(j?.error ?? "Abenteuer konnte nicht geladen werden");
+      else {
+        setErr(null);
+        setRun({ status: j.status, map: j.map, state: j.state, hero: j.hero, tournaments: j.tournaments ?? [] });
+      }
+    } catch {
+      setErr("Abenteuer konnte nicht geladen werden");
+    }
+  }
+  useEffect(() => {
+    loadRun();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [code, stateKey]);
+
+  async function act(action: string, target?: string, quiet = false) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const r = await fetch("/api/adventure/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, action, target }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j?.ok) {
+        if (!quiet) alert(j?.error ?? "Aktion fehlgeschlagen");
+        return false;
+      }
+      if (j.message) setToast(j.message);
+      setRun((cur) => (cur ? { ...cur, state: j.state } : cur));
+      // ⚔️ Kampf in einem anderen Turnier (andere Spielweise) → dorthin wechseln, die Karte bleibt oben
+      if (action === "fight" && j.openCode && String(j.openCode) !== code && onOpenCode) {
+        onOpenCode(String(j.openCode));
+        return true;
+      }
+      await onReload();
+      await loadRun();
+      if (action === "fight") setTimeout(() => onJumpToMatches?.(), 300);
+      return true;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // 🏁 Kampf-Ergebnis automatisch verbuchen, sobald es feststeht
+  const fight = run?.state.fight ?? null;
+  const resolvingRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!fight || !run?.hero || fight.code !== code) return; // Ergebnis steht im Turnier des Kampfs
+    const rows = (data?.match_players ?? []).filter((x) => String(x.match_id) === fight.matchId);
+    if (rows.length < 2) return;
+    const heroPlayerIds = new Set(
+      (data?.players ?? []).filter((p) => String(p.profile_id ?? "") === String(run.hero?.profile_id)).map((p) => String(p.id))
+    );
+    const mine = rows.find((x) => heroPlayerIds.has(String(x.player_id)));
+    const bot = rows.find((x) => x !== mine);
+    if (!mine || !bot) return;
+    const v = (x: (typeof rows)[number]) => ({ position: x.position ?? null, score: x.score != null && x.score !== "" ? Number(x.score) : null });
+    if (arcadeDuelWon(v(mine), v(bot)) == null) return;
+    if (resolvingRef.current === fight.matchId) return;
+    resolvingRef.current = fight.matchId;
+    act("resolve", undefined, true).then((ok) => {
+      if (!ok) resolvingRef.current = null;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fight?.matchId, data?.match_players, run?.hero?.profile_id]);
+
+  // 🎉 Kapitel geschafft → alle Turniere des Abenteuers abschließen (einmal)
+  const finishRef = useRef(false);
+  useEffect(() => {
+    const open = (run?.tournaments ?? []).filter((t) => t.status !== "finished");
+    if (!run?.state.finished || !open.length || finishRef.current) return;
+    finishRef.current = true;
+    (async () => {
+      for (const t of open) {
+        const r = await fetch("/api/tournaments/finish", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code: t.code }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || j?.ok === false) {
+          finishRef.current = false;
+          alert(j?.error ?? "Abenteuer konnte nicht abgeschlossen werden");
+          break;
+        }
+      }
+      await onReload();
+      await loadRun();
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [run?.state.finished, run?.tournaments.length]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const id = window.setTimeout(() => setToast(null), 6000);
+    return () => window.clearTimeout(id);
+  }, [toast]);
+
+  if (err) return <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">🗺️ {err}</div>;
+  if (!run) return <div className="rounded-2xl border bg-white p-3 text-sm text-neutral-500">🗺️ Lade Abenteuer …</div>;
+
+  const map = run.map.data;
+  const st = run.state;
+  const w = st.world;
+  const here = placeById(map, w.place);
+  const selId = selected && visibility(map, w, selected) !== "hidden" ? selected : w.place;
+  const sel = placeById(map, selId);
+  const selVis = visibility(map, w, selId);
+  const isHere = selId === w.place;
+  const isNeighbor = neighbors(map, w.place).includes(selId);
+  const guard = sel && !isHere ? blockedBy(map, w, sel.id) : null;
+  const gate0 = sel ? canEnter(sel, w) : { ok: false, reason: null };
+  const gate = gate0.ok && guard ? { ok: false, reason: `🚧 ${guard.icon} ${guard.name} versperrt den Weg – erst besiegen oder zurückgehen` } : gate0;
+  const enemy = sel ? currentEnemy(sel, w) : null;
+  const xp = run.hero?.xp ?? 0;
+  const level = levelForXp(xp);
+  const lo = xpForLevel(level);
+  const hi = level >= MAX_LEVEL ? lo : xpForLevel(level + 1);
+  const xpPct = level >= MAX_LEVEL ? 100 : Math.round(((xp - lo) / Math.max(1, hi - lo)) * 100);
+  const finished = st.finished || run.status === "finished";
+  const styleLabel = (t: TInfo) => {
+    const d = advStyleDef(t.format);
+    return `${d.icon} ${d.label}${t.format === "rotation" && t.play_minutes ? ` ${t.play_minutes} min` : ""}`;
+  };
+  const off = busy || disabled || finished;
+  const kindOf = (k: string) => ADV_BOT_KINDS.find((x) => x.kind === k);
+
+  return (
+    <div className="space-y-3 rounded-2xl border border-indigo-200 bg-gradient-to-br from-indigo-50 via-white to-white p-3 shadow-sm">
+      {/* Status */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="min-w-0">
+          <div className="text-lg font-bold">
+            🦸 {run.hero?.name ?? "Held"} <span className="text-sm font-semibold text-indigo-700">· Stufe {level} {heroTitle(level)}</span>
+          </div>
+          <div className="mt-0.5 flex items-center gap-2 text-[11px] text-neutral-500">
+            <div className="h-1.5 w-28 rounded-full bg-neutral-200">
+              <div className="h-1.5 rounded-full bg-amber-400" style={{ width: `${xpPct}%` }} />
+            </div>
+            ⭐ {xp}
+            {level < MAX_LEVEL ? ` / ${hi}` : ""} · in diesem Abenteuer +{st.xpGained}
+          </div>
+        </div>
+        <div className="text-xl tracking-tight" title={`${w.hearts} von ${w.maxHearts} Herzen`}>
+          {Array.from({ length: w.maxHearts }, (_, i) => (i < w.hearts ? "❤️" : "🖤")).join("")}
+        </div>
+        <div className="text-lg font-bold tabular-nums text-amber-700">💰 {w.gold}</div>
+        <div className="text-sm text-neutral-600">🏆 {w.wins} Siege</div>
+        {w.items.length ? (
+          <div className="flex flex-wrap gap-1">
+            {w.items.map((k) => {
+              const it = advItem(k);
+              return (
+                <span key={k} className="rounded-full border bg-white px-2 py-0.5 text-xs" title={it?.hint}>
+                  {it?.icon} {it?.name ?? k}
+                </span>
+              );
+            })}
+          </div>
+        ) : null}
+        <div className="ml-auto flex flex-wrap items-center gap-1 text-xs text-neutral-500">
+          🗺️ {run.map.name} · Kapitel {run.map.chapter}
+          {run.tournaments.length > 1
+            ? run.tournaments.map((t) => (
+                <button
+                  key={t.code}
+                  type="button"
+                  disabled={t.code === code}
+                  onClick={() => onOpenCode?.(t.code)}
+                  title="Turnier dieser Spielweise öffnen (die Karte bleibt gleich)"
+                  className={"rounded-full border px-2 py-0.5 " + (t.code === code ? "border-indigo-300 bg-indigo-50 font-semibold text-indigo-800" : "bg-white")}
+                >
+                  {styleLabel(t)}
+                </button>
+              ))
+            : null}
+        </div>
+      </div>
+
+      {toast ? <div className="rounded-xl bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow">{toast}</div> : null}
+
+      {finished ? (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-center text-lg font-bold text-amber-900">
+          🎉 Kapitel geschafft! {run.hero?.name} hat {run.map.name} bezwungen.
+        </div>
+      ) : null}
+
+      {/* laufender Kampf */}
+      {fight ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm">
+          <span className="font-semibold text-red-800">
+            ⚔️ Kampf gegen {fight.enemyName}
+            {fight.machineName ? ` an ${fight.machineName}` : ""}
+          </span>
+          {fight.fallback ? (
+            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800" title="Kein Flipper mit passenden Tags frei">
+              🔄 Ausweich-Flipper – nicht der passende Flipper für diesen Ort
+            </span>
+          ) : null}
+          <span className="rounded-full bg-white px-2 py-0.5 text-xs">
+            {advStyleDef(fight.style).icon} {advStyleDef(fight.style).label}
+          </span>
+          {fight.code === code ? (
+            <span className="text-neutral-600">Scores unten im Match eintragen – das Ergebnis wird automatisch verbucht.</span>
+          ) : (
+            <button type="button" className="rounded-lg bg-red-600 px-2 py-1 text-xs font-bold text-white" onClick={() => onOpenCode?.(fight.code)}>
+              ↪ zum Kampf wechseln
+            </button>
+          )}
+          {fight.code === code && onJumpToMatches ? (
+            <button type="button" className="ml-auto rounded-lg bg-white px-2 py-1 text-xs font-semibold shadow-sm hover:bg-neutral-50" onClick={onJumpToMatches}>
+              ⬇ zum Match
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="grid gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <AdventureMapView map={map} world={w} selectedId={selId} onSelect={setSelected} />
+
+        {/* gewählter Ort */}
+        <div className="space-y-2 rounded-xl border bg-white p-3">
+          {sel && selVis === "fog" ? (
+            <>
+              <div className="text-lg font-bold">❔ Unbekannter Ort</div>
+              <div className="text-sm text-neutral-600">🌫️ Im Nebel – erst wer hingeht, sieht, was dort wartet.</div>
+            </>
+          ) : sel ? (
+            <>
+              <div className="text-lg font-bold">
+                {sel.icon} {sel.name}
+                {isHere ? <span className="ml-2 text-xs font-semibold text-indigo-600">🦸 du bist hier</span> : null}
+              </div>
+              {sel.text ? <div className="text-sm text-neutral-600">{sel.text}</div> : null}
+              {!gate.ok ? <div className="text-sm font-semibold text-amber-700">{gate.reason}</div> : null}
+              {sel.save ? <div className="text-xs text-blue-700">💾 Speicherpunkt</div> : null}
+              {sel.healHearts > 0 ? (
+                <div className="text-xs text-rose-700">
+                  ❤️ Rasten: {sel.healHearts >= 99 ? "alle Herzen" : `${sel.healHearts} Herz`} für {sel.healCost ? `${sel.healCost} Gold` : "gratis"}
+                </div>
+              ) : null}
+              {sel.type === "shop" || sel.type === "event" ? (
+                <div className="text-xs text-neutral-500">{sel.type === "shop" ? "🛒 Händler kommt in der nächsten Etappe." : "✨ Ereignisse kommen später."}</div>
+              ) : null}
+              {sel.enemies.length ? (
+                <div className="space-y-1">
+                  <div className="text-xs text-neutral-600">
+                    {advStyleDef(sel.style).icon} {advStyleDef(sel.style).label}
+                    {sel.style === "rotation" && sel.playMinutes ? ` · ⏱️ ${sel.playMinutes} min` : ""}
+                    {sel.style === "timeplay" ? " · kommt im nächsten Schritt" : ""}
+                  </div>
+                  {sel.enemies.map((e, i) => {
+                    const doneCount =
+                      sel.repeat === "once" && w.cleared.includes(sel.id) ? sel.enemies.length : w.defeated[sel.id] ?? 0;
+                    const done = i < doneCount;
+                    const k = kindOf(e.kind);
+                    return (
+                      <div key={i} className={"flex items-center gap-2 text-sm " + (done ? "text-neutral-400 line-through" : "")}>
+                        <span className="text-lg">{e.icon}</span>
+                        <span className="font-semibold">{e.name}</span>
+                        <span className="text-xs text-neutral-500">
+                          {k?.icon} {k?.label} · Elo {e.elo}
+                        </span>
+                      </div>
+                    );
+                  })}
+                  {sel.repeat === "respawn" ? <div className="text-[11px] text-neutral-500">🐀 kommt bei jedem Besuch wieder</div> : null}
+                  {sel.rewardGold || sel.rewardXp || sel.rewardItem ? (
+                    <div className="text-xs text-amber-800">
+                      Belohnung: {sel.rewardGold ? `💰 ${sel.rewardGold}` : ""}
+                      {sel.rewardXp ? ` · ⭐ ${sel.rewardXp} je Sieg` : ""}
+                      {sel.rewardItem ? ` · ${advItem(sel.rewardItem)?.icon ?? "🎁"} ${advItem(sel.rewardItem)?.name ?? sel.rewardItem}` : ""}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {/* Aktionen */}
+              <div className="flex flex-wrap gap-2 pt-1">
+                {isHere && enemy && !fight ? (
+                  <button
+                    type="button"
+                    disabled={off}
+                    onClick={() => act("fight")}
+                    className="rounded-xl bg-red-600 px-3 py-2 text-sm font-bold text-white shadow hover:bg-red-700 disabled:opacity-40"
+                  >
+                    ⚔️ Kämpfen gegen {enemy.enemy.name}
+                  </button>
+                ) : null}
+                {isHere && sel.healHearts > 0 && !fight ? (
+                  <button
+                    type="button"
+                    disabled={off || w.hearts >= w.maxHearts || w.gold < sel.healCost}
+                    onClick={() => act("heal")}
+                    className="rounded-xl bg-rose-100 px-3 py-2 text-sm font-semibold text-rose-800 hover:bg-rose-200 disabled:opacity-40"
+                  >
+                    ❤️ Rasten{sel.healCost ? ` (${sel.healCost} Gold)` : ""}
+                  </button>
+                ) : null}
+                {!isHere && isNeighbor && !fight ? (
+                  <button
+                    type="button"
+                    disabled={off || !gate.ok}
+                    onClick={() => act("move", sel.id).then((ok) => ok && setSelected(null))}
+                    className="rounded-xl bg-indigo-600 px-3 py-2 text-sm font-bold text-white shadow hover:bg-indigo-700 disabled:opacity-40"
+                  >
+                    ➡️ Hinziehen
+                  </button>
+                ) : null}
+                {!isHere && !isNeighbor ? <div className="text-xs text-neutral-500">Von {here?.name ?? "hier"} führt kein direkter Weg dorthin.</div> : null}
+              </div>
+              {!isHere && isNeighbor ? (() => {
+                const q = pathBetween(map, w.place, sel.id);
+                return q ? <div className="text-[11px] text-neutral-500">{DANGER_LABEL[q.danger]}</div> : null;
+              })() : null}
+            </>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Tagebuch + Abend beenden */}
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="min-w-0 flex-1 space-y-0.5 text-xs text-neutral-600">
+          {st.log.slice(-5).reverse().map((l, i) => (
+            <div key={i} className={i === 0 ? "font-semibold text-neutral-800" : ""}>
+              {l.icon} {l.text}
+            </div>
+          ))}
+        </div>
+        {!finished ? (
+          <button
+            type="button"
+            disabled={off || !!fight}
+            onClick={() => {
+              const sp = placeById(map, st.saved.place);
+              if (confirm(`🌙 Abend beenden?\n\nNächstes Mal geht es am Speicherpunkt ${sp?.name ?? "?"} weiter – alles seitdem (Gold, Orte) zählt nicht. Erfahrung bleibt.`)) act("endEvening");
+            }}
+            className="rounded-xl bg-neutral-800 px-3 py-2 text-sm font-semibold text-white hover:bg-neutral-900 disabled:opacity-40"
+          >
+            🌙 Abend beenden
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}

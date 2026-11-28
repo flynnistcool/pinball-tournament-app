@@ -6,6 +6,7 @@ import BotLab from "@/components/BotLab";
 import UsersAdmin from "@/components/UsersAdmin";
 import NotificationsOverview from "@/components/NotificationsOverview";
 import AdminSection, { useAccordion } from "@/components/AdminSection";
+import AdventureMapsAdmin from "@/components/AdventureMapsAdmin";
 
 /**
  * Admin-only tab content – als Ziehharmonika (immer nur ein Oberpunkt offen, das Gerät merkt sich welcher).
@@ -56,6 +57,17 @@ export default function AdminTab() {
           onToggle={toggle}
         >
           <BotLab />
+        </AdminSection>
+
+        <AdminSection
+          id="adventure"
+          icon="🗺️"
+          title="Abenteuer"
+          hint="Karten bearbeiten: Orte, Gegner, Belohnungen, Voraussetzungen, Wege, Wunsch-Flipper"
+          open={openId === "adventure"}
+          onToggle={toggle}
+        >
+          <AdventureMapsAdmin />
         </AdminSection>
 
         <AdminSection

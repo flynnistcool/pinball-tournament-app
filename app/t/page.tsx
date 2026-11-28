@@ -79,6 +79,8 @@ import MyEntryButton from "@/components/MyEntryButton";
 import ScoreBalanceAdmin from "@/components/ScoreBalanceAdmin";
 import ArcadeTower, { arcadeViewOf as pbArcadeViewOf } from "@/components/ArcadeTower";
 import ArcadeStartCard from "@/components/ArcadeStartCard";
+import AdventureStartCard from "@/components/AdventureStartCard";
+import AdventurePanel from "@/components/AdventurePanel";
 import ArcadeLeaderboard from "@/components/ArcadeLeaderboard";
 import ArcadeOverlay, { ArcadeBar, type ArcadeMoment } from "@/components/ArcadeOverlay";
 import { arcadeModeDef as pbArcadeModeDef } from "@/lib/arcade";
@@ -10818,7 +10820,7 @@ if (joined)
 
         <CardBody>
           {/* ✅ Hier ist jetzt dein Turnier-UI */}
-          <Dashboard code={joined.code} name={joined.name} isAdmin={isAdmin} />
+          <Dashboard key={joined.code} code={joined.code} name={joined.name} isAdmin={isAdmin} onOpenCode={(c) => joinTournament(c)} />
         </CardBody>
       </Card>
       {/* 🎤 Avatar overlay while speech is playing */}
@@ -11083,6 +11085,12 @@ if (joined)
                 onStarted={(c) => joinTournament(c)}
               />
               <ArcadeLeaderboard />
+              {/* 🗺️ Abenteuer */}
+              <AdventureStartCard
+                locations={locations}
+                defaultLocationId={locationId || null}
+                onStarted={(c) => joinTournament(c)}
+              />
             </>
           ) : tab === "archive" ? (
             <div className="space-y-2">
@@ -11352,7 +11360,7 @@ function RefreshBadge({
 }
 
 
-function Dashboard({ code, name, isAdmin }: { code: string; name: string; isAdmin: boolean }) {
+function Dashboard({ code, name, isAdmin, onOpenCode }: { code: string; name: string; isAdmin: boolean; onOpenCode?: (code: string) => void }) {
   // Bottom menu: hidden when idle, shows on scroll, hides again after a short pause.
   const [showBottomBar, setShowBottomBar] = useState(false);
   const bottomBarHideTimerRef = useRef<any>(null);
@@ -14407,6 +14415,8 @@ if (rotEndTimeoutRef.current != null) {
 
   // 🕹️ Arcade-Lauf: statt normaler Runde die nächste Stufe (1 Duell gegen den Bot dieser Stufe)
   const pbArcade = pbArcadeViewOf(data);
+  // 🗺️ Abenteuer: Kämpfe startet man auf der Karte (AdventurePanel), nicht über "Neue Runde"
+  const pbAdventure = !!data?.tournament?.adventure_run_id;
   const pbArcadeDef = pbArcadeModeDef(data?.tournament?.arcade_mode);
   const arcadeRoundMsgsOn = useBadgeOn("arcade:roundMessages"); // 🕹️ Runden-Meldungen im Arcade (Standard aus)
   // 🎬 Overlay: READY? / STAGE CLEAR! / TRY AGAIN / CONGRATULATIONS! / GAME OVER (bzw. 🗼 Turm von Hand)
@@ -14491,6 +14501,10 @@ if (rotEndTimeoutRef.current != null) {
     if (locked) return;
     if (createRoundLockRef.current) return;
     if (pbArcade) return arcadeNextStage(); // 🕹️
+    if (pbAdventure) {
+      alert("🗺️ Im Abenteuer startest du Kämpfe auf der Karte oben (⚔️ Kämpfen).");
+      return;
+    }
     const rotationMachineCount: number | null =
       typeof opts?.rotationMachineCount === "number" ? opts.rotationMachineCount : null;
 
@@ -15808,6 +15822,17 @@ const tasksById = useMemo(() => {
       const last = [...(data?.matches ?? [])].sort((a: any, b: any) => (rn.get(String(b.round_id)) ?? 0) - (rn.get(String(a.round_id)) ?? 0))[0];
       return last?.machine_id ? machinesInfoById?.[String(last.machine_id)]?.name ?? null : null;
     })()}
+  />
+) : null}
+{/* 🗺️ Abenteuer-Karte */}
+{pbAdventure ? (
+  <AdventurePanel
+    code={code}
+    data={data}
+    onReload={reloadAll}
+    disabled={locked}
+    onOpenCode={onOpenCode}
+    onJumpToMatches={() => matchesSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
   />
 ) : null}
 {/* 🗼 Arcade-Turm */}

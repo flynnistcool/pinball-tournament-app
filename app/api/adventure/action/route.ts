@@ -1,0 +1,253 @@
+// 🗺️ Abenteuer: eine Aktion des Helden ausführen und den Spielstand speichern.
+// POST { code, action, target? } -> { ok: true, state, message?, openCode? } | { ok: false, error }
+//   code = Code eines Turniers des Abenteuers (welches, ist egal – der Spielstand liegt in adventure_runs)
+//   openCode = Turnier, in dem der neue Kampf läuft (andere Spielweise → dorthin wechseln)
+//   action "move"    target = Ort-ID (Nachbar)        → hinziehen (Speicherpunkt: speichert)
+//   action "heal"                                     → rasten / heilen (kostet ggf. Gold)
+//   action "fight"                                    → Kampf gegen den Gegner hier: 1 neue Runde mit 1 Match
+//                                                       (Held vs. Bot), Flipper nach Wunsch/Tags/zufällig
+//   action "resolve"                                  → Ergebnis des laufenden Kampfs verbuchen (❤️/Gold/⭐)
+//   action "endEvening"                               → zurück zum letzten Speicherpunkt
+// Spiellogik: lib/adventure.ts
+
+import { NextResponse } from "next/server";
+import { supabaseAdmin } from "@/lib/supabaseServer";
+import {
+  currentEnemy,
+  endEvening,
+  enemyBotKey,
+  heal,
+  moveTo,
+  pickMachine,
+  placeById,
+  resolveFight,
+  startFight,
+  advStyleDef,
+  type AdvState,
+} from "@/lib/adventure";
+import { arcadeDuelWon } from "@/lib/arcade";
+import { ensureArcadeBots } from "@/lib/arcadeServer";
+import { addHeroXp, ensureStyleTournament, loadRunByCode, saveRun, type AdvRun } from "@/lib/adventureServer";
+import { normalizeMachineTags } from "@/lib/machineTags";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
+type Sb = ReturnType<typeof supabaseAdmin>;
+
+function fail(error: string, status: number) {
+  return NextResponse.json({ ok: false, error }, { status });
+}
+
+export async function POST(req: Request) {
+  try {
+    const body = await req.json().catch(() => ({}));
+    const code = String(body?.code ?? "").trim().toUpperCase();
+    const action = String(body?.action ?? "");
+    if (!code) return fail("Code fehlt", 400);
+    const sb = supabaseAdmin();
+    const r = await loadRunByCode(sb, code);
+    if (!r.run) return fail(r.error ?? "?", r.status);
+    const run = r.run;
+    if (run.status === "finished" && action !== "resolve") return fail("Das Abenteuer ist beendet", 400);
+    const map = run.map.data;
+
+    let next: AdvState;
+    let message: string | undefined;
+    let openCode: string | undefined;
+    if (action === "move") {
+      const res = moveTo(map, run.state, String(body?.target ?? ""));
+      if (!res.ok) return fail(res.error, 400);
+      next = res.state;
+    } else if (action === "heal") {
+      const res = heal(map, run.state);
+      if (!res.ok) return fail(res.error, 400);
+      next = res.state;
+    } else if (action === "endEvening") {
+      const res = endEvening(map, run.state);
+      if (!res.ok) return fail(res.error, 400);
+      next = res.state;
+    } else if (action === "fight") {
+      const res = await createFight(sb, run);
+      if (!res.ok) return fail(res.error, res.status);
+      next = res.state;
+      openCode = res.state.fight?.code;
+    } else if (action === "resolve") {
+      const res = await resolve(sb, run);
+      if (!res.ok) return fail(res.error, res.status);
+      next = res.state;
+      message = res.message;
+    } else {
+      return fail("Unbekannte Aktion", 400);
+    }
+
+    const err = await saveRun(sb, run.id, next);
+    if (err) return fail(err, 500);
+    return NextResponse.json({ ok: true, state: next, message, openCode });
+  } catch (e: unknown) {
+    console.error("adventure/action crash:", e);
+    return fail(String((e as Error)?.message ?? e), 500);
+  }
+}
+
+type Res = { ok: true; state: AdvState; message?: string } | { ok: false; error: string; status: number };
+
+/** ⚔️ Runde + Match anlegen: Held vs. Bot des aktuellen Gegners */
+async function createFight(sb: Sb, run: AdvRun): Promise<Res> {
+  const map = run.map.data;
+  const st = run.state;
+  if (st.fight) return { ok: false, error: "Es läuft schon ein Kampf", status: 409 };
+  const place = placeById(map, st.world.place);
+  if (!place) return { ok: false, error: "Ort nicht gefunden", status: 400 };
+  const cur = currentEnemy(place, st.world);
+  if (!cur) return { ok: false, error: "Hier wartet kein Gegner", status: 400 };
+  if (place.style === "timeplay") {
+    return { ok: false, error: "⏱️ Time-Attack-Kämpfe kommen im nächsten Schritt – im Admin vorerst Matchplay oder Round the Pinball wählen.", status: 400 };
+  }
+  // Turnier dieser Spielweise (eins je Spielweise – Statistik + Bots bleiben sauber)
+  const ens = await ensureStyleTournament(sb, run, place.style, place.playMinutes);
+  if (!ens.t) return { ok: false, error: ens.error ?? "Turnier fehlt", status: 500 };
+  const tid = ens.t.id;
+  const tFormat = ens.t.format;
+
+  // Spieler (Held) im Turnier
+  const { data: players, error: plErr } = await sb.from("players").select("id, name, profile_id").eq("tournament_id", tid);
+  if (plErr) return { ok: false, error: plErr.message, status: 500 };
+  const heroProfile = run.hero.profile_id;
+  const me = (players ?? []).find((p: { profile_id: string | null }) => heroProfile && String(p.profile_id) === String(heroProfile)) as
+    | { id: string }
+    | undefined;
+  if (!me) return { ok: false, error: "Der Held fehlt im Turnier", status: 400 };
+
+  // 🤖 Gegner-Bot (gleicher Gegner = gleicher Bot, über profiles.arcade_key)
+  const key = enemyBotKey(cur.enemy);
+  const bots = await ensureArcadeBots(sb, [{ key, name: cur.enemy.name, kind: cur.enemy.kind, elo: cur.enemy.elo }]);
+  if (bots.error) return { ok: false, error: bots.error, status: 500 };
+  const botProfileId = bots.ids[key];
+  let botPlayer = (players ?? []).find((p: { profile_id: string | null }) => String(p.profile_id) === botProfileId) as { id: string } | undefined;
+  if (!botPlayer) {
+    const { data: np, error: npErr } = await sb
+      .from("players")
+      .insert({ tournament_id: tid, name: cur.enemy.name, profile_id: botProfileId })
+      .select("id")
+      .single();
+    if (npErr || !np) return { ok: false, error: `Gegner hinzufügen fehlgeschlagen: ${npErr?.message ?? "?"}`, status: 500 };
+    botPlayer = np as { id: string };
+  }
+
+  // Elo-Stand vor dem Turnier festhalten (wie Arcade) – für die Bot-Rechnung
+  const needTr = [String(heroProfile), botProfileId];
+  const { data: trHave } = await sb.from("tournament_ratings").select("profile_id").eq("tournament_id", tid);
+  const have = new Set(((trHave ?? []) as { profile_id: string }[]).map((x) => String(x.profile_id)));
+  const missing = needTr.filter((id) => !have.has(id));
+  if (missing.length) {
+    const { data: profs } = await sb.from("profiles").select("id, rating, provisional_matches, matches_played").in("id", missing);
+    if (profs?.length) {
+      await sb.from("tournament_ratings").insert(
+        (profs as { id: string; rating: number | null; provisional_matches: number | null; matches_played: number | null }[]).map((p) => ({
+          tournament_id: tid,
+          profile_id: p.id,
+          rating_before: p.rating,
+          provisional_before: p.provisional_matches,
+          matches_before: p.matches_played,
+        }))
+      );
+    }
+  }
+
+  // 🎱 Flipper: Wunschflipper → Wunsch-Tags → zufällig (nicht derselbe wie zuletzt)
+  const { data: machines, error: mcErr } = await sb.from("machines").select("id, name, active").eq("tournament_id", tid);
+  if (mcErr) return { ok: false, error: mcErr.message, status: 500 };
+  const active = ((machines ?? []) as { id: string; name: string | null; active: boolean | null }[]).filter((m) => m.active !== false);
+  if (!active.length) return { ok: false, error: "Keine aktiven Flipper", status: 400 };
+  const tagsByName = new Map<string, string[]>();
+  if (run.locationId) {
+    const { data: lm, error: lmErr } = await sb.from("location_machines").select("name, tags").eq("location_id", run.locationId);
+    if (!lmErr) {
+      for (const x of (lm ?? []) as { name: string | null; tags?: unknown }[]) {
+        tagsByName.set(String(x.name ?? "").trim().toLowerCase(), normalizeMachineTags(x.tags));
+      }
+    }
+  }
+  const withTags = active.map((m) => ({ id: String(m.id), name: m.name, tags: tagsByName.get(String(m.name ?? "").trim().toLowerCase()) ?? [] }));
+  const { data: rounds } = await sb.from("rounds").select("id, number").eq("tournament_id", tid);
+  const roundNo = new Map(((rounds ?? []) as { id: string; number: number | null }[]).map((x) => [String(x.id), x.number ?? 0]));
+  let lastMachineId: string | null = null;
+  if (roundNo.size) {
+    const lastRoundId = [...roundNo.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    const { data: lm } = await sb.from("matches").select("machine_id").eq("round_id", lastRoundId).limit(1);
+    lastMachineId = (lm?.[0] as { machine_id?: string | null } | undefined)?.machine_id ?? null;
+  }
+  const pick = pickMachine(withTags, place, lastMachineId);
+  if (!pick.machine) return { ok: false, error: "Kein Flipper gefunden", status: 400 };
+
+  const nextNumber = Math.max(0, ...Array.from(roundNo.values())) + 1;
+  const { data: round, error: nrErr } = await sb
+    .from("rounds")
+    .insert({
+      tournament_id: tid,
+      format: tFormat === "rotation" ? "rotation" : "matchplay",
+      number: nextNumber,
+      status: "open",
+      elo_enabled: false,
+    })
+    .select("id")
+    .single();
+  if (nrErr || !round) return { ok: false, error: `Runde anlegen fehlgeschlagen: ${nrErr?.message ?? "?"}`, status: 500 };
+  const { data: match, error: nmErr } = await sb
+    .from("matches")
+    .insert({ round_id: (round as { id: string }).id, machine_id: pick.machine.id, status: "open", game_number: 1 })
+    .select("id")
+    .single();
+  if (nmErr || !match) return { ok: false, error: `Match anlegen fehlgeschlagen: ${nmErr?.message ?? "?"}`, status: 500 };
+  const meFirst = Math.random() < 0.5;
+  const { error: mpErr } = await sb.from("match_players").insert([
+    { match_id: (match as { id: string }).id, player_id: me.id, position: null, start_position: meFirst ? 1 : 2 },
+    { match_id: (match as { id: string }).id, player_id: botPlayer.id, position: null, start_position: meFirst ? 2 : 1 },
+  ]);
+  if (mpErr) return { ok: false, error: `Spieler ins Match setzen fehlgeschlagen: ${mpErr.message}`, status: 500 };
+
+  const res = startFight(map, st, {
+    code: ens.t.code,
+    style: place.style,
+    matchId: String((match as { id: string }).id),
+    roundNumber: nextNumber,
+    machineName: pick.machine.name,
+    fallback: pick.fallback,
+  });
+  if (!res.ok) return { ok: false, error: res.error, status: 400 };
+  return { ok: true, state: res.state };
+}
+
+/** 🏁 Ergebnis des laufenden Kampfs verbuchen */
+async function resolve(sb: Sb, run: AdvRun): Promise<Res> {
+  const f = run.state.fight;
+  if (!f) return { ok: false, error: "Kein laufender Kampf", status: 400 };
+  const { data: mps, error } = await sb.from("match_players").select("player_id, position, score, players(profile_id)").eq("match_id", f.matchId);
+  if (error) return { ok: false, error: error.message, status: 500 };
+  const rows = (mps ?? []) as {
+    player_id: string;
+    position: number | null;
+    score: number | string | null;
+    players: { profile_id?: string | null } | { profile_id?: string | null }[] | null;
+  }[];
+  const profOf = (x: (typeof rows)[number]) => {
+    const p = Array.isArray(x.players) ? x.players[0] : x.players;
+    return p?.profile_id ? String(p.profile_id) : null;
+  };
+  const heroProfile = String(run.hero.profile_id);
+  const mine = rows.find((x) => heroProfile && profOf(x) === heroProfile);
+  const bot = rows.find((x) => x !== mine);
+  if (!mine || !bot) return { ok: false, error: "Match unvollständig", status: 400 };
+  const v = (x: (typeof rows)[number]) => ({
+    position: x.position ?? null,
+    score: x.score != null && x.score !== "" ? Number(x.score) : null,
+  });
+  const won = arcadeDuelWon(v(mine), v(bot));
+  if (won == null) return { ok: false, error: "Der Kampf hat noch kein Ergebnis", status: 409 };
+  const res = resolveFight(run.map.data, run.state, { won, heroScore: v(mine).score, enemyScore: v(bot).score });
+  if (!res.ok) return { ok: false, error: res.error, status: 409 };
+  if (res.xp) await addHeroXp(sb, run.hero.id, res.xp);
+  const last = res.state.log[res.state.log.length - 1];
+  return { ok: true, state: res.state, message: last ? `${last.icon} ${last.text}` : undefined };
+}

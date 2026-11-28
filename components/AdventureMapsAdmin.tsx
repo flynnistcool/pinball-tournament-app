@@ -1,0 +1,556 @@
+"use client";
+
+// 🗺️ Admin → Abenteuer: Karten bearbeiten. Orte auf der Karte ziehen, antippen zum Bearbeiten (Name, Art, Gegner,
+// Belohnung, Voraussetzung, Speichern/Heilen, Wunsch-Flipper/Tags), Wege mit Gefahr (🟢/🟡/🔴).
+// Gespeichert wird die ganze Karte (POST /api/adventure/maps). Laufende Abenteuer nutzen sofort den neuen Stand.
+
+import { useEffect, useMemo, useState } from "react";
+import AdventureMapView from "@/components/AdventureMapView";
+import {
+  ADV_BOT_KINDS,
+  ADV_ITEMS,
+  ADV_PLACE_TYPES,
+  ADV_STYLES,
+  advStyleDef as advStyleDefOf,
+  KUGELTAL,
+  MAP_H,
+  MAP_W,
+  type AdvBotKind,
+  type AdvDanger,
+  type AdvMapData,
+  type AdvPlace,
+  type AdvPlaceType,
+  type AdvStyle,
+} from "@/lib/adventure";
+import { PLAY_MINUTE_OPTIONS } from "@/lib/playMinutes";
+import { MACHINE_TAGS } from "@/lib/machineTags";
+
+type MapRow = { id: string | null; name: string; chapter: number; active: boolean; data: AdvMapData };
+
+const inp = "h-9 w-full rounded-lg border px-2 text-sm";
+const lbl = "block text-[11px] font-medium text-neutral-500";
+
+function clone<T>(x: T): T {
+  return JSON.parse(JSON.stringify(x)) as T;
+}
+
+export default function AdventureMapsAdmin() {
+  const [maps, setMaps] = useState<MapRow[]>([]);
+  const [idx, setIdx] = useState(0);
+  const [draft, setDraft] = useState<MapRow | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [sel, setSel] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [okMsg, setOkMsg] = useState<string | null>(null);
+
+  async function load(keepId?: string | null) {
+    setErr(null);
+    try {
+      const r = await fetch(`/api/adventure/maps?ts=${Date.now()}`, { cache: "no-store" });
+      const j = await r.json();
+      if (!j?.ok) {
+        setErr(j?.error ?? "Karten konnten nicht geladen werden");
+        return;
+      }
+      const list = (j.maps ?? []) as MapRow[];
+      setMaps(list);
+      const i = keepId ? Math.max(0, list.findIndex((m) => m.id === keepId)) : 0;
+      setIdx(i);
+      setDraft(list[i] ? clone(list[i]) : null);
+      setDirty(false);
+    } catch {
+      setErr("Karten konnten nicht geladen werden");
+    }
+  }
+  useEffect(() => {
+    load();
+  }, []);
+
+  const place = useMemo(() => draft?.data.places.find((p) => p.id === sel) ?? null, [draft, sel]);
+
+  function update(fn: (d: MapRow) => void) {
+    setDraft((cur) => {
+      if (!cur) return cur;
+      const d = clone(cur);
+      fn(d);
+      return d;
+    });
+    setDirty(true);
+    setOkMsg(null);
+  }
+  function updPlace(fn: (p: AdvPlace) => void) {
+    if (!sel) return;
+    update((d) => {
+      const p = d.data.places.find((x) => x.id === sel);
+      if (p) fn(p);
+    });
+  }
+
+  async function save() {
+    if (!draft) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await fetch("/api/adventure/maps", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(draft),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j?.ok) setErr(j?.error ?? "Speichern fehlgeschlagen");
+      else {
+        await load(String(j.id));
+        setOkMsg("✅ Gespeichert");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function switchTo(i: number) {
+    if (dirty && !confirm("Ungespeicherte Änderungen verwerfen?")) return;
+    setIdx(i);
+    setDraft(maps[i] ? clone(maps[i]) : null);
+    setDirty(false);
+    setSel(null);
+  }
+
+  function addPlace() {
+    if (!draft) return;
+    let n = draft.data.places.length + 1;
+    while (draft.data.places.some((p) => p.id === `ort-${n}`)) n++;
+    const id = `ort-${n}`;
+    update((d) => {
+      d.data.places.push({
+        id,
+        name: `Neuer Ort ${n}`,
+        icon: "📍",
+        x: Math.round(MAP_W / 2),
+        y: Math.round(MAP_H / 2),
+        type: "empty",
+        text: "",
+        enemies: [],
+        style: "matchplay",
+        playMinutes: null,
+        rewardGold: 0,
+        rewardXp: 0,
+        rewardItem: null,
+        requiresWins: 0,
+        requiresItem: null,
+        save: false,
+        healHearts: 0,
+        healCost: 0,
+        repeat: "once",
+        final: false,
+        wishMachine: null,
+        wishTags: [],
+      });
+    });
+    setSel(id);
+  }
+
+  function deletePlace() {
+    if (!place || !draft) return;
+    if (draft.data.start === place.id) {
+      alert("Das ist der Startort – erst einen anderen Startort wählen.");
+      return;
+    }
+    if (!confirm(`„${place.name}“ mit allen Wegen löschen?`)) return;
+    const id = place.id;
+    update((d) => {
+      d.data.places = d.data.places.filter((p) => p.id !== id);
+      d.data.paths = d.data.paths.filter((q) => q.from !== id && q.to !== id);
+    });
+    setSel(null);
+  }
+
+  if (err && !draft) return <div className="text-sm text-red-600">{err}</div>;
+  if (!draft) return <div className="text-sm text-neutral-500">Lade Karten …</div>;
+
+  const others = draft.data.places.filter((p) => p.id !== sel);
+  const myPaths = sel ? draft.data.paths.filter((q) => q.from === sel || q.to === sel) : [];
+  const nameOf = (id: string) => draft.data.places.find((p) => p.id === id)?.name ?? id;
+
+  return (
+    <div className="space-y-3">
+      {/* Kartenwahl */}
+      <div className="flex flex-wrap items-center gap-2">
+        {maps.map((m, i) => (
+          <button
+            key={m.id ?? i}
+            type="button"
+            onClick={() => switchTo(i)}
+            className={"rounded-full border px-3 py-1 text-sm " + (i === idx ? "border-indigo-300 bg-indigo-50 font-semibold" : "bg-white")}
+          >
+            Kap. {m.chapter}: {m.name} {m.active ? "" : "· aus"}
+          </button>
+        ))}
+        <button
+          type="button"
+          className="rounded-full border border-dashed px-3 py-1 text-sm text-neutral-600"
+          onClick={() => {
+            if (dirty && !confirm("Ungespeicherte Änderungen verwerfen?")) return;
+            setDraft({ id: null, name: "Neue Karte", chapter: (maps[maps.length - 1]?.chapter ?? 0) + 1, active: false, data: clone(KUGELTAL.data) });
+            setIdx(-1);
+            setDirty(true);
+            setSel(null);
+          }}
+        >
+          ＋ Neue Karte (Vorlage Kugeltal)
+        </button>
+      </div>
+
+      {/* Kopf der Karte */}
+      <div className="grid gap-2 sm:grid-cols-[minmax(0,2fr)_6rem_minmax(0,1fr)_auto]">
+        <label className={lbl}>
+          Name
+          <input className={inp} value={draft.name} onChange={(e) => update((d) => void (d.name = e.target.value))} />
+        </label>
+        <label className={lbl}>
+          Kapitel
+          <input
+            type="number"
+            className={inp}
+            value={draft.chapter}
+            onChange={(e) => update((d) => void (d.chapter = Math.max(1, Number(e.target.value) || 1)))}
+          />
+        </label>
+        <label className={lbl}>
+          🚩 Startort
+          <select className={inp} value={draft.data.start} onChange={(e) => update((d) => void (d.data.start = e.target.value))}>
+            {draft.data.places.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.icon} {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex items-end gap-2 pb-2 text-sm">
+          <input type="checkbox" checked={draft.active} onChange={(e) => update((d) => void (d.active = e.target.checked))} />
+          spielbar
+        </label>
+      </div>
+
+      <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <div className="space-y-1">
+          <AdventureMapView
+            map={draft.data}
+            world={null}
+            selectedId={sel}
+            onSelect={setSel}
+            edit
+            onMove={(id, x, y) =>
+              update((d) => {
+                const p = d.data.places.find((q) => q.id === id);
+                if (p) {
+                  p.x = x;
+                  p.y = y;
+                }
+              })
+            }
+          />
+          <div className="text-[11px] text-neutral-500">
+            Orte antippen zum Bearbeiten, ziehen zum Verschieben. Wege: 🟢 sicher · 🟡 normal · 🔴 gefährlich (Weg-Ereignisse kommen später).
+          </div>
+          <button type="button" onClick={addPlace} className="rounded-lg border px-3 py-1.5 text-sm">
+            ＋ Ort hinzufügen
+          </button>
+        </div>
+
+        {/* Ort bearbeiten */}
+        <div className="space-y-2 rounded-xl border bg-neutral-50 p-3">
+          {!place ? (
+            <div className="text-sm text-neutral-500">Einen Ort auf der Karte antippen.</div>
+          ) : (
+            <>
+              <div className="grid grid-cols-[4rem_minmax(0,1fr)] gap-2">
+                <label className={lbl}>
+                  Icon
+                  <input className={inp + " text-center text-lg"} value={place.icon} maxLength={4} onChange={(e) => updPlace((p) => void (p.icon = e.target.value))} />
+                </label>
+                <label className={lbl}>
+                  Name
+                  <input className={inp} value={place.name} onChange={(e) => updPlace((p) => void (p.name = e.target.value))} />
+                </label>
+              </div>
+              <label className={lbl}>
+                Art
+                <select className={inp} value={place.type} onChange={(e) => updPlace((p) => void (p.type = e.target.value as AdvPlaceType))}>
+                  {ADV_PLACE_TYPES.map((t) => (
+                    <option key={t.type} value={t.type}>
+                      {t.icon} {t.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className={lbl}>
+                Beschreibung
+                <textarea className="w-full rounded-lg border px-2 py-1 text-sm" rows={2} value={place.text} onChange={(e) => updPlace((p) => void (p.text = e.target.value))} />
+              </label>
+
+              {/* Gegner */}
+              <div className="space-y-1 rounded-lg bg-white p-2">
+                <div className="text-xs font-semibold">⚔️ Gegner (nacheinander)</div>
+                {place.enemies.map((en, i) => (
+                  // zwei Zeilen, damit alles lesbar bleibt: oben Icon + Name + ✕, unten Bot-Art + Elo
+                  <div key={i} className="space-y-1 rounded-lg border border-neutral-100 p-1.5">
+                    <div className="grid grid-cols-[3rem_minmax(0,1fr)_auto] items-center gap-1">
+                      <input className={inp + " text-center"} value={en.icon} maxLength={4} onChange={(e) => updPlace((p) => void (p.enemies[i].icon = e.target.value))} />
+                      <input className={inp} value={en.name} placeholder="Name" onChange={(e) => updPlace((p) => void (p.enemies[i].name = e.target.value))} />
+                      <button type="button" className="px-2 text-red-600" title="Gegner entfernen" onClick={() => updPlace((p) => void p.enemies.splice(i, 1))}>
+                        ✕
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-[minmax(0,1fr)_6rem] items-center gap-1">
+                    <select className={inp} value={en.kind} onChange={(e) => updPlace((p) => void (p.enemies[i].kind = e.target.value as AdvBotKind))}>
+                      {ADV_BOT_KINDS.map((k) => (
+                        <option key={k.kind} value={k.kind}>
+                          {k.icon} {k.label}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      className={inp}
+                      value={en.elo}
+                      step={50}
+                      onChange={(e) => updPlace((p) => void (p.enemies[i].elo = Number(e.target.value) || 1400))}
+                    />
+                    </div>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  className="text-xs font-semibold text-indigo-600"
+                  onClick={() => updPlace((p) => void p.enemies.push({ name: "Gegner", icon: "👹", kind: "fixed", elo: 1400 }))}
+                >
+                  ＋ Gegner
+                </button>
+                {place.enemies.length ? (
+                  <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-2">
+                    <label className={lbl}>
+                      Spielweise
+                      <select
+                        className={inp}
+                        value={place.style}
+                        onChange={(e) =>
+                          updPlace((p) => {
+                            p.style = e.target.value as AdvStyle;
+                            p.playMinutes = p.style === "rotation" ? p.playMinutes ?? 10 : null;
+                          })
+                        }
+                      >
+                        {ADV_STYLES.map((x) => (
+                          <option key={x.style} value={x.style}>
+                            {x.icon} {x.label}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="mt-0.5 block text-[11px] font-normal text-neutral-500">{advStyleDefOf(place.style).hint}</span>
+                    </label>
+                    {place.style === "rotation" ? (
+                      <label className={lbl}>
+                        ⏱️ Spielzeit
+                        <select className={inp} value={place.playMinutes ?? 10} onChange={(e) => updPlace((p) => void (p.playMinutes = Number(e.target.value)))}>
+                          {PLAY_MINUTE_OPTIONS.map((m) => (
+                            <option key={m} value={m}>
+                              {m} min
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : null}
+                  </div>
+                ) : null}
+                {place.enemies.length ? (
+                  <div className="flex flex-wrap gap-3 text-xs">
+                    <label className="flex items-center gap-1">
+                      <input
+                        type="radio"
+                        checked={place.repeat === "once"}
+                        onChange={() => updPlace((p) => void (p.repeat = "once"))}
+                      />
+                      👑 einmalig (bleibt besiegt)
+                    </label>
+                    <label className="flex items-center gap-1">
+                      <input
+                        type="radio"
+                        checked={place.repeat === "respawn"}
+                        onChange={() => updPlace((p) => void (p.repeat = "respawn"))}
+                      />
+                      🐀 Wiederkehrer
+                    </label>
+                    <label className="flex items-center gap-1">
+                      <input type="checkbox" checked={place.final} onChange={(e) => updPlace((p) => void (p.final = e.target.checked))} />
+                      🏁 Kapitel geschafft, wenn besiegt
+                    </label>
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Belohnung + Voraussetzung */}
+              <div className="grid grid-cols-3 gap-2">
+                <label className={lbl}>
+                  💰 Gold
+                  <input type="number" className={inp} value={place.rewardGold} onChange={(e) => updPlace((p) => void (p.rewardGold = Number(e.target.value) || 0))} />
+                </label>
+                <label className={lbl}>
+                  ⭐ je Sieg
+                  <input type="number" className={inp} value={place.rewardXp} onChange={(e) => updPlace((p) => void (p.rewardXp = Number(e.target.value) || 0))} />
+                </label>
+                <label className={lbl}>
+                  🎁 Gegenstand
+                  <select className={inp} value={place.rewardItem ?? ""} onChange={(e) => updPlace((p) => void (p.rewardItem = e.target.value || null))}>
+                    <option value="">–</option>
+                    {ADV_ITEMS.map((it) => (
+                      <option key={it.key} value={it.key}>
+                        {it.icon} {it.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className={lbl}>
+                  🔒 braucht Siege
+                  <input type="number" className={inp} value={place.requiresWins} onChange={(e) => updPlace((p) => void (p.requiresWins = Number(e.target.value) || 0))} />
+                </label>
+                <label className={lbl + " col-span-2"}>
+                  🔒 braucht Gegenstand
+                  <select className={inp} value={place.requiresItem ?? ""} onChange={(e) => updPlace((p) => void (p.requiresItem = e.target.value || null))}>
+                    <option value="">–</option>
+                    {ADV_ITEMS.map((it) => (
+                      <option key={it.key} value={it.key}>
+                        {it.icon} {it.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              {/* Speichern / Heilen */}
+              <div className="grid grid-cols-3 items-end gap-2">
+                <label className="flex items-center gap-1 pb-2 text-sm">
+                  <input type="checkbox" checked={place.save} onChange={(e) => updPlace((p) => void (p.save = e.target.checked))} />
+                  💾 Speicherpunkt
+                </label>
+                <label className={lbl}>
+                  ❤️ heilt
+                  <select className={inp} value={place.healHearts} onChange={(e) => updPlace((p) => void (p.healHearts = Number(e.target.value)))}>
+                    <option value={0}>nichts</option>
+                    <option value={1}>1 Herz</option>
+                    <option value={2}>2 Herzen</option>
+                    <option value={99}>alle</option>
+                  </select>
+                </label>
+                <label className={lbl}>
+                  für Gold
+                  <input type="number" className={inp} value={place.healCost} onChange={(e) => updPlace((p) => void (p.healCost = Number(e.target.value) || 0))} />
+                </label>
+              </div>
+
+              {/* Flipper-Wunsch */}
+              <div className="space-y-1">
+                <label className={lbl}>
+                  🎱 Wunschflipper (Name, optional)
+                  <input
+                    className={inp}
+                    value={place.wishMachine ?? ""}
+                    placeholder="z. B. Jaws Premium"
+                    onChange={(e) => updPlace((p) => void (p.wishMachine = e.target.value || null))}
+                  />
+                </label>
+                <div className={lbl}>🏷️ Wunsch-Tags (passt keiner: zufälliger Flipper mit Hinweis „🔄 Ausweich-Flipper“)</div>
+                <div className="flex flex-wrap gap-1">
+                  {MACHINE_TAGS.map((t) => {
+                    const on = place.wishTags.includes(t.id);
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => updPlace((p) => void (p.wishTags = on ? p.wishTags.filter((x) => x !== t.id) : [...p.wishTags, t.id]))}
+                        className={"rounded-full border px-2 py-0.5 text-xs " + (on ? "border-violet-300 bg-violet-100 text-violet-900" : "bg-white text-neutral-600")}
+                      >
+                        {t.icon} {t.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Wege */}
+              <div className="space-y-1 rounded-lg bg-white p-2">
+                <div className="text-xs font-semibold">🛤️ Wege von hier</div>
+                {myPaths.map((q) => {
+                  const other = q.from === sel ? q.to : q.from;
+                  return (
+                    <div key={`${q.from}-${q.to}`} className="flex items-center gap-2 text-sm">
+                      <span className="min-w-0 flex-1 truncate">→ {nameOf(other)}</span>
+                      <select
+                        className="h-8 rounded-lg border px-1 text-xs"
+                        value={q.danger}
+                        onChange={(e) =>
+                          update((d) => {
+                            const x = d.data.paths.find((y) => y.from === q.from && y.to === q.to);
+                            if (x) x.danger = e.target.value as AdvDanger;
+                          })
+                        }
+                      >
+                        <option value="safe">🟢 sicher</option>
+                        <option value="normal">🟡 normal</option>
+                        <option value="danger">🔴 gefährlich</option>
+                      </select>
+                      <button
+                        type="button"
+                        className="text-red-600"
+                        title="Weg entfernen"
+                        onClick={() => update((d) => void (d.data.paths = d.data.paths.filter((y) => !(y.from === q.from && y.to === q.to))))}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  );
+                })}
+                <select
+                  className="h-8 w-full rounded-lg border px-1 text-xs"
+                  value=""
+                  onChange={(e) => {
+                    const to = e.target.value;
+                    if (!to || !sel) return;
+                    update((d) => void d.data.paths.push({ from: sel, to, danger: "normal" }));
+                  }}
+                >
+                  <option value="">＋ Weg hinzufügen zu …</option>
+                  {others
+                    .filter((o) => !myPaths.some((q) => q.from === o.id || q.to === o.id))
+                    .map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.icon} {o.name}
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <button type="button" onClick={deletePlace} className="text-xs font-semibold text-red-600">
+                🗑 Ort löschen
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          disabled={busy || !dirty}
+          onClick={save}
+          className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white shadow disabled:opacity-40"
+        >
+          💾 Karte speichern
+        </button>
+        {dirty ? <span className="text-xs text-amber-700">ungespeicherte Änderungen</span> : null}
+        {okMsg ? <span className="text-xs text-emerald-700">{okMsg}</span> : null}
+        {err ? <span className="text-xs text-red-600">{err}</span> : null}
+      </div>
+    </div>
+  );
+}

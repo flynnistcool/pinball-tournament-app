@@ -47,6 +47,15 @@ async function handle(codeRaw: string) {
   (t as any).arcade_lives = (ar as any)?.arcade_lives ?? null;
   (t as any).arcade_stages = (ar as any)?.arcade_stages ?? null;
   (t as any).arcade_profile_id = (ar as any)?.arcade_profile_id ?? null;
+  // 🗺️ Abenteuer (supabase_adventure_runs.sql) – eigene Abfrage: fehlt die Spalte, ist es einfach kein Abenteuer.
+  //    adventure_updated_at: ändert sich der Spielstand, lädt die Karte im Turnier neu
+  const { data: adv } = await sb.from("tournaments").select("adventure_run_id").eq("id", t.id).maybeSingle();
+  (t as any).adventure_run_id = (adv as any)?.adventure_run_id ?? null;
+  (t as any).adventure_updated_at = null;
+  if ((t as any).adventure_run_id) {
+    const { data: ar2 } = await sb.from("adventure_runs").select("updated_at").eq("id", (t as any).adventure_run_id).maybeSingle();
+    (t as any).adventure_updated_at = (ar2 as any)?.updated_at ?? null;
+  }
 
   // 2) Runden laden
   const { data: rounds, error: rErr } = await sb
