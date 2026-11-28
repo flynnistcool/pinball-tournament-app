@@ -68,6 +68,8 @@ export default function AdventurePanel({
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  // 🚶 Held läuft gerade (Animation auf der Karte) → Knöpfe kurz sperren
+  const [walking, setWalking] = useState(false);
   const stateKey = String(data?.tournament?.adventure_updated_at ?? "");
 
   async function loadRun() {
@@ -199,7 +201,7 @@ export default function AdventurePanel({
     const d = advStyleDef(t.format);
     return `${d.icon} ${d.label}${t.format === "rotation" && t.play_minutes ? ` ${t.play_minutes} min` : ""}`;
   };
-  const off = busy || disabled || finished;
+  const off = busy || disabled || finished || walking;
   const kindOf = (k: string) => ADV_BOT_KINDS.find((x) => x.kind === k);
 
   return (
@@ -294,7 +296,7 @@ export default function AdventurePanel({
 
       <div className="grid gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className="space-y-1">
-          <AdventureMapView map={map} world={w} selectedId={selId} onSelect={setSelected} />
+          <AdventureMapView map={map} world={w} selectedId={selId} onSelect={setSelected} onWalkChange={setWalking} />
           <div className="text-[11px] text-neutral-500">
             👆 Orte mit <span className="font-semibold text-amber-600">gelb gestricheltem Ring</span> erreichst du direkt: antippen, dann rechts ➡️ Hinziehen.
           </div>
@@ -426,6 +428,37 @@ export default function AdventurePanel({
             </div>
           ))}
         </div>
+        {!finished ? (
+          <div className="flex items-center gap-1">
+            <span
+              className="rounded-lg bg-neutral-100 px-2 py-2 text-xs font-semibold tabular-nums text-neutral-600"
+              title="Schrittzähler: jedes Ereignis +1, ⏪ Zurück −1"
+            >
+              Schritt {st.step}
+            </span>
+            <button
+              type="button"
+              disabled={busy || walking || (!fight && !st.history.length)}
+              onClick={() => {
+                const last = st.history[st.history.length - 1];
+                const what = fight
+                  ? `Den laufenden Kampf gegen ${fight.enemyName} abbrechen?
+
+Die Runde wird gelöscht (auch schon eingetragene Scores).`
+                  : last?.kind === "fight"
+                    ? `Schritt ${st.step} zurücknehmen (Kampf)?
+
+Die Kampf-Runde mit allen Scores wird gelöscht, Gold/Herzen/Erfahrung wie vorher – als ob es nie passiert wäre.`
+                    : `Schritt ${st.step} zurücknehmen?`;
+                if (confirm("⏪ " + what)) act("undo");
+              }}
+              className="rounded-xl bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-900 hover:bg-amber-200 disabled:opacity-40"
+              title="Einen Schritt zurück (zum Testen)"
+            >
+              ⏪ Zurück
+            </button>
+          </div>
+        ) : null}
         {!finished ? (
           <button
             type="button"

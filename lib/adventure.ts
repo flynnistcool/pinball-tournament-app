@@ -190,9 +190,32 @@ export type AdvState = {
   xpGained: number;
   finished: boolean;
   log: AdvLogEntry[];
+  /** ⏪ Schrittzähler (Nutzer 2026-11-28): startet bei 0, jedes Ereignis +1, "Zurück" −1 */
+  step: number;
+  /** ⏪ Stände VOR den bisherigen Schritten (neuester zuletzt) – zum Zurückgehen */
+  history: AdvHistoryEntry[];
+  /** ⏪ Stand vor dem laufenden Kampf (Zurück bricht ihn ab; nach dem Verbuchen wird daraus der Schritt) */
+  fightBase: AdvSnapshot | null;
+};
+
+/** Spielstand ohne Verlauf (für den Verlauf selbst) */
+export type AdvSnapshot = Omit<AdvState, "history" | "fightBase">;
+export type AdvHistoryEntry = {
+  /** Zählerstand VOR diesem Schritt */
+  step: number;
+  kind: "move" | "heal" | "endEvening" | "fight";
+  snap: AdvSnapshot;
+  /** nur Kampf: Turnier + Match, die beim Zurückgehen gelöscht werden, und die verbuchte Erfahrung */
+  code?: string;
+  matchId?: string;
+  xp?: number;
 };
 
 const LOG_MAX = 40;
+/** so viele Schritte kann man zurück */
+const HISTORY_MAX = 40;
+/** im Verlauf gespeicherte Tagebuch-Einträge je Stand (spart Platz) */
+const SNAP_LOG = 12;
 const START_HEARTS = 3;
 /** deutlicher Sieg: eigener Score mindestens 130 % vom Gegner → Extra-Gold */
 const CLEAR_WIN_FACTOR = 1.3;
@@ -240,6 +263,9 @@ export function initialState(map: AdvMapData, now = new Date()): AdvState {
       xpGained: 0,
       finished: false,
       log: [],
+      step: 0,
+      history: [],
+      fightBase: null,
     },
     "🗺️",
     `Das Abenteuer beginnt in ${start?.name ?? "?"}.`,
@@ -273,6 +299,62 @@ export function parseState(raw: unknown, map: AdvMapData): AdvState {
     xpGained: Number(s.xpGained ?? 0),
     finished: s.finished === true,
     log: Array.isArray(s.log) ? s.log.slice(-LOG_MAX) : [],
+    step: Number(s.step ?? 0),
+    history: Array.isArray(s.history) ? (s.history as AdvHistoryEntry[]).slice(-HISTORY_MAX) : [],
+    fightBase: (s.fightBase as AdvSnapshot | null | undefined) ?? null,
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ⏪ Schritte zählen + zurückgehen (zum Testen; "als ob es nie passiert wäre" – Nutzer 2026-11-28)
+
+export function snapshotOf(st: AdvState): AdvSnapshot {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { history, fightBase, ...rest } = st;
+  return { ...rest, world: cloneWorld(st.world), saved: cloneWorld(st.saved), log: st.log.slice(-SNAP_LOG) };
+}
+
+/** nach einer Aktion: Zähler +1, Stand davor in den Verlauf (Kampf: Stand vor dem Kampf) */
+export function recordStep(
+  prev: AdvState,
+  next: AdvState,
+  kind: AdvHistoryEntry["kind"],
+  extra?: { code?: string; matchId?: string; xp?: number }
+): AdvState {
+  const snap = kind === "fight" && prev.fightBase ? prev.fightBase : snapshotOf(prev);
+  return {
+    ...next,
+    step: prev.step + 1,
+    history: [...prev.history, { step: prev.step, kind, snap, ...(extra ?? {}) }].slice(-HISTORY_MAX),
+    fightBase: null,
+  };
+}
+
+/** ⏪ Ein Schritt zurück. Laufender Kampf → abbrechen (Zähler bleibt). Sonst letzten Schritt rückgängig (−1).
+ *  deleteMatch: Runde/Match, die gelöscht werden müssen; xp: Erfahrung, die der Held wieder abgeben muss. */
+export function undoStep(
+  st: AdvState
+): { ok: true; state: AdvState; deleteMatch: { code: string; matchId: string } | null; xp: number; text: string } | { ok: false; error: string } {
+  if (st.fight) {
+    const base = st.fightBase;
+    if (!base) return { ok: false, error: "Für diesen Kampf gibt es keinen Stand davor." };
+    return {
+      ok: true,
+      state: { ...base, history: st.history, fightBase: null },
+      deleteMatch: { code: st.fight.code, matchId: st.fight.matchId },
+      xp: 0,
+      text: `Kampf gegen ${st.fight.enemyName} abgebrochen`,
+    };
+  }
+  const last = st.history[st.history.length - 1];
+  if (!last) return { ok: false, error: "Weiter zurück geht es nicht (Schritt 0)." };
+  const label = { move: "Weg", heal: "Rasten", endEvening: "Abend beenden", fight: "Kampf" }[last.kind];
+  return {
+    ok: true,
+    state: { ...last.snap, step: last.step, history: st.history.slice(0, -1), fightBase: null },
+    deleteMatch: last.kind === "fight" && last.code && last.matchId ? { code: last.code, matchId: last.matchId } : null,
+    xp: last.xp ?? 0,
+    text: `Schritt ${st.step} zurückgenommen (${label})`,
   };
 }
 

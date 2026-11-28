@@ -8,6 +8,8 @@
 //                                                       (Held vs. Bot), Flipper nach Wunsch/Tags/zufällig
 //   action "resolve"                                  → Ergebnis des laufenden Kampfs verbuchen (❤️/Gold/⭐)
 //   action "endEvening"                               → zurück zum letzten Speicherpunkt
+//   action "undo"                                     → ⏪ einen Schritt zurück (Kampf: Runde/Match wird gelöscht,
+//                                                       Erfahrung wieder abgezogen – als ob es nie passiert wäre)
 // Spiellogik: lib/adventure.ts
 
 import { NextResponse } from "next/server";
@@ -22,7 +24,9 @@ import {
   placeById,
   resolveFight,
   startFight,
-  advStyleDef,
+  recordStep,
+  snapshotOf,
+  undoStep,
   type AdvState,
 } from "@/lib/adventure";
 import { arcadeDuelWon } from "@/lib/arcade";
@@ -58,25 +62,36 @@ export async function POST(req: Request) {
     if (action === "move") {
       const res = moveTo(map, run.state, String(body?.target ?? ""));
       if (!res.ok) return fail(res.error, 400);
-      next = res.state;
+      next = recordStep(run.state, res.state, "move");
     } else if (action === "heal") {
       const res = heal(map, run.state);
       if (!res.ok) return fail(res.error, 400);
-      next = res.state;
+      next = recordStep(run.state, res.state, "heal");
     } else if (action === "endEvening") {
       const res = endEvening(map, run.state);
       if (!res.ok) return fail(res.error, 400);
-      next = res.state;
+      next = recordStep(run.state, res.state, "endEvening");
     } else if (action === "fight") {
       const res = await createFight(sb, run);
       if (!res.ok) return fail(res.error, res.status);
-      next = res.state;
+      next = { ...res.state, fightBase: snapshotOf(run.state) }; // ⏪ Stand vor dem Kampf merken
       openCode = res.state.fight?.code;
     } else if (action === "resolve") {
+      const f = run.state.fight;
       const res = await resolve(sb, run);
       if (!res.ok) return fail(res.error, res.status);
-      next = res.state;
+      next = recordStep(run.state, res.state, "fight", { code: f?.code, matchId: f?.matchId, xp: res.xp ?? 0 });
       message = res.message;
+    } else if (action === "undo") {
+      const u = undoStep(run.state);
+      if (!u.ok) return fail(u.error, 400);
+      if (u.deleteMatch) {
+        const err = await deleteFightMatch(sb, u.deleteMatch.matchId);
+        if (err) return fail(err, 500);
+      }
+      if (u.xp) await addHeroXp(sb, run.hero.id, -u.xp);
+      next = u.state;
+      message = `⏪ ${u.text}`;
     } else {
       return fail("Unbekannte Aktion", 400);
     }
@@ -90,7 +105,25 @@ export async function POST(req: Request) {
   }
 }
 
-type Res = { ok: true; state: AdvState; message?: string } | { ok: false; error: string; status: number };
+type Res = { ok: true; state: AdvState; message?: string; xp?: number } | { ok: false; error: string; status: number };
+
+/** ⏪ Kampf-Match samt Spielern löschen, die Runde auch, wenn sie danach leer ist */
+async function deleteFightMatch(sb: Sb, matchId: string): Promise<string | null> {
+  const { data: m, error } = await sb.from("matches").select("id, round_id").eq("id", matchId).maybeSingle();
+  if (error) return `Match laden fehlgeschlagen: ${error.message}`;
+  if (!m) return null; // schon weg
+  const roundId = String((m as { round_id: string }).round_id);
+  const { error: e1 } = await sb.from("match_players").delete().eq("match_id", matchId);
+  if (e1) return `Scores löschen fehlgeschlagen: ${e1.message}`;
+  const { error: e2 } = await sb.from("matches").delete().eq("id", matchId);
+  if (e2) return `Match löschen fehlgeschlagen: ${e2.message}`;
+  const { data: rest } = await sb.from("matches").select("id").eq("round_id", roundId).limit(1);
+  if (!rest?.length) {
+    const { error: e3 } = await sb.from("rounds").delete().eq("id", roundId);
+    if (e3) return `Runde löschen fehlgeschlagen: ${e3.message}`;
+  }
+  return null;
+}
 
 /** ⚔️ Runde + Match anlegen: Held vs. Bot des aktuellen Gegners */
 async function createFight(sb: Sb, run: AdvRun): Promise<Res> {
@@ -249,5 +282,5 @@ async function resolve(sb: Sb, run: AdvRun): Promise<Res> {
   if (!res.ok) return { ok: false, error: res.error, status: 409 };
   if (res.xp) await addHeroXp(sb, run.hero.id, res.xp);
   const last = res.state.log[res.state.log.length - 1];
-  return { ok: true, state: res.state, message: last ? `${last.icon} ${last.text}` : undefined };
+  return { ok: true, state: res.state, message: last ? `${last.icon} ${last.text}` : undefined, xp: res.xp };
 }

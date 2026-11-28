@@ -128,7 +128,7 @@ export async function addHeroXp(sb: Sb, heroId: string, xp: number): Promise<voi
   if (!xp) return;
   const { data } = await sb.from("adventure_heroes").select("xp").eq("id", heroId).maybeSingle();
   const cur = Number((data as { xp?: number } | null)?.xp ?? 0);
-  await sb.from("adventure_heroes").update({ xp: cur + xp }).eq("id", heroId);
+  await sb.from("adventure_heroes").update({ xp: Math.max(0, cur + xp) }).eq("id", heroId); // ⏪ Zurück zieht wieder ab
 }
 
 function sameStyle(t: AdvTournamentRow, style: AdvStyle, minutes: number | null): boolean {
