@@ -14,6 +14,7 @@ import AdventureShop from "@/components/AdventureShop";
 import AdventureCalc from "@/components/AdventureCalc";
 import AdventureEventCard from "@/components/AdventureEventCard";
 import AdventureRooms from "@/components/AdventureRooms";
+import { ChallengeCard, QuestBoard } from "@/components/AdventureChallenge";
 import { difficultyDef } from "@/lib/adventureEvents";
 import BotPreviewLine from "@/components/BotPreviewLine";
 import { elementDef, gearDef, heroSpellDef, potionDef, skillChoices, skillDef, spellDef } from "@/lib/adventureItems";
@@ -119,7 +120,7 @@ export default function AdventurePanel({
       if (j.message) setToast(j.message);
       setRun((cur) => (cur ? { ...cur, state: j.state } : cur));
       // ⚔️ Kampf in einem anderen Turnier (andere Spielweise) → dorthin wechseln, die Karte bleibt oben
-      const startsFight = action === "fight" || (action === "event" && target === "fight");
+      const startsFight = action === "fight" || action === "challenge" || (action === "event" && target === "fight");
       if (startsFight && j.openCode && String(j.openCode) !== code && onOpenCode) {
         onOpenCode(String(j.openCode));
         return true;
@@ -139,6 +140,16 @@ export default function AdventurePanel({
   useEffect(() => {
     if (!fight || !run?.hero || fight.code !== code) return; // Ergebnis steht im Turnier des Kampfs
     const rows = (data?.match_players ?? []).filter((x) => String(x.match_id) === fight.matchId);
+    if (fight.challenge?.kind === "score") {
+      // 🎯 Score-Ziel: sobald der Score des Helden eingetragen ist
+      if (!rows.some((x) => x.score != null && x.score !== "")) return;
+      if (resolvingRef.current === fight.matchId) return;
+      resolvingRef.current = fight.matchId;
+      act("resolve", undefined, true).then((ok) => {
+        if (!ok) resolvingRef.current = null;
+      });
+      return;
+    }
     if (fight.task) {
       // ⏱️ Time-Attack: sobald die Zeit des Helden eingetragen ist
       if (!rows.some((x) => x.time_ms != null && x.time_ms !== "")) return;
@@ -254,6 +265,12 @@ export default function AdventurePanel({
           {Array.from({ length: w.maxHearts }, (_, i) => (i < w.hearts ? "❤️" : "🖤")).join("")}
         </div>
         <div className="text-lg font-bold tabular-nums text-amber-700">💰 {w.gold}</div>
+        {w.quest ? (
+          <div className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900" title={w.quest.text}>
+            📋 {w.quest.have}/{w.quest.need}
+            {w.quest.done ? " ✅" : ""}
+          </div>
+        ) : null}
         {w.cursed ? (
           <div className="rounded-full bg-purple-100 px-2 py-0.5 text-xs font-semibold text-purple-800" title="−5 % Score, bis du im Tempel (volle Heilung) rastest">
             💀 verflucht −5 %
@@ -387,6 +404,12 @@ export default function AdventurePanel({
           <span className="rounded-full bg-white px-2 py-0.5 text-xs">
             {advStyleDef(fight.style).icon} {advStyleDef(fight.style).label}
           </span>
+          {fight.challenge?.kind === "score" && fight.challenge.target ? (
+            <span className="rounded-full bg-fuchsia-100 px-2 py-0.5 text-xs font-bold text-fuchsia-900">
+              🎯 Ziel {Math.round(fight.challenge.target).toLocaleString("de-DE")}
+            </span>
+          ) : null}
+          {fight.challenge?.stake ? <span className="text-xs text-amber-800">💰 Einsatz {fight.challenge.stake}</span> : null}
           {fight.task ? (
             <div className="flex w-full flex-wrap items-center gap-2 rounded-lg bg-white px-2 py-1">
               <span>
@@ -542,6 +565,22 @@ export default function AdventurePanel({
                 </div>
               ) : null}
               {sel.type === "event" ? <div className="text-xs text-neutral-500">✨ Ereignisse kommen später.</div> : null}
+              {sel.challenge ? (
+                isHere ? (
+                  <ChallengeCard place={sel} world={w} disabled={off || !!fight} onAccept={(bet) => act("challenge", "accept", false, { bet })} />
+                ) : (
+                  <div className="text-xs text-fuchsia-800">
+                    {sel.challenge.npcIcon} Hier wartet {sel.challenge.npc}.
+                  </div>
+                )
+              ) : null}
+              {sel.board ? (
+                isHere ? (
+                  <QuestBoard map={map} world={w} disabled={off || !!fight} onQuest={(t) => act("quest", t)} />
+                ) : (
+                  <div className="text-xs text-amber-800">📋 Hier hängt ein Anschlagbrett.</div>
+                )
+              ) : null}
               {sel.shop !== "none" && !isHere ? <div className="text-xs text-amber-800">🛒 Hier gibt es einen Händler.</div> : null}
               {isHere ? (
                 <AdventureShop
@@ -610,7 +649,7 @@ export default function AdventurePanel({
 
               {/* Aktionen */}
               <div className="flex flex-wrap gap-2 pt-1">
-                {isHere && enemy && !fight ? (
+                {isHere && enemy && !fight && !sel.challenge ? (
                   <button
                     type="button"
                     disabled={off}

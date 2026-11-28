@@ -21,6 +21,8 @@
 //   action "giveup"                                   → ⏱️ Time-Attack: Aufgabe nicht geschafft (= Niederlage)
 //   action "room"    target = Raum-ID               → 🏰 in der Ortskarte in einen verbundenen Raum gehen
 //   action "enterRooms" / "leaveRooms" (flee?)     → 🏰 Ortskarte betreten / über den Eingang verlassen
+//   action "challenge" target = accept (bet?)    → 🎸 Herausforderung annehmen (Score-Ziel / Aufgabe / Duell)
+//   action "quest"   target = take:<id> | claim | drop → 📋 Anschlagbrett
 //   action "undo"                                     → ⏪ einen Schritt zurück (Kampf: Runde/Match wird gelöscht,
 //                                                       Erfahrung wieder abgezogen – als ob es nie passiert wäre)
 // Spiellogik: lib/adventure.ts
@@ -55,6 +57,12 @@ import {
   enemiesOf,
   togetherHere,
   moveRoom,
+  attachChallenge,
+  challengeOpen,
+  startChallengeFight,
+  takeQuest,
+  claimQuest,
+  dropQuest,
   enterRooms,
   leaveRooms,
   baseTimeLimit,
@@ -189,6 +197,18 @@ export async function POST(req: Request) {
       const res = leaveRooms(map, run.state, body?.flee === true);
       if (!res.ok) return fail(res.error, 400);
       next = recordStep(run.state, res.state, "move");
+    } else if (action === "challenge") {
+      const res = await createChallenge(sb, run, body?.bet === true);
+      if (!res.ok) return fail(res.error, res.status);
+      next = { ...res.state, fightBase: snapshotOf(run.state) };
+      openCode = res.state.fight?.code;
+      message = res.message;
+    } else if (action === "quest") {
+      const t = String(body?.target ?? "");
+      const res = t === "claim" ? claimQuest(map, run.state) : t === "drop" ? dropQuest(run.state) : takeQuest(map, run.state, t.replace(/^take:/, ""));
+      if (!res.ok) return fail(res.error, 400);
+      if (t === "claim" && run.state.world.quest) await addHeroXp(sb, run.hero.id, run.state.world.quest.rewardXp);
+      next = recordStep(run.state, res.state, "event");
     } else if (action === "undo") {
       const u = undoStep(run.state);
       if (!u.ok) return fail(u.error, 400);
@@ -397,6 +417,7 @@ async function createFight(sb: Sb, run: AdvRun, onPath = false): Promise<Res> {
     roundNumber: nextNumber,
     machineName: pick.machine.name,
     fallback: pick.fallback,
+    machineTags: pick.machine.tags,
     botPlayerId: String(botPlayer.id),
     botPlayerIds: botPlayers.map((b) => String(b.id)),
   };
@@ -438,6 +459,21 @@ async function resolve(sb: Sb, run: AdvRun, gaveUp = false): Promise<Res> {
     return { ok: true, state: res.state, message: last ? `${last.icon} ${last.text}` : undefined, xp: res.xp };
   }
   if (gaveUp) return { ok: false, error: "Aufgeben gibt es nur bei Time-Attack", status: 400 };
+  // 🎸 Score-Ziel: nur der Held im Match
+  if (f.challenge?.kind === "score") {
+    const heroP = String(run.hero.profile_id);
+    const me = rows.find((x) => {
+      const pr = Array.isArray(x.players) ? x.players[0] : x.players;
+      return String(pr?.profile_id ?? "") === heroP;
+    });
+    const sc = me?.score != null && me.score !== "" ? Number(me.score) : null;
+    if (sc == null) return { ok: false, error: "Noch kein Score eingetragen", status: 409 };
+    const res = resolveFight(run.map.data, run.state, { won: false, heroScore: sc, enemyScore: null });
+    if (!res.ok) return { ok: false, error: res.error, status: 409 };
+    if (res.xp) await addHeroXp(sb, run.hero.id, res.xp);
+    const last = res.state.log[res.state.log.length - 1];
+    return { ok: true, state: res.state, message: last ? `${last.icon} ${last.text}` : undefined, xp: res.xp };
+  }
   const profOf = (x: (typeof rows)[number]) => {
     const p = Array.isArray(x.players) ? x.players[0] : x.players;
     return p?.profile_id ? String(p.profile_id) : null;
@@ -515,7 +551,7 @@ async function rerollMachine(sb: Sb, run: AdvRun): Promise<Res> {
 
 /** ⏱️ Time-Attack-Kampf: eigenes Timeplay-Turnier, Flipper mit Aufgaben (Wunsch/Tags), Aufgabe + Zeitlimit,
  *  nur der Held im Match. status 404 = kein Flipper mit Aufgaben (→ die Route nimmt dann Matchplay). */
-async function createTimeFight(sb: Sb, run: AdvRun, onPath: boolean, place: AdvPlace): Promise<Res> {
+async function createTimeFight(sb: Sb, run: AdvRun, onPath: boolean, place: AdvPlace, challengeNpc: string | null = null): Promise<Res> {
   const map = run.map.data;
   const st = run.state;
   if (!run.locationId) return { ok: false, error: "Das Abenteuer hat keine Location", status: 400 };
@@ -597,6 +633,7 @@ async function createTimeFight(sb: Sb, run: AdvRun, onPath: boolean, place: AdvP
     roundNumber: nextNumber,
     machineName: pick.machine.name,
     fallback: pick.fallback,
+    machineTags: pick.machine.tags,
     botPlayerId: null,
     task: {
       id: String(task.id),
@@ -607,7 +644,11 @@ async function createTimeFight(sb: Sb, run: AdvRun, onPath: boolean, place: AdvP
       learned: base.learned,
     },
   };
-  const res = onPath ? startPathFight(st, fightInfo) : startFight(map, st, fightInfo);
+  const res = challengeNpc
+    ? startChallengeFight(st, place.id, challengeNpc, fightInfo)
+    : onPath
+      ? startPathFight(st, fightInfo)
+      : startFight(map, st, fightInfo);
   if (!res.ok) return { ok: false, error: res.error, status: 400 };
   // ⏱️ Boni (Ausrüstung, Tränke, Zauber, Fähigkeiten, Gegner) aufs Limit rechnen
   const f = res.state.fight;
@@ -617,4 +658,115 @@ async function createTimeFight(sb: Sb, run: AdvRun, onPath: boolean, place: AdvP
     f.task.limitSec = boostedTimeLimit(base.sec, mods);
   }
   return { ok: true, state: res.state };
+}
+
+/** 🎸 Herausforderung annehmen: Score-Ziel (nur der Held, Ziel = eigener Ø + x %), Aufgabe (Time-Attack) oder Duell */
+async function createChallenge(sb: Sb, run: AdvRun, bet: boolean): Promise<Res> {
+  const map = run.map.data;
+  const st = run.state;
+  if (st.fight) return { ok: false, error: "Es läuft schon ein Kampf", status: 409 };
+  const place = placeById(map, st.world.place);
+  const c = place?.challenge;
+  if (!place || !c) return { ok: false, error: "Hier gibt es keine Herausforderung", status: 400 };
+  if (!challengeOpen(place, st.world)) return { ok: false, error: "Diese Herausforderung hast du schon gemacht", status: 400 };
+  const stake = bet ? c.stake : 0;
+  if (stake > st.world.gold) return { ok: false, error: `Zu wenig Gold für den Einsatz (${stake})`, status: 400 };
+
+  if (c.kind === "duel") {
+    const res = await createFight(sb, run, false);
+    if (!res.ok) return res;
+    return { ok: true, state: attachChallenge(res.state, place.id, "duel", null, stake) };
+  }
+  if (c.kind === "task") {
+    const res = await createTimeFight(sb, run, false, place, c.npc);
+    if (!res.ok) return res.status === 404 ? { ok: false, error: "An keinem passenden Flipper gibt es Timeplay-Aufgaben", status: 400 } : res;
+    return { ok: true, state: attachChallenge(res.state, place.id, "task", null, stake) };
+  }
+
+  // 🎯 Score-Ziel
+  const ens = await ensureStyleTournament(sb, run, "matchplay", null);
+  if (!ens.t) return { ok: false, error: ens.error ?? "Turnier fehlt", status: 500 };
+  const tid = ens.t.id;
+  const { data: players } = await sb.from("players").select("id, profile_id").eq("tournament_id", tid);
+  const me = (players ?? []).find((p: { profile_id: string | null }) => String(p.profile_id) === String(run.hero.profile_id)) as { id: string } | undefined;
+  if (!me) return { ok: false, error: "Der Held fehlt im Turnier", status: 400 };
+  const { data: machines } = await sb.from("machines").select("id, name, active").eq("tournament_id", tid);
+  const active = ((machines ?? []) as { id: string; name: string | null; active: boolean | null }[]).filter((m) => m.active !== false);
+  if (!active.length) return { ok: false, error: "Keine aktiven Flipper", status: 400 };
+  const tagsByName = new Map<string, string[]>();
+  if (run.locationId) {
+    const { data: lm } = await sb.from("location_machines").select("name, tags").eq("location_id", run.locationId);
+    for (const x of (lm ?? []) as { name: string | null; tags?: unknown }[]) tagsByName.set(String(x.name ?? "").trim().toLowerCase(), normalizeMachineTags(x.tags));
+  }
+  const pick = pickMachine(
+    active.map((m) => ({ id: String(m.id), name: m.name, tags: tagsByName.get(String(m.name ?? "").trim().toLowerCase()) ?? [] })),
+    place,
+    null
+  );
+  if (!pick.machine) return { ok: false, error: "Kein Flipper gefunden", status: 400 };
+  const avg = await heroAvgAt(sb, String(run.hero.profile_id), run.locationId, String(pick.machine.name ?? ""));
+  const target = avg ? Math.round(avg * (1 + c.scorePct / 100)) : c.fallbackScore;
+
+  const { data: rounds } = await sb.from("rounds").select("number").eq("tournament_id", tid);
+  const nextNumber = Math.max(0, ...((rounds ?? []) as { number: number | null }[]).map((x) => x.number ?? 0)) + 1;
+  const { data: round, error: nrErr } = await sb
+    .from("rounds")
+    .insert({ tournament_id: tid, format: "matchplay", number: nextNumber, status: "open", elo_enabled: false })
+    .select("id")
+    .single();
+  if (nrErr || !round) return { ok: false, error: `Runde anlegen fehlgeschlagen: ${nrErr?.message ?? "?"}`, status: 500 };
+  const { data: match, error: nmErr } = await sb
+    .from("matches")
+    .insert({ round_id: (round as { id: string }).id, machine_id: pick.machine.id, status: "open", game_number: 1 })
+    .select("id")
+    .single();
+  if (nmErr || !match) return { ok: false, error: `Match anlegen fehlgeschlagen: ${nmErr?.message ?? "?"}`, status: 500 };
+  const { error: mpErr } = await sb
+    .from("match_players")
+    .insert({ match_id: (match as { id: string }).id, player_id: me.id, position: null, start_position: 1 });
+  if (mpErr) return { ok: false, error: mpErr.message, status: 500 };
+  const res = startChallengeFight(st, place.id, c.npc, {
+    code: ens.t.code,
+    style: "matchplay",
+    matchId: String((match as { id: string }).id),
+    roundNumber: nextNumber,
+    machineName: pick.machine.name,
+    fallback: pick.fallback,
+    machineTags: pick.machine.tags,
+    botPlayerId: null,
+  });
+  if (!res.ok) return { ok: false, error: res.error, status: 400 };
+  const fmt = (n: number) => Math.round(n).toLocaleString("de-DE");
+  return {
+    ok: true,
+    state: attachChallenge(res.state, place.id, "score", target, stake),
+    message: `🎯 Ziel: ${fmt(target)}${avg ? ` (dein Ø hier ${fmt(avg)} + ${c.scorePct} %)` : " (noch kein Ø an diesem Flipper)"}`,
+  };
+}
+
+/** Ø des Helden an einem Flipper (Name) dieser Location – Turniere ohne Timeplay/DYP, ab 3 Scores */
+async function heroAvgAt(sb: Sb, profileId: string, locationId: string | null, machineName: string): Promise<number | null> {
+  if (!locationId || !machineName) return null;
+  const { data: pl } = await sb.from("players").select("id, tournament_id").eq("profile_id", profileId);
+  const players = (pl ?? []) as { id: string; tournament_id: string }[];
+  if (!players.length) return null;
+  const { data: ts } = await sb
+    .from("tournaments")
+    .select("id, format")
+    .eq("location_id", locationId)
+    .in("id", Array.from(new Set(players.map((p) => p.tournament_id))).slice(0, 300));
+  const okT = new Set(((ts ?? []) as { id: string; format: string | null }[]).filter((t) => !["timeplay", "dyp", "dyp_round_robin"].includes(String(t.format))).map((t) => String(t.id)));
+  if (!okT.size) return null;
+  const { data: ms } = await sb.from("machines").select("id, name").in("tournament_id", Array.from(okT));
+  const mIds = ((ms ?? []) as { id: string; name: string | null }[])
+    .filter((m) => String(m.name ?? "").trim().toLowerCase() === machineName.trim().toLowerCase())
+    .map((m) => String(m.id));
+  if (!mIds.length) return null;
+  const { data: mt } = await sb.from("matches").select("id").in("machine_id", mIds);
+  const matchIds = ((mt ?? []) as { id: string }[]).map((x) => String(x.id));
+  if (!matchIds.length) return null;
+  const myIds = players.filter((p) => okT.has(String(p.tournament_id))).map((p) => String(p.id));
+  const { data: mp } = await sb.from("match_players").select("score").in("match_id", matchIds.slice(0, 300)).in("player_id", myIds).not("score", "is", null);
+  const vals = ((mp ?? []) as { score: number | string }[]).map((x) => Number(x.score)).filter((x) => Number.isFinite(x) && x > 0);
+  return vals.length >= 3 ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
 }

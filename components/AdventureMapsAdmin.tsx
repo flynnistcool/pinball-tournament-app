@@ -155,6 +155,8 @@ export default function AdventureMapsAdmin() {
         random: null,
         timeTight: 100,
         rooms: null,
+        challenge: null,
+        board: false,
       });
     });
     setSel(id);
@@ -629,6 +631,116 @@ export default function AdventureMapsAdmin() {
                       </option>
                     ))}
                   </select>
+                </label>
+              </div>
+
+              {/* 🎸 Herausforderung + 📋 Anschlagbrett */}
+              <div className="space-y-1 rounded-lg border border-fuchsia-200 bg-white p-2">
+                <label className="flex items-center gap-1 text-sm font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={!!place.challenge}
+                    onChange={(e) =>
+                      updPlace(
+                        (p) =>
+                          void (p.challenge = e.target.checked
+                            ? { npc: "Straßenmusiker", npcIcon: "🎸", offer: "", kind: "score", scorePct: 15, fallbackScore: 30000000, stake: 0, rewardGold: 30, rewardItem: null, rewardSpell: null, reveal: false, repeat: "once" }
+                            : null)
+                      )
+                    }
+                  />
+                  🎸 Herausforderung (Figur mit Angebot statt Kampf)
+                </label>
+                {place.challenge ? (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-[4rem_minmax(0,1fr)_minmax(0,1fr)] gap-2">
+                      <label className={lbl}>
+                        Icon
+                        <input className={inp + " text-center"} value={place.challenge.npcIcon} maxLength={4} onChange={(e) => updPlace((p) => void (p.challenge && (p.challenge.npcIcon = e.target.value)))} />
+                      </label>
+                      <label className={lbl}>
+                        Figur
+                        <input className={inp} value={place.challenge.npc} onChange={(e) => updPlace((p) => void (p.challenge && (p.challenge.npc = e.target.value)))} />
+                      </label>
+                      <label className={lbl}>
+                        Art
+                        <select
+                          className={inp}
+                          value={place.challenge.kind}
+                          onChange={(e) => updPlace((p) => void (p.challenge && (p.challenge.kind = e.target.value as "score" | "task" | "duel")))}
+                        >
+                          <option value="score">🎯 Score-Ziel</option>
+                          <option value="task">📋 Aufgabe (Time-Attack)</option>
+                          <option value="duel">⚔️ Duell (Gegner oben)</option>
+                        </select>
+                      </label>
+                    </div>
+                    <label className={lbl}>
+                      Angebot (was die Figur sagt)
+                      <input className={inp} value={place.challenge.offer} onChange={(e) => updPlace((p) => void (p.challenge && (p.challenge.offer = e.target.value)))} />
+                    </label>
+                    {place.challenge.kind === "score" ? (
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className={lbl}>
+                          Ziel: eigener Ø + %
+                          <input type="number" className={inp} value={place.challenge.scorePct} onChange={(e) => updPlace((p) => void (p.challenge && (p.challenge.scorePct = Number(e.target.value) || 0)))} />
+                        </label>
+                        <label className={lbl}>
+                          Ziel ohne Ø (fester Score)
+                          <input type="number" step={1000000} className={inp} value={place.challenge.fallbackScore} onChange={(e) => updPlace((p) => void (p.challenge && (p.challenge.fallbackScore = Number(e.target.value) || 0)))} />
+                        </label>
+                      </div>
+                    ) : null}
+                    <div className="grid grid-cols-3 gap-2">
+                      <label className={lbl}>
+                        💰 Einsatz (0 = keiner)
+                        <input type="number" className={inp} value={place.challenge.stake} onChange={(e) => updPlace((p) => void (p.challenge && (p.challenge.stake = Number(e.target.value) || 0)))} />
+                      </label>
+                      <label className={lbl}>
+                        💰 Belohnung Gold
+                        <input type="number" className={inp} value={place.challenge.rewardGold} onChange={(e) => updPlace((p) => void (p.challenge && (p.challenge.rewardGold = Number(e.target.value) || 0)))} />
+                      </label>
+                      <label className={lbl}>
+                        Wiederholung
+                        <select className={inp} value={place.challenge.repeat} onChange={(e) => updPlace((p) => void (p.challenge && (p.challenge.repeat = e.target.value === "visit" ? "visit" : "once")))}>
+                          <option value="once">einmal</option>
+                          <option value="visit">je Besuch</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className={lbl}>
+                        🎁 Gegenstand
+                        <select className={inp} value={place.challenge.rewardItem ?? ""} onChange={(e) => updPlace((p) => void (p.challenge && (p.challenge.rewardItem = e.target.value || null)))}>
+                          <option value="">–</option>
+                          {ADV_GEAR.map((g) => (
+                            <option key={g.key} value={g.key}>
+                              {g.icon} {g.name} {RARITY_ICON[g.rarity]}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className={lbl}>
+                        📜 Zauber
+                        <select className={inp} value={place.challenge.rewardSpell ?? ""} onChange={(e) => updPlace((p) => void (p.challenge && (p.challenge.rewardSpell = e.target.value || null)))}>
+                          <option value="">–</option>
+                          {HERO_SPELLS.map((hs) => (
+                            <option key={hs.key} value={hs.key}>
+                              {hs.icon} {hs.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                    <label className="flex items-center gap-1 text-xs">
+                      <input type="checkbox" checked={place.challenge.reveal} onChange={(e) => updPlace((p) => void (p.challenge && (p.challenge.reveal = e.target.checked)))} />
+                      🧭 Hinweis: deckt einen versteckten Ort auf
+                    </label>
+                  </div>
+                ) : null}
+                <label className="flex items-center gap-1 text-sm font-semibold">
+                  <input type="checkbox" checked={place.board} onChange={(e) => updPlace((p) => void (p.board = e.target.checked))} />
+                  📋 Anschlagbrett (3 Aufträge je Tag)
                 </label>
               </div>
 

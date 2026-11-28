@@ -177,3 +177,65 @@ export function generateEnemies(spec: AdvRandomSpec, rnd: () => number = Math.ra
   }
   return out;
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 📋 Anschlagbrett (Schritt 12): 3 Aufträge je Tag und Ort, einer gleichzeitig
+
+export type AdvQuestKind = "winTag" | "winStyle" | "boss" | "winAny";
+export type AdvQuest = {
+  id: string;
+  kind: AdvQuestKind;
+  text: string;
+  need: number;
+  have: number;
+  /** winTag: Flipper-Tag (lib/machineTags) */
+  tag?: string;
+  /** winStyle: Spielweise */
+  style?: "rotation" | "timeplay" | "matchplay";
+  rewardGold: number;
+  rewardXp: number;
+  /** boss: Belohnung ein epischer Gegenstand */
+  rewardEpic?: boolean;
+  done: boolean;
+};
+
+const QUEST_TAGS: { tag: string; label: string }[] = [
+  { tag: "wasser", label: "🌊 Wasser" },
+  { tag: "monster", label: "👹 Monster" },
+  { tag: "musik", label: "🎸 Musik" },
+  { tag: "natur", label: "🌿 Wald/Natur" },
+  { tag: "horror", label: "🦇 Horror" },
+  { tag: "magie", label: "✨ Magie" },
+];
+
+function seedRnd(seed: string): () => number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  let x = h >>> 0 || 1;
+  return () => {
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    return ((x >>> 0) % 100000) / 100000;
+  };
+}
+
+/** 3 Aufträge (fester Zufall je Tag + Ort) */
+export function questOffers(day: string, placeId: string): AdvQuest[] {
+  const rnd = seedRnd(`${day}|${placeId}`);
+  const t = QUEST_TAGS[Math.floor(rnd() * QUEST_TAGS.length)];
+  const rtp = rnd() < 0.5;
+  const list: AdvQuest[] = [
+    { id: `${day}-tag-${t.tag}`, kind: "winTag", tag: t.tag, need: 3, have: 0, text: `Besiege 3 Gegner an Flippern mit ${t.label}`, rewardGold: 60, rewardXp: 25, done: false },
+    rtp
+      ? { id: `${day}-rtp`, kind: "winStyle", style: "rotation", need: 2, have: 0, text: "Gewinne 2 Kämpfe im 🔄 Round the Pinball", rewardGold: 40, rewardXp: 30, done: false }
+      : { id: `${day}-ta`, kind: "winStyle", style: "timeplay", need: 1, have: 0, text: "Schaffe einen ⏱️ Time-Attack", rewardGold: 45, rewardXp: 30, done: false },
+    rnd() < 0.5
+      ? { id: `${day}-boss`, kind: "boss", need: 1, have: 0, text: "Besiege einen 👑 Boss", rewardGold: 30, rewardXp: 40, rewardEpic: true, done: false }
+      : { id: `${day}-any`, kind: "winAny", need: 4, have: 0, text: "Gewinne 4 Kämpfe", rewardGold: 50, rewardXp: 20, done: false },
+  ];
+  return list;
+}

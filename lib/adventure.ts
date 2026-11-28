@@ -35,6 +35,8 @@ import {
   difficultyDef,
   generateEnemies,
   rollPathEvent,
+  questOffers,
+  type AdvQuest,
   type AdvDifficulty,
   type AdvEvent,
   type AdvRandomSpec,
@@ -83,7 +85,28 @@ export function advStyleDef(s: string | null | undefined) {
   return ADV_STYLES.find((x) => x.style === s) ?? ADV_STYLES[0];
 }
 
-export type AdvPlaceType = "town" | "fight" | "boss" | "save" | "shop" | "event" | "empty";
+export type AdvPlaceType = "town" | "fight" | "boss" | "save" | "shop" | "event" | "challenge" | "empty";
+
+/** 🎸 Herausforderung (Schritt 12): eine Figur bietet etwas an – Score-Ziel, Aufgabe oder Duell */
+export type AdvChallenge = {
+  npc: string;
+  npcIcon: string;
+  /** Angebot in Worten (z. B. "Spiel mir was Schönes vor!") */
+  offer: string;
+  kind: "score" | "task" | "duel";
+  /** Score-Ziel: eigener Ø am Flipper + so viel % (ohne Ø: fallbackScore) */
+  scorePct: number;
+  fallbackScore: number;
+  /** Einsatz (Gold); gewonnen → doppelt zurück, verloren → weg (kein ❤️) */
+  stake: number;
+  rewardGold: number;
+  rewardItem: string | null;
+  rewardSpell: string | null;
+  /** 🧭 Hinweis: deckt einen versteckten Ort auf */
+  reveal: boolean;
+  /** einmal je Ort oder einmal je Besuch */
+  repeat: "once" | "visit";
+};
 
 export const ADV_PLACE_TYPES: { type: AdvPlaceType; icon: string; label: string }[] = [
   { type: "town", icon: "🏘️", label: "Ort / Dorf" },
@@ -92,6 +115,7 @@ export const ADV_PLACE_TYPES: { type: AdvPlaceType; icon: string; label: string 
   { type: "save", icon: "💾", label: "Speicherpunkt" },
   { type: "shop", icon: "🛒", label: "Händler" },
   { type: "event", icon: "✨", label: "Ereignis (kommt später)" },
+  { type: "challenge", icon: "🎸", label: "Herausforderung (Figur mit Angebot)" },
   { type: "empty", icon: "·", label: "Weg / leer" },
 ];
 
@@ -148,6 +172,10 @@ export type AdvPlace = {
   timeTight: number;
   /** 🏰 Ortskarte: eigener Grundriss mit Räumen (null = normaler Ort) */
   rooms: AdvRooms | null;
+  /** 🎸 Herausforderung hier (Figur mit Angebot) */
+  challenge: AdvChallenge | null;
+  /** 📋 Anschlagbrett mit Aufträgen */
+  board: boolean;
   /** 🎲 Zufallsort: Gegner werden bei jedem Besuch neu ausgewürfelt (enemies wird dann nicht benutzt) */
   random: AdvRandomSpec | null;
 };
@@ -292,6 +320,12 @@ export type AdvWorld = {
   /** 🏰 Fortschritt je Ortskarte + in welcher man gerade ist */
   rooms: Record<string, AdvRoomProgress>;
   insideAt: string | null;
+  /** 🎸 geschaffte Herausforderungen (einmalig) + je Ort: bei welchem Besuch zuletzt gespielt */
+  challengesDone: string[];
+  challengeVisit: Record<string, number>;
+  /** 📋 angenommener Auftrag + heute schon genommene */
+  quest: AdvQuest | null;
+  questsTaken: string[];
 };
 
 export type AdvFight = {
@@ -325,6 +359,10 @@ export type AdvFight = {
   botPlayerIds?: string[];
   /** 🏰 Kampf in diesem Raum der Ortskarte */
   roomId?: string | null;
+  /** 🎸 Herausforderung: Art, Score-Ziel, Einsatz */
+  challenge?: { placeId: string; kind: "score" | "task" | "duel"; target: number | null; stake: number } | null;
+  /** 🏷️ Tags des Kampf-Flippers (für 📋 Aufträge) */
+  machineTags?: string[];
   /** ⏱️ Time-Attack: Aufgabe + Zeitlimit (Sekunden; limitSec = mit Boni) */
   task?: { id: string; title: string; difficulty: string; baseLimitSec: number; limitSec: number; learned: boolean } | null;
 };
@@ -421,6 +459,10 @@ function cloneWorld(w: AdvWorld): AdvWorld {
     respawnWins: { ...w.respawnWins },
     travel: w.travel ? { ...w.travel, event: { ...w.travel.event } } : null,
     generated: { ...w.generated },
+    challengesDone: [...(w.challengesDone ?? [])],
+    challengeVisit: { ...(w.challengeVisit ?? {}) },
+    quest: w.quest ? { ...w.quest } : null,
+    questsTaken: [...(w.questsTaken ?? [])],
     rooms: Object.fromEntries(
       Object.entries(w.rooms ?? {}).map(([k, v]) => [k, { ...v, visited: [...v.visited], done: [...v.done], keys: [...v.keys], defeated: { ...v.defeated } }])
     ),
@@ -461,6 +503,10 @@ export function initialState(map: AdvMapData, now = new Date(), difficulty: AdvD
     generated: {},
     rooms: {},
     insideAt: null,
+    challengesDone: [],
+    challengeVisit: {},
+    quest: null,
+    questsTaken: [],
   };
   return withLog(
     {
@@ -518,6 +564,10 @@ export function parseState(raw: unknown, map: AdvMapData): AdvState {
     generated: w?.generated && typeof w.generated === "object" ? { ...w.generated } : {},
     rooms: w?.rooms && typeof w.rooms === "object" ? { ...w.rooms } : {},
     insideAt: typeof w?.insideAt === "string" ? w.insideAt : null,
+    challengesDone: Array.isArray(w?.challengesDone) ? w!.challengesDone.map(String) : [],
+    challengeVisit: w?.challengeVisit && typeof w.challengeVisit === "object" ? { ...w.challengeVisit } : {},
+    quest: w?.quest ?? null,
+    questsTaken: Array.isArray(w?.questsTaken) ? w!.questsTaken.map(String) : [],
   });
   const world = fixWorld(s.world);
   return {
@@ -675,8 +725,28 @@ export function remainingEnemies(place: AdvPlace, world: AdvWorld): AdvEnemy[] {
 /** 🚧 Ein einmaliger Gegner hier versperrt den Weg zu NEUEN Orten (zurück geht immer; Wiederkehrer sind freiwillig) */
 export function blockedBy(map: AdvMapData, world: AdvWorld, target: string): AdvEnemy | null {
   const here = placeById(map, world.place);
-  if (!here || here.repeat !== "once" || world.visited.includes(target)) return null;
+  if (!here || here.challenge || here.repeat !== "once" || world.visited.includes(target)) return null;
   return currentEnemy(here, world)?.enemy ?? null;
+}
+
+/** 🎸 Kampf einer Herausforderung ohne Gegner auf der Karte (Score-Ziel / Aufgabe) – Tränke bleiben in der Tasche */
+export function startChallengeFight(
+  st: AdvState,
+  placeId: string,
+  npcName: string,
+  fight: Omit<AdvFight, "placeId" | "enemyIndex" | "enemyName">,
+  now = new Date()
+): AdvResult {
+  if (st.fight) return { ok: false, error: "Es läuft schon ein Kampf." };
+  return {
+    ok: true,
+    state: withLog(
+      { ...st, fight: { ...fight, placeId, enemyIndex: -1, enemyName: npcName, potions: [], spellsCast: [], spell: null } },
+      "🎸",
+      `Herausforderung von ${npcName}${fight.machineName ? ` an ${fight.machineName}` : ""}.`,
+      now
+    ),
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1019,16 +1089,56 @@ export function resolveFight(
   rnd: () => number = Math.random
 ): { ok: true; state: AdvState; xp: number; finishedNow: boolean } | { ok: false; error: string } {
   const f0 = st.fight;
+  // 🎸 Herausforderung: eigene Wertung (kein ❤️-Verlust, Einsatz/Belohnung)
+  if (f0?.challenge) {
+    if (st.resolved.includes(f0.matchId)) return { ok: false, error: "Schon verbucht." };
+    let won = r.won;
+    let calc: AdvCalc | null = null;
+    if (f0.challenge.kind === "task" && f0.task) {
+      const tc = timeAttackCalc(f0, r.timeMs ?? null, !!r.gaveUp);
+      won = tc.won;
+      calc = tc.calc;
+    } else if (f0.challenge.kind === "score") {
+      const target = f0.challenge.target ?? 0;
+      won = r.heroScore != null && r.heroScore >= target;
+      calc = { enemyName: f0.enemyName, heroScore: r.heroScore ?? 0, heroPct: 0, heroAdj: r.heroScore ?? 0, heroParts: [], enemyScore: target, enemyPct: 0, enemyAdj: target, enemyParts: [], won, notes: ["🎯 Score-Ziel (echter Score, ohne Boni)"] };
+    } else if (r.heroScore != null && r.enemyScore != null) {
+      const mods = fightMods(st.world, f0.potions ?? [], f0.spell ?? null, !!f0.spellBlocked, f0.spellsCast ?? [], st.heroSkills ?? [], null);
+      const heroAdj = r.heroScore * (1 + mods.heroPct / 100);
+      const enemyAdj = r.enemyScore * (1 + mods.enemyPct / 100);
+      won = heroAdj > enemyAdj;
+      calc = { enemyName: f0.enemyName, heroScore: r.heroScore, heroPct: mods.heroPct, heroAdj, heroParts: mods.hero, enemyScore: r.enemyScore, enemyPct: mods.enemyPct, enemyAdj, enemyParts: mods.enemy, won, notes: [] };
+    }
+    return resolveChallenge(map, st, won, calc, now, rnd);
+  }
   // ⏱️ Time-Attack: Zeit innerhalb des Limits (mit Boni) = Sieg
+  let res: { ok: true; state: AdvState; xp: number; finishedNow: boolean } | { ok: false; error: string };
   if (f0?.task) {
     const tc = timeAttackCalc(f0, r.timeMs ?? null, !!r.gaveUp);
-    st = { ...st, fight: { ...f0 } };
-    r = { ...r, won: tc.won, heroScore: null, enemyScore: null };
-    const res = f0.pathEnemy ? resolvePathFight(map, st, r, now, rnd) : resolveFightInner(map, st, r, now, rnd);
-    if (!res.ok) return res;
-    return { ...res, state: { ...res.state, lastCalc: tc.calc } };
+    const st2 = { ...st, fight: { ...f0 } };
+    const r2 = { ...r, won: tc.won, heroScore: null, enemyScore: null };
+    res = f0.pathEnemy ? resolvePathFight(map, st2, r2, now, rnd) : resolveFightInner(map, st2, r2, now, rnd);
+    if (res.ok) res = { ...res, state: { ...res.state, lastCalc: tc.calc } };
+  } else res = resolveFightInner(map, st, r, now, rnd);
+  // 📋 Auftrag: Fortschritt bei einem Sieg
+  if (res.ok && f0 && !res.state.lastFightLost && res.state.world.quest && !res.state.world.quest.done) {
+    const place = placeById(map, f0.placeId);
+    const room = place && f0.roomId ? roomById(place, f0.roomId) : null;
+    const boss = !f0.pathEnemy && (room ? room.type === "boss" : place?.type === "boss");
+    const q = { ...res.state.world.quest };
+    const hit =
+      q.kind === "winAny" ||
+      (q.kind === "winTag" && !!q.tag && (f0.machineTags ?? []).includes(q.tag)) ||
+      (q.kind === "winStyle" && f0.style === q.style) ||
+      (q.kind === "boss" && boss);
+    if (hit) {
+      q.have = Math.min(q.need, q.have + 1);
+      q.done = q.have >= q.need;
+      const world = { ...res.state.world, quest: q };
+      res = { ...res, state: withLog({ ...res.state, world }, "📋", `Auftrag: ${q.text} – ${q.have}/${q.need}${q.done ? " ✅ erfüllt! Belohnung am Anschlagbrett abholen." : ""}`, now) };
+    }
   }
-  return resolveFightInner(map, st, r, now, rnd);
+  return res;
 }
 
 /** ⏱️ Time-Attack-Rechnung (Limit steht schon mit Boni in fight.task.limitSec) */
@@ -1884,6 +1994,138 @@ function normalizeRooms(raw: unknown): AdvRooms | null {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// 🎸 Herausforderungen + 📋 Anschlagbrett (Schritt 12)
+
+/** Herausforderung hier gerade spielbar? */
+export function challengeOpen(place: AdvPlace, world: AdvWorld): boolean {
+  const c = place.challenge;
+  if (!c) return false;
+  if (c.repeat === "once") return !world.challengesDone.includes(place.id);
+  return (world.challengeVisit[place.id] ?? 0) !== (world.visits[place.id] ?? 0);
+}
+
+/** Herausforderung angenommen: Einsatz abziehen, Kampf als Herausforderung markieren (Route legt das Match an) */
+export function attachChallenge(st: AdvState, placeId: string, kind: AdvChallenge["kind"], target: number | null, stake: number): AdvState {
+  if (!st.fight) return st;
+  const world = cloneWorld(st.world);
+  const s = Math.min(world.gold, Math.max(0, stake));
+  world.gold -= s;
+  return { ...st, world, fight: { ...st.fight, challenge: { placeId, kind, target, stake: s } } };
+}
+
+function resolveChallenge(
+  map: AdvMapData,
+  st: AdvState,
+  won: boolean,
+  calc: AdvCalc | null,
+  now: Date,
+  rnd: () => number
+): { ok: true; state: AdvState; xp: number; finishedNow: boolean } | { ok: false; error: string } {
+  const f = st.fight as AdvFight;
+  const ch = f.challenge as NonNullable<AdvFight["challenge"]>;
+  const place = placeById(map, ch.placeId);
+  const c = place?.challenge;
+  const world = cloneWorld(st.world);
+  if (c?.repeat === "once") {
+    if (won && !world.challengesDone.includes(ch.placeId)) world.challengesDone.push(ch.placeId);
+  } else world.challengeVisit[ch.placeId] = world.visits[ch.placeId] ?? 0;
+  let next: AdvState = { ...st, world, fight: null, resolved: [...st.resolved, f.matchId].slice(-200), lastCalc: calc, lastFightLost: false };
+  if (!won) {
+    next = withLog(next, "🎸", `${c?.npcIcon ?? ""} ${c?.npc ?? "Die Figur"}: „Schade – vielleicht beim nächsten Mal.“${ch.stake ? ` Einsatz ${ch.stake} Gold ist weg.` : ""}`, now);
+    return { ok: true, state: next, xp: 0, finishedNow: false };
+  }
+  const got: string[] = [];
+  const gold = Math.round((c?.rewardGold ?? 0) * difficultyDef(st.difficulty).gold) + ch.stake * 2;
+  world.gold += gold;
+  if (gold) got.push(`💰 +${gold} Gold${ch.stake ? ` (inkl. Einsatz ×2)` : ""}`);
+  if (c?.rewardItem) {
+    const it = advItem(c.rewardItem);
+    if (it && !gearDef(c.rewardItem)) {
+      if (!world.items.includes(c.rewardItem)) world.items.push(c.rewardItem);
+      got.push(`${it.icon} ${it.name}`);
+    } else got.push(takeFind(world, c.rewardItem));
+  }
+  const rs = heroSpellDef(c?.rewardSpell);
+  if (rs && world.spells[rs.key] == null) {
+    if (Object.keys(world.spells).length < HERO_SPELL_SLOTS) {
+      world.spells[rs.key] = spellMax(rs.key, st.heroSkills);
+      got.push(`📜 ${rs.icon} ${rs.name} gelernt`);
+    } else got.push(`📜 ${rs.icon} ${rs.name} – kein Platz mehr`);
+  }
+  if (c?.reveal) {
+    const hidden = map.places.filter((pl) => visibility(map, world, pl.id) === "hidden");
+    const pick = hidden[Math.floor(rnd() * hidden.length)];
+    if (pick) {
+      world.revealed.push(pick.id);
+      got.push(`🧭 Hinweis: ${pick.name} ist jetzt auf der Karte`);
+    }
+  }
+  const xp = 20;
+  next = withLog({ ...next, world, xpGained: st.xpGained + xp }, "🎸", `${c?.npcIcon ?? ""} ${c?.npc ?? "Herausforderung"} geschafft! +${xp} ⭐ · ${got.join(" · ")}`, now);
+  return { ok: true, state: next, xp, finishedNow: false };
+}
+
+/** 📋 Angebote am Anschlagbrett (heute) – ohne die heute schon genommenen */
+export function boardOffers(map: AdvMapData, world: AdvWorld, now = new Date()): AdvQuest[] {
+  const place = placeById(map, world.place);
+  if (!place?.board) return [];
+  return questOffers(berlinDay(now), place.id).filter((q) => !world.questsTaken.includes(q.id));
+}
+
+export function takeQuest(map: AdvMapData, st: AdvState, id: string, now = new Date()): AdvResult {
+  if (st.world.quest && !st.world.quest.done) return { ok: false, error: "Du hast schon einen Auftrag." };
+  const q = boardOffers(map, st.world, now).find((x) => x.id === id);
+  if (!q) return { ok: false, error: "Diesen Auftrag gibt es hier nicht (mehr)." };
+  const world = cloneWorld(st.world);
+  world.quest = { ...q };
+  world.questsTaken.push(q.id);
+  return { ok: true, state: withLog({ ...st, world }, "📋", `Auftrag angenommen: ${q.text}.`, now) };
+}
+
+export function claimQuest(map: AdvMapData, st: AdvState, now = new Date(), rnd: () => number = Math.random): AdvResult {
+  const q = st.world.quest;
+  if (!q || !q.done) return { ok: false, error: "Kein erfüllter Auftrag." };
+  if (!placeById(map, st.world.place)?.board) return { ok: false, error: "Belohnung gibt es am Anschlagbrett." };
+  const world = cloneWorld(st.world);
+  const gold = Math.round(q.rewardGold * difficultyDef(st.difficulty).gold);
+  world.gold += gold;
+  const got = [`💰 +${gold} Gold`, `⭐ +${q.rewardXp}`];
+  if (q.rewardEpic) {
+    const loot = rollLoot({ elo: 2400, boss: true, finalBoss: false, chance: 100 }, rnd);
+    if (loot) got.push(takeFind(world, loot));
+  }
+  world.quest = null;
+  return { ok: true, state: withLog({ ...st, world, xpGained: st.xpGained + q.rewardXp }, "📋", `Auftrag erledigt: ${q.text} – ${got.join(" · ")}`, now) };
+}
+
+export function dropQuest(st: AdvState, now = new Date()): AdvResult {
+  if (!st.world.quest) return { ok: false, error: "Kein Auftrag." };
+  const world = cloneWorld(st.world);
+  const t = world.quest?.text;
+  world.quest = null;
+  return { ok: true, state: withLog({ ...st, world }, "📋", `Auftrag aufgegeben: ${t}.`, now) };
+}
+
+function normalizeChallenge(raw: unknown): AdvChallenge | null {
+  const c = raw as Partial<AdvChallenge> | null;
+  if (!c || typeof c !== "object" || !str(c.npc)) return null;
+  return {
+    npc: str(c.npc).slice(0, 40),
+    npcIcon: str(c.npcIcon, "🎸") || "🎸",
+    offer: str(c.offer).slice(0, 300),
+    kind: c.kind === "task" || c.kind === "duel" ? c.kind : "score",
+    scorePct: Math.round(num(c.scorePct, 15, -50, 300)),
+    fallbackScore: Math.round(num(c.fallbackScore, 20000000, 0, 1e12)),
+    stake: Math.round(num(c.stake, 0, 0, 10000)),
+    rewardGold: Math.round(num(c.rewardGold, 0, 0, 10000)),
+    rewardItem: c.rewardItem && (advItem(c.rewardItem) || gearDef(c.rewardItem) || potionDef(c.rewardItem)) ? String(c.rewardItem) : null,
+    rewardSpell: heroSpellDef(c.rewardSpell ?? null) ? String(c.rewardSpell) : null,
+    reveal: c.reveal === true,
+    repeat: c.repeat === "visit" ? "visit" : "once",
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Kampf-Hilfen
 
 /** Bot-Schlüssel für profiles.arcade_key (gleicher Gegner = gleicher Bot) */
@@ -1989,6 +2231,8 @@ export function normalizeMap(raw: unknown): { ok: true; data: AdvMapData } | { o
       together: p.together === true,
       timeTight: Math.round(num(p.timeTight, type === "boss" ? 80 : 100, 30, 200)),
       rooms: normalizeRooms(p.rooms),
+      challenge: normalizeChallenge(p.challenge),
+      board: p.board === true,
       random:
         p.random && typeof p.random === "object"
           ? {
@@ -2048,6 +2292,8 @@ function P(p: Partial<AdvPlace> & Pick<AdvPlace, "id" | "name" | "icon" | "x" | 
     random: null,
     timeTight: p.type === "boss" ? 80 : 100,
     rooms: null,
+    challenge: null,
+    board: false,
     ...p,
   };
 }
@@ -2062,14 +2308,16 @@ export const KUGELTAL: { name: string; chapter: number; data: AdvMapData } = {
   data: {
     start: "kugelheim",
     places: [
-      P({ id: "kugelheim", x: 110, y: 575, icon: "🏘️", name: "Kugelheim", type: "town", save: true, healHearts: 1, healCost: 15, shop: "small",
+      P({ id: "kugelheim", x: 110, y: 575, icon: "🏘️", name: "Kugelheim", type: "town", save: true, healHearts: 1, healCost: 15, shop: "small", board: true,
         text: "Dein Heimatdorf. Im Gasthaus „Zum goldenen Bumper“ kannst du für 15 Gold ein Herz heilen. Ein kleiner Laden hat Tränke." }),
       P({ id: "wald", x: 250, y: 430, icon: "🌲", name: "Flüsterwald", type: "fight", repeat: "respawn", rewardGold: 15, rewardXp: 20,
         enemies: [{ name: "Waldräuber", icon: "🗡️", kind: "fixed", elo: 1300, spell: "steal", spellChance: 20 }], wishTags: ["natur"],
         random: { count: 1, eloMin: 1200, eloMax: 1500, kinds: ["fixed", "gambler", "character"] },
         text: "Dichter Wald – jedes Mal lauert etwas anderes. Gut zum Gold sammeln." }),
-      P({ id: "wiese", x: 260, y: 620, icon: "🌾", name: "Wiesenpfad", type: "event",
-        text: "Ein ruhiger Weg. Später passiert hier jedes Mal etwas Zufälliges." }),
+      P({ id: "wiese", x: 260, y: 620, icon: "🌾", name: "Wiesenpfad", type: "challenge", wishTags: ["musik"],
+        challenge: { npc: "Straßenmusiker Lio", npcIcon: "🎸", offer: "Spiel mir am Musik-Flipper einen richtig guten Score – dann bring ich dir meinen Blitzschlag bei!",
+          kind: "score", scorePct: 15, fallbackScore: 30000000, stake: 20, rewardGold: 30, rewardItem: null, rewardSpell: "blitz", reveal: false, repeat: "once" },
+        text: "Ein Straßenmusiker spielt am Wegrand." }),
       P({ id: "bach", x: 405, y: 545, icon: "🔥", name: "Lagerfeuer am Silberbach", type: "save", save: true,
         text: "Rastplatz am Fluss. Kostenlos speichern, aber hier heilt nichts." }),
       P({ id: "mine", style: "rotation", playMinutes: 5, x: 350, y: 300, icon: "⛏️", name: "Zwergenmine", type: "fight",
@@ -2088,6 +2336,8 @@ export const KUGELTAL: { name: string; chapter: number; data: AdvMapData } = {
         text: "Ein Händlerwagen. Er packt noch aus – Tränke, Zauber und Rüstungen gibt es in der nächsten Etappe." }),
       P({ id: "tempel", x: 640, y: 420, icon: "⛩️", name: "Kugeltempel", type: "save", save: true, healHearts: 99, healCost: 40,
         requiresWins: 3, wishTags: ["magie"], teach: ["blitz", "ballsperre", "zeitschleife", "licht"],
+        challenge: { npc: "Zauberer Orbin", npcIcon: "🧙", offer: "Löse meine Aufgabe am Flipper in der Zeit – ich zeige dir einen verborgenen Pfad.",
+          kind: "task", scorePct: 0, fallbackScore: 0, stake: 0, rewardGold: 40, rewardItem: null, rewardSpell: null, reveal: true, repeat: "once" },
         text: "Ein heiliger Ort. Die Mönche heilen für 40 Gold alle Wunden und lehren Zaubersprüche." }),
       P({ id: "see", x: 790, y: 560, icon: "🌊", name: "Nebelsee", type: "fight", rewardGold: 40, rewardXp: 40,
         rewardItem: "schlosssiegel", rewardSpell: "licht", wishTags: ["wasser"],
