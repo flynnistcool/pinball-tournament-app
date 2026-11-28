@@ -23,6 +23,7 @@ import {
   type AdvStyle,
 } from "@/lib/adventure";
 import { PLAY_MINUTE_OPTIONS } from "@/lib/playMinutes";
+import AdventureRoomsEditor from "@/components/AdventureRoomsEditor";
 import { ADV_GEAR, ADV_SPELLS, ELEMENTS, HERO_SPELLS, RARITY_ICON, type AdvElement, type AdvShopSize, type AdvSpellKey } from "@/lib/adventureItems";
 import { MACHINE_TAGS } from "@/lib/machineTags";
 
@@ -153,6 +154,7 @@ export default function AdventureMapsAdmin() {
         together: false,
         random: null,
         timeTight: 100,
+        rooms: null,
       });
     });
     setSel(id);
@@ -628,6 +630,31 @@ export default function AdventureMapsAdmin() {
                     ))}
                   </select>
                 </label>
+              </div>
+
+              {/* 🏰 Ortskarte */}
+              <div className="space-y-1">
+                <label className="flex items-center gap-1 text-sm font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={!!place.rooms}
+                    onChange={(e) =>
+                      updPlace(
+                        (p) =>
+                          void (p.rooms = e.target.checked
+                            ? {
+                                list: [
+                                  { id: "eingang", name: "Eingang", icon: "🚪", x: 0, y: 1, type: "entry", text: "", enemies: [], together: false, treasureGold: 0, treasureItem: null, givesKey: null, trapHeart: false, trapGold: 0 },
+                                ],
+                                links: [],
+                              }
+                            : null)
+                      )
+                    }
+                  />
+                  🏰 Ortskarte (eigener Grundriss mit Räumen – die Gegner oben gelten dann nicht, sondern die in den Räumen)
+                </label>
+                {place.rooms ? <AdventureRoomsEditor rooms={place.rooms} onChange={(r) => updPlace((p) => void (p.rooms = r))} /> : null}
               </div>
 
               {/* 🏪 Händler */}

@@ -19,6 +19,8 @@
 //   action "chooseSkill" target = Fähigkeit          → ⭐ beim Stufenaufstieg eine Fähigkeit wählen
 //   action "event"   target = fight|pay|ok|spin|buy:<key> → 🛤️ Weg-Ereignis klären (fight = Kampf unterwegs)
 //   action "giveup"                                   → ⏱️ Time-Attack: Aufgabe nicht geschafft (= Niederlage)
+//   action "room"    target = Raum-ID               → 🏰 in der Ortskarte in einen verbundenen Raum gehen
+//   action "enterRooms" / "leaveRooms" (flee?)     → 🏰 Ortskarte betreten / über den Eingang verlassen
 //   action "undo"                                     → ⏪ einen Schritt zurück (Kampf: Runde/Match wird gelöscht,
 //                                                       Erfahrung wieder abgezogen – als ob es nie passiert wäre)
 // Spiellogik: lib/adventure.ts
@@ -51,6 +53,10 @@ import {
   startPathFight,
   remainingEnemies,
   enemiesOf,
+  togetherHere,
+  moveRoom,
+  enterRooms,
+  leaveRooms,
   baseTimeLimit,
   boostedTimeLimit,
   fightMods,
@@ -171,6 +177,18 @@ export async function POST(req: Request) {
         if (!res.ok) return fail(res.error, 400);
         next = recordStep(run.state, res.state, "event");
       }
+    } else if (action === "room") {
+      const res = moveRoom(map, run.state, String(body?.target ?? ""));
+      if (!res.ok) return fail(res.error, 400);
+      next = recordStep(run.state, res.state, "move");
+    } else if (action === "enterRooms") {
+      const res = enterRooms(map, run.state);
+      if (!res.ok) return fail(res.error, 400);
+      next = recordStep(run.state, res.state, "move");
+    } else if (action === "leaveRooms") {
+      const res = leaveRooms(map, run.state, body?.flee === true);
+      if (!res.ok) return fail(res.error, 400);
+      next = recordStep(run.state, res.state, "move");
     } else if (action === "undo") {
       const u = undoStep(run.state);
       if (!u.ok) return fail(u.error, 400);
@@ -244,7 +262,7 @@ async function createFight(sb: Sb, run: AdvRun, onPath = false): Promise<Res> {
   // ⚔️ gleichzeitig: alle restlichen Gegner des Orts in EINEM Matchplay-Match (höchstens 3 + Held)
   const diffElo = difficultyDef(st.difficulty).elo;
   const foes: AdvEnemy[] =
-    !onPath && place.together && remainingEnemies(place, st.world).length > 1
+    !onPath && togetherHere(place, st.world) && remainingEnemies(place, st.world).length > 1
       ? remainingEnemies(place, st.world)
           .slice(0, 3)
           .map((e) => ({ ...e, elo: Math.max(800, e.elo + diffElo) }))

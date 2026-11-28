@@ -13,6 +13,7 @@ import AdventureHeroCard from "@/components/AdventureHeroCard";
 import AdventureShop from "@/components/AdventureShop";
 import AdventureCalc from "@/components/AdventureCalc";
 import AdventureEventCard from "@/components/AdventureEventCard";
+import AdventureRooms from "@/components/AdventureRooms";
 import { difficultyDef } from "@/lib/adventureEvents";
 import BotPreviewLine from "@/components/BotPreviewLine";
 import { elementDef, gearDef, heroSpellDef, potionDef, skillChoices, skillDef, spellDef } from "@/lib/adventureItems";
@@ -228,6 +229,7 @@ export default function AdventurePanel({
     return `${d.icon} ${d.label}${t.format === "rotation" && t.play_minutes ? ` ${t.play_minutes} min` : ""}`;
   };
   const off = busy || disabled || finished || walking;
+  const insidePlace = w.insideAt ? placeById(map, w.insideAt) : null;
   const heroSkills = run.hero?.skills ?? [];
   const pendingSkills = Math.max(0, level - 1 - heroSkills.length);
   const kindOf = (k: string) => ADV_BOT_KINDS.find((x) => x.kind === k);
@@ -466,7 +468,18 @@ export default function AdventurePanel({
         </div>
       ) : null}
 
-      <div className="grid gap-3">
+      {/* 🏰 in einer Ortskarte: Grundriss statt großer Karte */}
+      {insidePlace ? (
+        <AdventureRooms
+          place={insidePlace}
+          world={w}
+          disabled={off}
+          fightRunning={!!fight}
+          onAction={(a, t, extra) => act(a, t, false, extra)}
+        />
+      ) : null}
+
+      <div className="grid gap-3" style={insidePlace ? { display: "none" } : undefined}>
         <div className="space-y-1">
           <AdventureMapView map={map} world={w} selectedId={selId} onSelect={setSelected} onWalkChange={setWalking} />
           <div className="text-[11px] text-neutral-500">
@@ -515,6 +528,11 @@ export default function AdventurePanel({
               {sel.text ? <div className="text-sm text-neutral-600">{sel.text}</div> : null}
               {!gate.ok ? <div className="text-sm font-semibold text-amber-700">{gate.reason}</div> : null}
               {sel.save ? <div className="text-xs text-blue-700">💾 Speicherpunkt</div> : null}
+              {sel.rooms ? (
+                <div className="text-xs font-semibold text-stone-700">
+                  🏰 Ortskarte mit {sel.rooms.list.length} Räumen{w.cleared.includes(sel.id) ? " – ✅ geschafft" : ""}
+                </div>
+              ) : null}
               {sel.noRetreat ? (
                 <div className="text-xs font-semibold text-red-700">🚪 Kein Rückzug – wer reingeht, muss alle Gegner besiegen (oder 🏃 Fluchttrank).</div>
               ) : null}
@@ -606,6 +624,16 @@ export default function AdventurePanel({
                   <span className="self-center text-xs text-emerald-700">
                     bereit: {[...w.castPrep.map((k) => `📜 ${heroSpellDef(k)?.name ?? k}`), ...w.prep.map((k) => `🧪 ${potionDef(k)?.name ?? k}`)].join(", ")}
                   </span>
+                ) : null}
+                {isHere && sel.rooms && !w.cleared.includes(sel.id) && !w.insideAt && !fight ? (
+                  <button
+                    type="button"
+                    disabled={off}
+                    onClick={() => act("enterRooms")}
+                    className="rounded-xl bg-stone-700 px-3 py-2 text-sm font-bold text-white shadow disabled:opacity-40"
+                  >
+                    🏰 Ortskarte betreten
+                  </button>
                 ) : null}
                 {isHere && sel.healHearts > 0 && !fight ? (
                   <button

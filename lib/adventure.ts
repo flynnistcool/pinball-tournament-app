@@ -146,9 +146,55 @@ export type AdvPlace = {
   together: boolean;
   /** ⏱️ Time-Attack: so viel % vom normalen Zeitlimit (100 = normal, Boss z. B. 80 = knapper) */
   timeTight: number;
+  /** 🏰 Ortskarte: eigener Grundriss mit Räumen (null = normaler Ort) */
+  rooms: AdvRooms | null;
   /** 🎲 Zufallsort: Gegner werden bei jedem Besuch neu ausgewürfelt (enemies wird dann nicht benutzt) */
   random: AdvRandomSpec | null;
 };
+
+// 🏰 Ortskarten (Schritt 11): Räume auf einem kleinen Raster (x 0..4, y 0..2), Wege dazwischen, Türen mit Schlüssel
+export type AdvRoomType = "entry" | "fight" | "treasure" | "trap" | "boss" | "empty";
+export const ROOM_TYPES: { type: AdvRoomType; icon: string; label: string }[] = [
+  { type: "entry", icon: "🚪", label: "Eingang" },
+  { type: "fight", icon: "⚔️", label: "Kampf" },
+  { type: "treasure", icon: "💰", label: "Schatz" },
+  { type: "trap", icon: "🕳️", label: "Falle" },
+  { type: "boss", icon: "👑", label: "Boss-Raum (geschafft = Ort geschafft)" },
+  { type: "empty", icon: "·", label: "Gang / leer" },
+];
+export type AdvRoom = {
+  id: string;
+  name: string;
+  icon: string;
+  x: number;
+  y: number;
+  type: AdvRoomType;
+  text: string;
+  enemies: AdvEnemy[];
+  together: boolean;
+  /** Schatz: Gold, Gegenstand (Ausrüstung/Trank/Geschichte) und/oder Schlüssel */
+  treasureGold: number;
+  treasureItem: string | null;
+  givesKey: string | null;
+  /** Falle */
+  trapHeart: boolean;
+  trapGold: number;
+};
+export type AdvRoomLink = { from: string; to: string; lockedBy: string | null };
+export type AdvRooms = { list: AdvRoom[]; links: AdvRoomLink[] };
+export const ROOM_COLS = 5;
+export const ROOM_ROWS = 3;
+/** Schlüssel, die nur in einer Ortskarte gelten */
+export const ROOM_KEYS: { key: string; icon: string; name: string }[] = [
+  { key: "eisenschluessel", icon: "🗝️", name: "Eisenschlüssel" },
+  { key: "goldschluessel", icon: "🔑", name: "Goldschlüssel" },
+  { key: "kristallschluessel", icon: "💠", name: "Kristallschlüssel" },
+  { key: "knochenschluessel", icon: "🦴", name: "Knochenschlüssel" },
+];
+export function roomKeyDef(k: string | null | undefined) {
+  return ROOM_KEYS.find((x) => x.key === k) ?? null;
+}
+export type AdvRoomProgress = { room: string; visited: string[]; done: string[]; keys: string[]; defeated: Record<string, number> };
 
 export type AdvDanger = "safe" | "normal" | "danger";
 export type AdvPath = { from: string; to: string; danger: AdvDanger };
@@ -243,6 +289,9 @@ export type AdvWorld = {
   travel: { from: string; to: string; at: number; event: AdvEvent } | null;
   /** 🎲 ausgewürfelte Gegner je Zufallsort */
   generated: Record<string, AdvEnemy[]>;
+  /** 🏰 Fortschritt je Ortskarte + in welcher man gerade ist */
+  rooms: Record<string, AdvRoomProgress>;
+  insideAt: string | null;
 };
 
 export type AdvFight = {
@@ -274,6 +323,8 @@ export type AdvFight = {
   together?: boolean;
   /** Spieler-IDs aller Bots im Match (gleichzeitig) */
   botPlayerIds?: string[];
+  /** 🏰 Kampf in diesem Raum der Ortskarte */
+  roomId?: string | null;
   /** ⏱️ Time-Attack: Aufgabe + Zeitlimit (Sekunden; limitSec = mit Boni) */
   task?: { id: string; title: string; difficulty: string; baseLimitSec: number; limitSec: number; learned: boolean } | null;
 };
@@ -370,6 +421,9 @@ function cloneWorld(w: AdvWorld): AdvWorld {
     respawnWins: { ...w.respawnWins },
     travel: w.travel ? { ...w.travel, event: { ...w.travel.event } } : null,
     generated: { ...w.generated },
+    rooms: Object.fromEntries(
+      Object.entries(w.rooms ?? {}).map(([k, v]) => [k, { ...v, visited: [...v.visited], done: [...v.done], keys: [...v.keys], defeated: { ...v.defeated } }])
+    ),
   };
 }
 
@@ -405,6 +459,8 @@ export function initialState(map: AdvMapData, now = new Date(), difficulty: AdvD
     respawnWins: {},
     travel: null,
     generated: {},
+    rooms: {},
+    insideAt: null,
   };
   return withLog(
     {
@@ -460,6 +516,8 @@ export function parseState(raw: unknown, map: AdvMapData): AdvState {
     respawnWins: w?.respawnWins && typeof w.respawnWins === "object" ? { ...w.respawnWins } : {},
     travel: w?.travel && w.travel.event ? w.travel : null,
     generated: w?.generated && typeof w.generated === "object" ? { ...w.generated } : {},
+    rooms: w?.rooms && typeof w.rooms === "object" ? { ...w.rooms } : {},
+    insideAt: typeof w?.insideAt === "string" ? w.insideAt : null,
   });
   const world = fixWorld(s.world);
   return {
@@ -571,13 +629,37 @@ export function canEnter(place: AdvPlace, world: AdvWorld): { ok: boolean; reaso
 
 /** Gegner eines Orts: fest eingestellt oder (🎲 Zufallsort) beim Betreten ausgewürfelt */
 export function enemiesOf(place: AdvPlace, world: AdvWorld): AdvEnemy[] {
+  if (place.rooms) {
+    // 🏰 Ortskarte: die Gegner des Raums, in dem der Held gerade steht
+    const room = currentRoom(place, world);
+    return room ? room.enemies : [];
+  }
   return place.random ? world.generated?.[place.id] ?? [] : place.enemies;
+}
+
+/** 🏰 Raum, in dem der Held gerade steht (nur, wenn er in dieser Ortskarte ist) */
+export function currentRoom(place: AdvPlace, world: AdvWorld): AdvRoom | null {
+  if (!place.rooms || world.insideAt !== place.id) return null;
+  const prog = world.rooms?.[place.id];
+  return place.rooms.list.find((r) => r.id === prog?.room) ?? null;
+}
+
+/** ⚔️ kämpfen hier alle gleichzeitig? (Ortskarte: Einstellung des Raums) */
+export function togetherHere(place: AdvPlace, world: AdvWorld): boolean {
+  return place.rooms ? !!currentRoom(place, world)?.together : place.together;
 }
 
 /** Gegner, der an diesem Ort gerade wartet (null = keiner / alle besiegt) */
 export function currentEnemy(place: AdvPlace, world: AdvWorld): { enemy: AdvEnemy; index: number } | null {
   const list = enemiesOf(place, world);
   if (!list.length) return null;
+  if (place.rooms) {
+    const room = currentRoom(place, world);
+    const prog = world.rooms?.[place.id];
+    if (!room || !prog || prog.done.includes(room.id)) return null;
+    const ri = prog.defeated[room.id] ?? 0;
+    return ri < list.length ? { enemy: list[ri], index: ri } : null;
+  }
   if (place.repeat === "once" && world.cleared.includes(place.id)) return null;
   const idx = world.defeated[place.id] ?? 0;
   if (idx >= list.length) return null;
@@ -633,6 +715,7 @@ export function moveTo(
   if (st.finished) return { ok: false, error: "Das Abenteuer ist geschafft." };
   if (st.fight) return { ok: false, error: "Erst den laufenden Kampf zu Ende spielen." };
   if (st.world.travel) return { ok: false, error: "Du bist unterwegs – erst das Ereignis klären." };
+  if (st.world.insideAt) return { ok: false, error: "Erst die Ortskarte über den Eingang verlassen." };
   const here = st.world.place;
   if (!neighbors(map, here).includes(target)) return { ok: false, error: "Dorthin führt von hier kein Weg." };
   const place = placeById(map, target);
@@ -670,6 +753,8 @@ function arrive(map: AdvMapData, st: AdvState, world: AdvWorld, place: AdvPlace,
   if (!world.visited.includes(target)) world.visited.push(target);
   // 🐀 Wiederkehrer: beim Betreten sind die Gegner wieder da
   if (place.repeat === "respawn") world.defeated[target] = 0;
+  // 🏰 Ortskarte: hinein (Fortschritt bleibt, wenn man schon mal drin war)
+  if (place.rooms && !world.cleared.includes(target)) enterRoomsWorld(place, world);
   // 🎲 Zufallsort: neue Gegner (Wiederkehrer: jedes Mal; einmalig: bis der Ort geschafft ist)
   if (place.random && (place.repeat === "respawn" || (!world.cleared.includes(target) && !world.generated[target]?.length))) {
     world.generated[target] = generateEnemies(place.random, rnd);
@@ -908,10 +993,11 @@ export function startFight(
       ...fight,
       placeId: place.id,
       enemyIndex: cur.index,
-      enemyName: place.together && remainingEnemies(place, world).length > 1
+      enemyName: togetherHere(place, world) && remainingEnemies(place, world).length > 1
         ? remainingEnemies(place, world).map((e) => e.name).join(" + ")
         : cur.enemy.name,
-      together: place.together && remainingEnemies(place, world).length > 1,
+      together: togetherHere(place, world) && remainingEnemies(place, world).length > 1,
+      roomId: currentRoom(place, world)?.id ?? null,
       potions: used,
       spellsCast: cast,
       spell,
@@ -1004,6 +1090,7 @@ function resolveFightInner(
   const place = placeById(map, f.placeId);
   if (!place) return { ok: false, error: "Ort nicht gefunden." };
   if (f.pathEnemy) return resolvePathFight(map, st, r, now, rnd);
+  if (f.roomId && place.rooms) return resolveRoomFight(map, st, place, r, now, rnd);
 
   let world = cloneWorld(st.world);
   // 🧮 Bonus-Rechnung: angepasste Scores entscheiden (ohne Scores – nur Platz – zählt das echte Ergebnis)
@@ -1492,6 +1579,311 @@ function resolvePathFight(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// 🏰 Ortskarten (Schritt 11)
+
+export function roomById(place: AdvPlace, id: string | null | undefined): AdvRoom | null {
+  return place.rooms?.list.find((r) => r.id === id) ?? null;
+}
+
+export function roomLinks(place: AdvPlace, id: string): AdvRoomLink[] {
+  return (place.rooms?.links ?? []).filter((l) => l.from === id || l.to === id);
+}
+
+/** Eingangsraum (erster mit Art "entry", sonst der erste Raum) */
+export function entryRoom(place: AdvPlace): AdvRoom | null {
+  const list = place.rooms?.list ?? [];
+  return list.find((r) => r.type === "entry") ?? list[0] ?? null;
+}
+
+/** 🌫️ Räume: besucht ("seen") · Nachbar eines besuchten ("fog") · sonst versteckt */
+export function roomVisibility(place: AdvPlace, prog: AdvRoomProgress | undefined, id: string): "seen" | "fog" | "hidden" {
+  if (!prog) return "hidden";
+  if (prog.visited.includes(id)) return "seen";
+  if (prog.visited.some((v) => roomLinks(place, v).some((l) => l.from === id || l.to === id))) return "fog";
+  return "hidden";
+}
+
+/** In die Ortskarte (ändert world): Fortschritt anlegen oder fortsetzen */
+function enterRoomsWorld(place: AdvPlace, world: AdvWorld) {
+  const entry = entryRoom(place);
+  if (!entry) return;
+  if (!world.rooms[place.id]) world.rooms[place.id] = { room: entry.id, visited: [entry.id], done: entry.type === "entry" || entry.type === "empty" ? [entry.id] : [], keys: [], defeated: {} };
+  world.insideAt = place.id;
+}
+
+/** 🏰 wieder hineingehen (Held steht am Ort, war schon mal drin oder kommt neu) */
+export function enterRooms(map: AdvMapData, st: AdvState, now = new Date()): AdvResult {
+  const place = placeById(map, st.world.place);
+  if (!place?.rooms) return { ok: false, error: "Hier gibt es keine Ortskarte." };
+  if (st.world.cleared.includes(place.id)) return { ok: false, error: "Hier ist schon alles geschafft." };
+  if (st.world.insideAt) return { ok: false, error: "Du bist schon drin." };
+  const world = cloneWorld(st.world);
+  enterRoomsWorld(place, world);
+  return { ok: true, state: withLog({ ...st, world }, "🏰", `Du betrittst ${place.name}.`, now) };
+}
+
+/** 🚪 Ortskarte verlassen – nur vom Eingang aus; ohne Rückzug nur mit 🏃 Fluchttrank */
+export function leaveRooms(map: AdvMapData, st: AdvState, flee = false, now = new Date()): AdvResult {
+  if (st.fight) return { ok: false, error: "Erst den laufenden Kampf zu Ende spielen." };
+  const place = placeById(map, st.world.insideAt);
+  if (!place?.rooms) return { ok: false, error: "Du bist in keiner Ortskarte." };
+  const prog = st.world.rooms[place.id];
+  const room = roomById(place, prog?.room);
+  if (room?.type !== "entry" && room?.id !== entryRoom(place)?.id) return { ok: false, error: "Raus geht es nur über den Eingang." };
+  const world = cloneWorld(st.world);
+  if (place.noRetreat && !world.cleared.includes(place.id)) {
+    if (!flee) return { ok: false, error: "🚪 Kein Rückzug – erst den Boss-Raum schaffen oder mit 🏃 Fluchttrank fliehen." };
+    const i = world.potions.indexOf("fluchttrank");
+    if (i < 0) return { ok: false, error: "Du hast keinen 🏃 Fluchttrank." };
+    world.potions.splice(i, 1);
+  }
+  world.insideAt = null;
+  world.encounter = null;
+  return { ok: true, state: withLog({ ...st, world }, flee ? "🏃" : "🚪", `${place.name} verlassen.`, now) };
+}
+
+/** 🏰 in einen verbundenen Raum gehen: Türen brauchen den Schlüssel; Gegner versperren unbekannte Räume;
+ *  Fallen und Schätze wirken beim Betreten */
+export function moveRoom(map: AdvMapData, st: AdvState, target: string, now = new Date(), rnd: () => number = Math.random): AdvResult {
+  if (st.fight) return { ok: false, error: "Erst den laufenden Kampf zu Ende spielen." };
+  const place = placeById(map, st.world.insideAt);
+  if (!place?.rooms) return { ok: false, error: "Du bist in keiner Ortskarte." };
+  const prog0 = st.world.rooms[place.id];
+  if (!prog0) return { ok: false, error: "Ortskarte nicht betreten." };
+  const link = roomLinks(place, prog0.room).find((l) => l.from === target || l.to === target);
+  if (!link) return { ok: false, error: "Dorthin führt von hier keine Tür." };
+  if (link.lockedBy && !prog0.keys.includes(link.lockedBy)) {
+    const k = roomKeyDef(link.lockedBy);
+    return { ok: false, error: `🔒 Verschlossen – du brauchst den ${k ? `${k.icon} ${k.name}` : "Schlüssel"}.` };
+  }
+  const here = currentRoom(place, st.world);
+  if (here && currentEnemy(place, st.world) && !prog0.visited.includes(target)) {
+    return { ok: false, error: `${currentEnemy(place, st.world)?.enemy.name} versperrt den Weg – erst besiegen oder zurückgehen.` };
+  }
+  const room = roomById(place, target);
+  if (!room) return { ok: false, error: "Raum nicht gefunden." };
+  const world = cloneWorld(st.world);
+  const prog = world.rooms[place.id];
+  prog.room = target;
+  if (!prog.visited.includes(target)) prog.visited.push(target);
+  let next: AdvState = withLog({ ...st, world }, room.icon || "🚪", `${room.name} betreten.`, now);
+  if (!prog.done.includes(room.id)) {
+    if (room.type === "trap") {
+      prog.done.push(room.id);
+      if (room.trapHeart) {
+        world.hearts = Math.max(1, world.hearts - 1);
+        next = withLog(next, "🕳️", `Falle! −1 ❤️ (${world.hearts}/${world.maxHearts}).`, now);
+      }
+      if (room.trapGold > 0) {
+        const g = Math.min(world.gold, room.trapGold);
+        world.gold -= g;
+        next = withLog(next, "🕳️", `Falle! ${g} Gold verloren.`, now);
+      }
+    } else if (room.type === "treasure") {
+      prog.done.push(room.id);
+      const got: string[] = [];
+      if (room.treasureGold > 0) {
+        world.gold += room.treasureGold;
+        got.push(`💰 ${room.treasureGold} Gold`);
+      }
+      if (room.treasureItem) {
+        const story = advItem(room.treasureItem);
+        if (story && !gearDef(room.treasureItem)) {
+          if (!world.items.includes(room.treasureItem)) world.items.push(room.treasureItem);
+          got.push(`${story.icon} ${story.name}`);
+        } else got.push(takeFind(world, room.treasureItem).replace(/^🎁 /, ""));
+      }
+      if (room.givesKey && !prog.keys.includes(room.givesKey)) {
+        prog.keys.push(room.givesKey);
+        const k = roomKeyDef(room.givesKey);
+        got.push(`${k?.icon ?? "🗝️"} ${k?.name ?? "Schlüssel"}`);
+      }
+      next = withLog(next, "💰", got.length ? `Schatz gefunden: ${got.join(" · ")}` : "Die Truhe ist leer.", now);
+    } else if (room.type === "entry" || room.type === "empty" || !room.enemies.length) {
+      prog.done.push(room.id);
+    }
+  }
+  // 🔮 Gegner im Raum kündigt vielleicht einen Zauber an
+  world.encounter = rollEncounter(place, world, rnd);
+  const sp = spellDef(world.encounter?.spell);
+  const foe = currentEnemy(place, world)?.enemy;
+  if (sp && foe) next = withLog(next, "🔮", `${foe.name} murmelt einen Zauber … ${sp.icon} ${sp.name}! (${sp.hint})`, now);
+  return { ok: true, state: next };
+}
+
+/** ⚔️ Ergebnis eines Kampfs in einem Raum: Sieg → Raum geschafft (Boss-Raum: ganzer Ort geschafft + Belohnung des Orts) */
+function resolveRoomFight(
+  map: AdvMapData,
+  st: AdvState,
+  place: AdvPlace,
+  r: { won: boolean; heroScore: number | null; enemyScore: number | null; enemyScores?: (number | null)[] },
+  now: Date,
+  rnd: () => number
+): { ok: true; state: AdvState; xp: number; finishedNow: boolean } | { ok: false; error: string } {
+  const f = st.fight as AdvFight;
+  const world = cloneWorld(st.world);
+  const prog = world.rooms[place.id];
+  const room = roomById(place, f.roomId);
+  if (!prog || !room) return { ok: false, error: "Raum nicht gefunden." };
+  const list = room.enemies;
+  const foeNow = list[f.enemyIndex] ?? null;
+  const mods = fightMods(world, f.potions ?? [], f.spell ?? null, !!f.spellBlocked, f.spellsCast ?? [], st.heroSkills ?? [], foeNow);
+  const notes: string[] = [];
+  if (f.spell && f.spellBlocked) notes.push(`🧿 Bannring wehrt ${spellDef(f.spell)?.name ?? "den Zauber"} ab`);
+  if (mods.banned) notes.push("🕸️ Bann: deine Tränke wirken nicht");
+  const allScores = f.together ? r.enemyScores ?? [] : [];
+  const topEnemy = f.together && allScores.length && allScores.every((x) => x != null) ? Math.max(...(allScores as number[])) : r.enemyScore;
+  let won = r.won;
+  let calc: AdvCalc | null = null;
+  if (r.heroScore != null && topEnemy != null) {
+    const heroAdj = r.heroScore * (1 + mods.heroPct / 100);
+    const enemyAdj = topEnemy * (1 + mods.enemyPct / 100) * (1 + mods.bossPct / 100);
+    won = heroAdj > enemyAdj;
+    calc = { enemyName: f.enemyName, heroScore: r.heroScore, heroPct: mods.heroPct, heroAdj, heroParts: mods.hero, enemyScore: topEnemy, enemyPct: mods.enemyPct, enemyAdj, enemyParts: mods.enemy, bossPct: mods.bossPct, won, notes };
+  }
+  let next: AdvState = { ...st, fight: null, resolved: [...st.resolved, f.matchId].slice(-200), lastCalc: calc, lastFightLost: !won };
+  const spellHit = f.spell && !f.spellBlocked ? f.spell : null;
+  if (spellHit === "curse" && !world.cursed) {
+    world.cursed = true;
+    notes.push("💀 Der Fluch haftet an dir (−5 %, bis du im Tempel rastest)");
+  }
+  if (won) {
+    const xp = Math.max(0, Math.round(place.rewardXp));
+    world.wins += 1;
+    prog.defeated[room.id] = f.together ? list.length : (prog.defeated[room.id] ?? 0) + 1;
+    const extras: string[] = [];
+    const beaten = f.together ? list.slice(f.enemyIndex) : [list[f.enemyIndex]].filter(Boolean);
+    for (const foe of beaten) {
+      const loot = rollLoot({ elo: foe.elo, boss: room.type === "boss", finalBoss: room.type === "boss" && place.final, chance: foe.lootChance }, rnd);
+      if (loot) extras.push(takeFind(world, loot));
+    }
+    let finishedNow = false;
+    const roomDone = prog.defeated[room.id] >= list.length;
+    if (roomDone && !prog.done.includes(room.id)) prog.done.push(room.id);
+    if (roomDone && room.type === "boss") {
+      // 👑 Boss-Raum geschafft → ganzer Ort geschafft: Belohnung des Orts, raus aus der Ortskarte
+      if (!world.cleared.includes(place.id)) world.cleared.push(place.id);
+      let gold = Math.round(place.rewardGold * difficultyDef(st.difficulty).gold);
+      if (gearDef(world.equip.amulet)?.effect === "goldplus" && gold > 0) gold += Math.round(gold * 0.25);
+      if ((st.heroSkills ?? []).includes("schatzsucher") && gold > 0) gold += Math.round(gold * 0.1);
+      world.gold += gold;
+      if (gold) extras.push(`💰 +${gold} Gold`);
+      if (place.rewardItem && !world.items.includes(place.rewardItem)) {
+        const it = advItem(place.rewardItem);
+        if (it) world.items.push(place.rewardItem);
+        if (place.rewardItem === "herzkristall") {
+          world.maxHearts += 1;
+          world.hearts += 1;
+        }
+        if (it && !gearDef(place.rewardItem)) extras.push(`${it.icon} ${it.name}`);
+        if (gearDef(place.rewardItem)) extras.push(takeFind(world, place.rewardItem));
+      }
+      const rs = heroSpellDef(place.rewardSpell);
+      if (rs && world.spells[rs.key] == null && Object.keys(world.spells).length < HERO_SPELL_SLOTS) {
+        world.spells[rs.key] = spellMax(rs.key, st.heroSkills);
+        extras.push(`📜 Zauber gelernt: ${rs.icon} ${rs.name}`);
+      }
+      world.insideAt = null;
+      world.encounter = null;
+      if (place.final) finishedNow = true;
+    } else {
+      world.encounter = rollEncounter(place, world, rnd);
+    }
+    next = withLog(
+      { ...next, world, xpGained: st.xpGained + xp },
+      "🏆",
+      `Sieg gegen ${f.enemyName}! +${xp} ⭐${extras.length ? ` · ${extras.join(" · ")}` : ""}` +
+        (roomDone && room.type === "boss" ? ` – ${place.name} ist geschafft!` : roomDone ? ` – ${room.name} geschafft.` : ""),
+      now
+    );
+    if (finishedNow) next = withLog({ ...next, finished: true }, "🎉", `${place.name} bezwungen – das Kapitel ist geschafft!`, now);
+    return { ok: true, state: next, xp, finishedNow };
+  }
+  // verloren
+  const close = calc ? calc.heroAdj >= calc.enemyAdj * 0.95 : false;
+  let lose = spellHit === "drain" ? 2 : 1;
+  const lossNotes: string[] = [];
+  if (gearDef(world.equip.amulet)?.effect === "kickback" && close) {
+    lose = 0;
+    lossNotes.push("🔁 Kickback-Ring: kein Herz weg");
+  } else if (spellHit === "drain") lossNotes.push("🩸 Lebensraub: 2 Herzen");
+  if (spellHit === "steal" && world.gold > 0) {
+    const stolen = Math.ceil(world.gold * 0.15);
+    world.gold -= stolen;
+    lossNotes.push(`💰 Diebstahl: −${stolen} Gold`);
+  }
+  world.hearts -= lose;
+  if (world.hearts > 0) {
+    world.encounter = rollEncounter(place, world, rnd);
+    next = withLog({ ...next, world }, "💔", `Niederlage gegen ${f.enemyName}. Noch ${world.hearts} ❤️.${lossNotes.length ? ` ${lossNotes.join(" · ")}` : ""}`, now);
+    return { ok: true, state: next, xp: 0, finishedNow: false };
+  }
+  const saved = cloneWorld(st.saved);
+  const earned = Math.max(0, world.gold - saved.gold);
+  const kept = Math.floor(earned / 2);
+  const back: AdvWorld = { ...saved, gold: saved.gold + kept, hearts: saved.maxHearts, travel: null, insideAt: null };
+  const savePlace = placeById(map, saved.place);
+  next = withLog({ ...next, world: back, saved: cloneWorld(back) }, "💀", `Game Over in ${place.name}. Zurück in ${savePlace?.name ?? "?"}.`, now);
+  return { ok: true, state: next, xp: 0, finishedNow: false };
+}
+
+/** Ortskarte aus der Admin-Eingabe prüfen */
+function normalizeRooms(raw: unknown): AdvRooms | null {
+  const r = raw as Partial<AdvRooms> | null;
+  if (!r || !Array.isArray(r.list) || !r.list.length) return null;
+  const ids = new Set<string>();
+  const list: AdvRoom[] = [];
+  for (const x0 of r.list.slice(0, 12)) {
+    const x = x0 as Partial<AdvRoom>;
+    const id = str(x.id).toLowerCase().replace(/[^a-z0-9_-]+/g, "-") || `raum-${list.length + 1}`;
+    if (ids.has(id)) continue;
+    ids.add(id);
+    const type = ROOM_TYPES.some((t) => t.type === x.type) ? (x.type as AdvRoomType) : "empty";
+    list.push({
+      id,
+      name: str(x.name, id).slice(0, 40) || id,
+      icon: str(x.icon, "🚪") || "🚪",
+      x: Math.round(num(x.x, 0, 0, ROOM_COLS - 1)),
+      y: Math.round(num(x.y, 0, 0, ROOM_ROWS - 1)),
+      type,
+      text: str(x.text).slice(0, 300),
+      enemies: (Array.isArray(x.enemies) ? x.enemies : [])
+        .map((e) => e as Partial<AdvEnemy>)
+        .filter((e) => str(e.name))
+        .map((e) => ({
+          name: str(e.name).slice(0, 40),
+          icon: str(e.icon, "👹") || "👹",
+          kind: ADV_BOT_KINDS.some((k) => k.kind === e.kind) ? (e.kind as AdvBotKind) : "fixed",
+          elo: Math.round(num(e.elo, 1400, 800, 3000)),
+          spell: spellDef(e.spell ?? null) ? (e.spell as AdvSpellKey) : null,
+          spellChance: Math.round(num(e.spellChance, 0, 0, 100)),
+          element: elementDef(e.element ?? null) ? (e.element as AdvElement) : null,
+          bossPct: Math.round(num(e.bossPct, 0, 0, 200)),
+        })),
+      together: x.together === true,
+      treasureGold: Math.round(num(x.treasureGold, 0, 0, 10000)),
+      treasureItem: x.treasureItem && (advItem(x.treasureItem) || gearDef(x.treasureItem) || potionDef(x.treasureItem)) ? String(x.treasureItem) : null,
+      givesKey: roomKeyDef(x.givesKey ?? null) ? String(x.givesKey) : null,
+      trapHeart: x.trapHeart === true,
+      trapGold: Math.round(num(x.trapGold, 0, 0, 10000)),
+    });
+  }
+  const links: AdvRoomLink[] = [];
+  const seen = new Set<string>();
+  for (const l0 of Array.isArray(r.links) ? r.links : []) {
+    const l = l0 as Partial<AdvRoomLink>;
+    const a = str(l.from);
+    const b = str(l.to);
+    if (!ids.has(a) || !ids.has(b) || a === b) continue;
+    const k = [a, b].sort().join("|");
+    if (seen.has(k)) continue;
+    seen.add(k);
+    links.push({ from: a, to: b, lockedBy: roomKeyDef(l.lockedBy ?? null) ? String(l.lockedBy) : null });
+  }
+  return { list, links };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Kampf-Hilfen
 
 /** Bot-Schlüssel für profiles.arcade_key (gleicher Gegner = gleicher Bot) */
@@ -1596,6 +1988,7 @@ export function normalizeMap(raw: unknown): { ok: true; data: AdvMapData } | { o
       noRetreat: p.noRetreat === true,
       together: p.together === true,
       timeTight: Math.round(num(p.timeTight, type === "boss" ? 80 : 100, 30, 200)),
+      rooms: normalizeRooms(p.rooms),
       random:
         p.random && typeof p.random === "object"
           ? {
@@ -1654,8 +2047,13 @@ function P(p: Partial<AdvPlace> & Pick<AdvPlace, "id" | "name" | "icon" | "x" | 
     together: false,
     random: null,
     timeTight: p.type === "boss" ? 80 : 100,
+    rooms: null,
     ...p,
   };
+}
+
+function R(r: Partial<AdvRoom> & Pick<AdvRoom, "id" | "name" | "icon" | "x" | "y" | "type">): AdvRoom {
+  return { text: "", enemies: [], together: false, treasureGold: 0, treasureItem: null, givesKey: null, trapHeart: false, trapGold: 0, ...r };
 }
 
 export const KUGELTAL: { name: string; chapter: number; data: AdvMapData } = {
@@ -1702,6 +2100,27 @@ export const KUGELTAL: { name: string; chapter: number; data: AdvMapData } = {
       P({ id: "schloss", x: 840, y: 345, icon: "🏰", name: "Schloss Schwarzstahl", type: "fight", rewardGold: 60, rewardXp: 60,
         requiresItem: "schlosssiegel", rewardItem: "ritterruestung", wishTags: ["ritter"], noRetreat: true,
         enemies: [{ name: "Schwarzer Ritter", icon: "🛡️", kind: "pro", elo: 2200, spell: "shield", spellChance: 30 }],
+        rooms: {
+          list: [
+            R({ id: "tor", name: "Burgtor", icon: "🚪", x: 0, y: 1, type: "entry", text: "Das schwere Tor fällt hinter dir ins Schloss." }),
+            R({ id: "wache", name: "Wachstube", icon: "🗡️", x: 1, y: 1, type: "fight", together: true, text: "Zwei Wachen springen auf.",
+              enemies: [
+                { name: "Schlosswache", icon: "💂", kind: "pro", elo: 1900 },
+                { name: "Torwächter", icon: "🛡️", kind: "fixed", elo: 1900 },
+              ] }),
+            R({ id: "schatz", name: "Schatzkammer", icon: "💰", x: 1, y: 0, type: "treasure", treasureGold: 40, givesKey: "goldschluessel",
+              text: "Truhen voller Münzen – und ein goldener Schlüssel." }),
+            R({ id: "falle", name: "Fallgrube", icon: "🕳️", x: 2, y: 1, type: "trap", trapHeart: true, text: "Der Boden gibt nach!" }),
+            R({ id: "thron", name: "Thronsaal", icon: "👑", x: 3, y: 1, type: "boss", text: "Der Schwarze Ritter erhebt sich von seinem Thron.",
+              enemies: [{ name: "Schwarzer Ritter", icon: "🛡️", kind: "pro", elo: 2200, spell: "shield", spellChance: 30 }] }),
+          ],
+          links: [
+            { from: "tor", to: "wache", lockedBy: null },
+            { from: "wache", to: "schatz", lockedBy: null },
+            { from: "wache", to: "falle", lockedBy: null },
+            { from: "falle", to: "thron", lockedBy: "goldschluessel" },
+          ],
+        },
         text: "Die Tore öffnen sich nur mit dem Siegel der Seehexe. Drinnen wartet der Schwarze Ritter." }),
       P({ id: "drache", style: "rotation", playMinutes: 10, x: 760, y: 120, icon: "🐉", name: "Drachenhorst", type: "boss",
         rewardGold: 200, rewardXp: 150, final: true, wishTags: ["feuer", "magie"],

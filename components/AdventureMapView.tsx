@@ -256,7 +256,9 @@ export default function AdventureMapView({
         const sel = p.id === selectedId;
         const here = !walk && !shown?.travel && shown?.place === p.id;
         const locked = shown ? !canEnter(p, shown).ok : false;
-        const cleared = shown ? enemiesOf(p, shown).length > 0 && !currentEnemy(p, shown) && p.repeat === "once" : false;
+        const cleared = shown
+          ? (p.rooms ? shown.cleared.includes(p.id) : enemiesOf(p, shown).length > 0 && !currentEnemy(p, shown) && p.repeat === "once")
+          : false;
         const canGo = reachable.has(p.id);
         const ring = p.type === "boss" ? "#c084fc" : p.type === "fight" ? "#f87171" : p.save ? "#60a5fa" : "#c8b98a";
         return (
