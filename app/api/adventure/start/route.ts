@@ -2,7 +2,8 @@
 // (⚔️ Matchplay), in dem die Karte angezeigt wird. Weitere Turniere je Spielweise entstehen beim ersten Kampf
 // dieser Spielweise (/api/adventure/action). Läuft für diesen Helden auf dieser Karte schon ein Abenteuer,
 // kommt der Code seines Turniers zurück (weiterspielen statt neu).
-// POST { heroId, mapId, locationId } -> { ok: true, code, resumed } | { ok: false, error }
+// POST { heroId, mapId, locationId, difficulty? } -> { ok: true, code, resumed } | { ok: false, error }
+// difficulty: "easy" | "normal" | "hard" (🎚️ gilt fürs ganze Abenteuer)
 
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
@@ -48,7 +49,12 @@ export async function POST(req: Request) {
       if (!hero) return fail("Held nicht gefunden", 404);
       const { data: ins, error: iErr } = await sb
         .from("adventure_runs")
-        .insert({ map_id: mapId, hero_id: heroId, location_id: locationId, state: initialState(m.map.data) })
+        .insert({
+          map_id: mapId,
+          hero_id: heroId,
+          location_id: locationId,
+          state: initialState(m.map.data, new Date(), body?.difficulty === "easy" || body?.difficulty === "hard" ? body.difficulty : "normal"),
+        })
         .select("id")
         .single();
       if (iErr || !ins) return fail(`Abenteuer anlegen fehlgeschlagen (supabase_adventure_runs.sql ausgeführt?): ${iErr?.message ?? "?"}`, 500);

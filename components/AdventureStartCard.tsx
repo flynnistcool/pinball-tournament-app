@@ -6,6 +6,7 @@
 
 import { useEffect, useState } from "react";
 import { heroTitle, levelForXp, MAX_LEVEL, xpForLevel } from "@/lib/adventure";
+import { DIFFICULTIES, type AdvDifficulty } from "@/lib/adventureEvents";
 
 type Prof = { id: string; name: string; is_bot?: boolean | null };
 type Hero = { id: string; name: string; xp: number; profile_id: string };
@@ -42,6 +43,7 @@ export default function AdventureStartCard({
   const [maps, setMaps] = useState<MapInfo[]>([]);
   const [mapId, setMapId] = useState("");
   const [locationId, setLocationId] = useState(defaultLocationId ?? "");
+  const [difficulty, setDifficulty] = useState<AdvDifficulty>("normal");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -115,7 +117,7 @@ export default function AdventureStartCard({
       const r = await fetch("/api/adventure/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ heroId: hero.id, mapId, locationId }),
+        body: JSON.stringify({ heroId: hero.id, mapId, locationId, difficulty }),
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j?.ok) setErr(j?.error ?? "Abenteuer konnte nicht gestartet werden");
@@ -231,6 +233,27 @@ export default function AdventureStartCard({
                 <>
                   <div className="text-[11px] text-neutral-500">
                     Die Spielweise (⚔️ Matchplay, 🔄 Round the Pinball, ⏱️ Time-Attack) legt jeder Ort selbst fest (Admin → Abenteuer).
+                  </div>
+                  <div className="text-sm">
+                    <span className="text-xs text-neutral-500">🎚️ Schwierigkeit (für das ganze Abenteuer)</span>
+                    <div className="mt-1 flex flex-wrap gap-2">
+                      {DIFFICULTIES.map((d) => (
+                        <button
+                          key={d.key}
+                          type="button"
+                          onClick={() => setDifficulty(d.key)}
+                          className={
+                            "rounded-xl border px-3 py-1.5 text-left " +
+                            (difficulty === d.key ? "border-indigo-400 bg-indigo-50 font-semibold" : "bg-white")
+                          }
+                        >
+                          <div>
+                            {d.icon} {d.label}
+                          </div>
+                          <div className="text-[11px] font-normal text-neutral-500">{d.hint}</div>
+                        </button>
+                      ))}
+                    </div>
                   </div>
                   <label className="block text-sm">
                     <span className="text-xs text-neutral-500">Location (Flipper + Bot-Scores)</span>

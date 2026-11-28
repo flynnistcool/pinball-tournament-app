@@ -8,7 +8,8 @@
 // walkStop: unterwegs anhalten (z. B. Weg-Ereignis "Räuber" – kommt mit Schritt 10), kurz stehen, dann weiter.
 
 import { useEffect, useRef, useState } from "react";
-import { MAP_H, MAP_W, canEnter, currentEnemy, neighbors, visibility, type AdvMapData, type AdvWorld } from "@/lib/adventure";
+import { MAP_H, MAP_W, canEnter, currentEnemy, enemiesOf, neighbors, visibility, type AdvMapData, type AdvWorld } from "@/lib/adventure";
+import { EVENT_INFO } from "@/lib/adventureEvents";
 
 const DANGER_COLOR = { safe: "#6ee7b7", normal: "#c8b98a", danger: "#f87171" } as const;
 /** Lauftempo in Kartenpunkten je Sekunde (Karte ist 1000 breit) */
@@ -18,7 +19,8 @@ const WALK_MAX_MS = 6000;
 
 export type WalkStop = { at: number; ms: number; icon: string; label: string };
 
-type Walk = { from: string; to: string; t0: number; dur: number; prev: AdvWorld; stop: WalkStop | null };
+/** Laufen auf dem Weg from → to, von Stelle tStart bis tEnd (0..1) – unterwegs-Halt: bis "at", danach ab "at" weiter */
+type Walk = { from: string; to: string; t0: number; dur: number; prev: AdvWorld; stop: WalkStop | null; tStart: number; tEnd: number };
 
 function curve(a: { x: number; y: number }, b: { x: number; y: number }) {
   return { mx: (a.x + b.x) / 2 + (a.y - b.y) * 0.12, my: (a.y + b.y) / 2 + (b.x - a.x) * 0.12 };
@@ -69,22 +71,33 @@ export default function AdventureMapView({
   const prevRef = useRef<AdvWorld | null>(null);
   const stopRef = useRef<WalkStop | null>(walkStop);
   stopRef.current = walkStop;
+  const travelKey = world?.travel ? `${world.travel.from}>${world.travel.to}@${world.travel.at}` : "";
   useEffect(() => {
     const prev = prevRef.current;
     prevRef.current = world;
-    if (!world || !prev || prev.place === world.place) return;
-    if (!neighbors(map, prev.place).includes(world.place)) return; // z. B. Game Over → Sprung zum Speicherpunkt
-    const a = byId.get(prev.place);
-    const b = byId.get(world.place);
+    if (!world || !prev) return;
+    let seg: { from: string; to: string; tStart: number; tEnd: number } | null = null;
+    if (!prev.travel && world.travel && world.travel.from === prev.place) {
+      // 🛤️ los, aber unterwegs passiert etwas: nur bis zur Stelle des Ereignisses laufen
+      seg = { from: world.travel.from, to: world.travel.to, tStart: 0, tEnd: world.travel.at };
+    } else if (prev.travel && !world.travel && world.place === prev.travel.to) {
+      // Ereignis geklärt: von der Stelle weiter bis zum Ziel
+      seg = { from: prev.travel.from, to: prev.travel.to, tStart: prev.travel.at, tEnd: 1 };
+    } else if (!prev.travel && !world.travel && prev.place !== world.place && neighbors(map, prev.place).includes(world.place)) {
+      seg = { from: prev.place, to: world.place, tStart: 0, tEnd: 1 };
+    }
+    if (!seg) return; // z. B. Game Over → Sprung zum Speicherpunkt
+    const a = byId.get(seg.from);
+    const b = byId.get(seg.to);
     if (!a || !b) return;
-    const dist = Math.hypot(b.x - a.x, b.y - a.y) * 1.08;
-    const dur = Math.max(WALK_MIN_MS, Math.min(WALK_MAX_MS, (dist / WALK_SPEED) * 1000));
+    const dist = Math.hypot(b.x - a.x, b.y - a.y) * 1.08 * (seg.tEnd - seg.tStart);
+    const dur = Math.max(WALK_MIN_MS * (seg.tEnd - seg.tStart), Math.min(WALK_MAX_MS, (dist / WALK_SPEED) * 1000));
     const t0 = performance.now();
-    setWalk({ from: prev.place, to: world.place, t0, dur, prev, stop: stopRef.current });
+    setWalk({ ...seg, t0, dur, prev, stop: seg.tStart === 0 && seg.tEnd === 1 ? stopRef.current : null });
     setNow(t0);
     onWalkChange?.(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [world?.place]);
+  }, [world?.place, travelKey]);
   useEffect(() => {
     if (!walk) return;
     let raf = 0;
@@ -121,7 +134,11 @@ export default function AdventureMapView({
   // während des Laufens: Nebel + Erreichbarkeit wie vor dem Losgehen
   // (auch im allerersten Bild nach dem Ortswechsel, bevor die Animation startet – sonst blitzt das Ziel kurz auf)
   const pendingPrev =
-    !walk && world && prevRef.current && prevRef.current.place !== world.place && neighbors(map, prevRef.current.place).includes(world.place)
+    !walk &&
+    world &&
+    prevRef.current &&
+    ((prevRef.current.place !== world.place && neighbors(map, prevRef.current.place).includes(world.place)) ||
+      (!prevRef.current.travel && !!world.travel))
       ? prevRef.current
       : null;
   const shown = walk ? walk.prev : pendingPrev ?? world;
@@ -146,8 +163,18 @@ export default function AdventureMapView({
         stopped = stop;
       } else t = (el - stop.ms) / walk.dur;
       t = Math.max(0, Math.min(1, t));
-      const p = pointOn(a, b, t);
+      const tt = walk.tStart + (walk.tEnd - walk.tStart) * t;
+      const p = pointOn(a, b, tt);
       walker = { x: p.x, y: p.y, bob: stopped ? 0 : Math.abs(Math.sin(el / 180)) * 4, stopped };
+    }
+  } else if (shown?.travel) {
+    // 🛤️ steht unterwegs (Ereignis offen) – Schild darüber
+    const a = byId.get(shown.travel.from);
+    const b = byId.get(shown.travel.to);
+    if (a && b) {
+      const p = pointOn(a, b, shown.travel.at);
+      const info = EVENT_INFO[shown.travel.event.kind];
+      walker = { x: p.x, y: p.y, bob: 0, stopped: { at: shown.travel.at, ms: 0, icon: info.icon, label: info.label } };
     }
   }
 
@@ -227,9 +254,9 @@ export default function AdventureMapView({
         if (v === "hidden") return null;
         const fog = v === "fog";
         const sel = p.id === selectedId;
-        const here = !walk && shown?.place === p.id;
+        const here = !walk && !shown?.travel && shown?.place === p.id;
         const locked = shown ? !canEnter(p, shown).ok : false;
-        const cleared = shown ? p.enemies.length > 0 && !currentEnemy(p, shown) && p.repeat === "once" : false;
+        const cleared = shown ? enemiesOf(p, shown).length > 0 && !currentEnemy(p, shown) && p.repeat === "once" : false;
         const canGo = reachable.has(p.id);
         const ring = p.type === "boss" ? "#c084fc" : p.type === "fight" ? "#f87171" : p.save ? "#60a5fa" : "#c8b98a";
         return (

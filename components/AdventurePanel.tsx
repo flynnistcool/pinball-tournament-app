@@ -12,6 +12,8 @@ import AdventureMapView from "@/components/AdventureMapView";
 import AdventureHeroCard from "@/components/AdventureHeroCard";
 import AdventureShop from "@/components/AdventureShop";
 import AdventureCalc from "@/components/AdventureCalc";
+import AdventureEventCard from "@/components/AdventureEventCard";
+import { difficultyDef } from "@/lib/adventureEvents";
 import BotPreviewLine from "@/components/BotPreviewLine";
 import { elementDef, gearDef, heroSpellDef, potionDef, skillChoices, skillDef, spellDef } from "@/lib/adventureItems";
 import {
@@ -20,6 +22,7 @@ import {
   advStyleDef,
   blockedBy,
   canEnter,
+  enemiesOf,
   trappedHere,
   currentEnemy,
   heroTitle,
@@ -115,13 +118,14 @@ export default function AdventurePanel({
       if (j.message) setToast(j.message);
       setRun((cur) => (cur ? { ...cur, state: j.state } : cur));
       // ⚔️ Kampf in einem anderen Turnier (andere Spielweise) → dorthin wechseln, die Karte bleibt oben
-      if (action === "fight" && j.openCode && String(j.openCode) !== code && onOpenCode) {
+      const startsFight = action === "fight" || (action === "event" && target === "fight");
+      if (startsFight && j.openCode && String(j.openCode) !== code && onOpenCode) {
         onOpenCode(String(j.openCode));
         return true;
       }
       await onReload();
       await loadRun();
-      if (action === "fight") setTimeout(() => onJumpToMatches?.(), 300);
+      if (startsFight) setTimeout(() => onJumpToMatches?.(), 300);
       return true;
     } finally {
       setBusy(false);
@@ -142,7 +146,10 @@ export default function AdventurePanel({
     const bot = rows.find((x) => x !== mine);
     if (!mine || !bot) return;
     const v = (x: (typeof rows)[number]) => ({ position: x.position ?? null, score: x.score != null && x.score !== "" ? Number(x.score) : null });
-    if (arcadeDuelWon(v(mine), v(bot)) == null) return;
+    if (fight.together) {
+      // ⚔️ gleichzeitig: erst wenn alle im Match ein Ergebnis haben
+      if (!rows.every((x) => v(x).score != null || v(x).position != null)) return;
+    } else if (arcadeDuelWon(v(mine), v(bot)) == null) return;
     if (resolvingRef.current === fight.matchId) return;
     resolvingRef.current = fight.matchId;
     act("resolve", undefined, true).then((ok) => {
@@ -241,6 +248,11 @@ export default function AdventurePanel({
           </div>
         ) : null}
         <div className="text-sm text-neutral-600">🏆 {w.wins} Siege</div>
+        {st.difficulty !== "normal" ? (
+          <div className="rounded-full bg-neutral-100 px-2 py-0.5 text-xs" title={difficultyDef(st.difficulty).hint}>
+            {difficultyDef(st.difficulty).icon} {difficultyDef(st.difficulty).label}
+          </div>
+        ) : null}
         <button
           type="button"
           onClick={() => setShowHero((v) => !v)}
@@ -425,9 +437,17 @@ export default function AdventurePanel({
           </div>
         </div>
 
-        {/* gewählter Ort */}
+        {/* gewählter Ort – oder 🛤️ Weg-Ereignis, wenn der Held unterwegs angehalten hat */}
         <div className="space-y-2 rounded-xl border bg-white p-3">
-          {sel && selVis === "fog" ? (
+          {w.travel && !fight ? (
+            <AdventureEventCard
+              map={map}
+              world={w}
+              skills={heroSkills}
+              disabled={off}
+              onChoice={(c) => act("event", c)}
+            />
+          ) : sel && selVis === "fog" ? (
             <>
               <div className="text-lg font-bold">❔ Unbekannter Ort</div>
               <div className="text-sm text-neutral-600">🌫️ Im Nebel – erst wer hingeht, sieht, was dort wartet.</div>
@@ -491,16 +511,23 @@ export default function AdventurePanel({
                     ) : null;
                   })()
                 : null}
-              {sel.enemies.length ? (
+              {sel.random && !enemiesOf(sel, w).length ? (
+                <div className="text-xs text-neutral-600">🎲 Hier lauern jedes Mal andere Gegner ({sel.random.count}, Elo {sel.random.eloMin}–{sel.random.eloMax}).</div>
+              ) : null}
+              {enemiesOf(sel, w).length ? (
                 <div className="space-y-1">
                   <div className="text-xs text-neutral-600">
                     {advStyleDef(sel.style).icon} {advStyleDef(sel.style).label}
                     {sel.style === "rotation" && sel.playMinutes ? ` · ⏱️ ${sel.playMinutes} min` : ""}
                     {sel.style === "timeplay" ? " · kommt im nächsten Schritt" : ""}
                   </div>
-                  {sel.enemies.map((e, i) => {
+                  {sel.together && enemiesOf(sel, w).length > 1 ? (
+                    <div className="text-xs font-semibold text-red-700">⚔️ Alle gleichzeitig – ein Matchplay-Match, du musst vor allen liegen.</div>
+                  ) : null}
+                  {sel.random ? <div className="text-[11px] text-neutral-500">🎲 Zufallsort – beim nächsten Besuch warten andere Gegner.</div> : null}
+                  {enemiesOf(sel, w).map((e, i) => {
                     const doneCount =
-                      sel.repeat === "once" && w.cleared.includes(sel.id) ? sel.enemies.length : w.defeated[sel.id] ?? 0;
+                      sel.repeat === "once" && w.cleared.includes(sel.id) ? enemiesOf(sel, w).length : w.defeated[sel.id] ?? 0;
                     const done = i < doneCount;
                     const k = kindOf(e.kind);
                     return (

@@ -150,6 +150,8 @@ export default function AdventureMapsAdmin() {
         teach: [],
         rewardSpell: null,
         noRetreat: false,
+        together: false,
+        random: null,
       });
     });
     setSel(id);
@@ -424,6 +426,78 @@ export default function AdventureMapsAdmin() {
                 >
                   ＋ Gegner
                 </button>
+                {/* 🎲 Zufallsort */}
+                <div className="space-y-1 rounded-lg border border-dashed border-neutral-200 p-2">
+                  <label className="flex items-center gap-1 text-xs font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={!!place.random}
+                      onChange={(e) =>
+                        updPlace(
+                          (p) => void (p.random = e.target.checked ? { count: 1, eloMin: 1300, eloMax: 1600, kinds: ["fixed", "gambler"] } : null)
+                        )
+                      }
+                    />
+                    🎲 Zufallsort – Gegner bei jedem Besuch neu auswürfeln (die Liste oben wird dann nicht benutzt)
+                  </label>
+                  {place.random ? (
+                    <>
+                      <div className="grid grid-cols-3 gap-2">
+                        <label className={lbl}>
+                          Anzahl
+                          <input
+                            type="number"
+                            min={1}
+                            max={4}
+                            className={inp}
+                            value={place.random.count}
+                            onChange={(e) => updPlace((p) => void (p.random && (p.random.count = Math.max(1, Math.min(4, Number(e.target.value) || 1)))))}
+                          />
+                        </label>
+                        <label className={lbl}>
+                          Elo von
+                          <input
+                            type="number"
+                            step={50}
+                            className={inp}
+                            value={place.random.eloMin}
+                            onChange={(e) => updPlace((p) => void (p.random && (p.random.eloMin = Number(e.target.value) || 1300)))}
+                          />
+                        </label>
+                        <label className={lbl}>
+                          Elo bis
+                          <input
+                            type="number"
+                            step={50}
+                            className={inp}
+                            value={place.random.eloMax}
+                            onChange={(e) => updPlace((p) => void (p.random && (p.random.eloMax = Number(e.target.value) || 1600)))}
+                          />
+                        </label>
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {ADV_BOT_KINDS.map((k) => {
+                          const on = place.random?.kinds.includes(k.kind) ?? false;
+                          return (
+                            <button
+                              key={k.kind}
+                              type="button"
+                              onClick={() =>
+                                updPlace((p) => {
+                                  if (!p.random) return;
+                                  p.random.kinds = on ? p.random.kinds.filter((x) => x !== k.kind) : [...p.random.kinds, k.kind];
+                                })
+                              }
+                              className={"rounded-full border px-2 py-0.5 text-xs " + (on ? "border-indigo-300 bg-indigo-100" : "bg-white text-neutral-600")}
+                            >
+                              {k.icon} {k.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
+                  ) : null}
+                </div>
                 {place.enemies.length ? (
                   <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-2">
                     <label className={lbl}>
@@ -481,6 +555,10 @@ export default function AdventureMapsAdmin() {
                     <label className="flex items-center gap-1">
                       <input type="checkbox" checked={place.final} onChange={(e) => updPlace((p) => void (p.final = e.target.checked))} />
                       🏁 Kapitel geschafft, wenn besiegt
+                    </label>
+                    <label className="flex items-center gap-1" title="Ein Matchplay-Match: du gegen alle (höchstens 3) – gewonnen nur mit Platz 1">
+                      <input type="checkbox" checked={place.together} onChange={(e) => updPlace((p) => void (p.together = e.target.checked))} />
+                      ⚔️ alle gleichzeitig
                     </label>
                     <label className="flex items-center gap-1" title="Wer hier ist, kommt erst raus, wenn alle Gegner besiegt sind – oder mit 🏃 Fluchttrank">
                       <input type="checkbox" checked={place.noRetreat} onChange={(e) => updPlace((p) => void (p.noRetreat = e.target.checked))} />

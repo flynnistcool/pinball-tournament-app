@@ -17,6 +17,7 @@
 //   action "light"                                    → 🕯️ Lichtzauber: Nebel ringsum aufdecken
 //   action "timeloop"                                 → ⏳ Zeitschleife: verlorenen Kampf ungeschehen machen
 //   action "chooseSkill" target = Fähigkeit          → ⭐ beim Stufenaufstieg eine Fähigkeit wählen
+//   action "event"   target = fight|pay|ok|spin|buy:<key> → 🛤️ Weg-Ereignis klären (fight = Kampf unterwegs)
 //   action "undo"                                     → ⏪ einen Schritt zurück (Kampf: Runde/Match wird gelöscht,
 //                                                       Erfahrung wieder abgezogen – als ob es nie passiert wäre)
 // Spiellogik: lib/adventure.ts
@@ -45,12 +46,17 @@ import {
   castLight,
   timeLoop,
   levelForXp,
+  eventChoice,
+  startPathFight,
+  remainingEnemies,
+  type AdvEnemy,
   type AdvState,
 } from "@/lib/adventure";
 import { arcadeDuelWon } from "@/lib/arcade";
 import { ensureArcadeBots } from "@/lib/arcadeServer";
 import { addHeroXp, ensureStyleTournament, loadRunByCode, saveRun, type AdvRun } from "@/lib/adventureServer";
 import { skillChoices } from "@/lib/adventureItems";
+import { difficultyDef } from "@/lib/adventureEvents";
 import { normalizeMachineTags } from "@/lib/machineTags";
 
 export const dynamic = "force-dynamic";
@@ -147,6 +153,18 @@ export async function POST(req: Request) {
       if (skErr) return fail(`Fähigkeit speichern fehlgeschlagen (supabase_adventure_skills.sql ausgeführt?): ${skErr.message}`, 500);
       next = { ...run.state, heroSkills: [...have, target] };
       message = "⭐ Neue Fähigkeit gelernt";
+    } else if (action === "event") {
+      const choice = String(body?.target ?? "");
+      if (choice === "fight") {
+        const res = await createFight(sb, run, true);
+        if (!res.ok) return fail(res.error, res.status);
+        next = { ...res.state, fightBase: snapshotOf(run.state) };
+        openCode = res.state.fight?.code;
+      } else {
+        const res = eventChoice(map, run.state, choice);
+        if (!res.ok) return fail(res.error, 400);
+        next = recordStep(run.state, res.state, "event");
+      }
     } else if (action === "undo") {
       const u = undoStep(run.state);
       if (!u.ok) return fail(u.error, 400);
@@ -191,19 +209,47 @@ async function deleteFightMatch(sb: Sb, matchId: string): Promise<string | null>
 }
 
 /** ⚔️ Runde + Match anlegen: Held vs. Bot des aktuellen Gegners */
-async function createFight(sb: Sb, run: AdvRun): Promise<Res> {
+async function createFight(sb: Sb, run: AdvRun, onPath = false): Promise<Res> {
   const map = run.map.data;
   const st = run.state;
   if (st.fight) return { ok: false, error: "Es läuft schon ein Kampf", status: 409 };
-  const place = placeById(map, st.world.place);
+  const travel = st.world.travel;
+  if (onPath && !travel?.event.enemy) return { ok: false, error: "Unterwegs wartet kein Gegner", status: 400 };
+  if (!onPath && travel) return { ok: false, error: "Du bist unterwegs – erst das Ereignis klären", status: 409 };
+  // Ort für die Flipper-Wünsche: unterwegs das Ziel
+  const place = placeById(map, onPath ? travel?.to : st.world.place);
   if (!place) return { ok: false, error: "Ort nicht gefunden", status: 400 };
-  const cur = currentEnemy(place, st.world);
-  if (!cur) return { ok: false, error: "Hier wartet kein Gegner", status: 400 };
-  if (place.style === "timeplay") {
+  const cur = onPath ? null : currentEnemy(place, st.world);
+  if (!onPath && !cur) return { ok: false, error: "Hier wartet kein Gegner", status: 400 };
+  const style = onPath ? travel?.event.style ?? "matchplay" : place.style;
+  const minutes = onPath ? travel?.event.playMinutes ?? null : place.playMinutes;
+  if (style === "timeplay") {
     return { ok: false, error: "⏱️ Time-Attack-Kämpfe kommen im nächsten Schritt – im Admin vorerst Matchplay oder Round the Pinball wählen.", status: 400 };
   }
+  // 🎚️ Schwierigkeit: Gegner der Karte ±Elo (unterwegs schon beim Auswürfeln eingerechnet)
+  const foe: AdvEnemy = onPath
+    ? (travel?.event.enemy as AdvEnemy)
+    : { ...(cur?.enemy as AdvEnemy), elo: Math.max(800, (cur?.enemy.elo ?? 1400) + difficultyDef(st.difficulty).elo) };
+  // ⚔️ gleichzeitig: alle restlichen Gegner des Orts in EINEM Matchplay-Match (höchstens 3 + Held)
+  const diffElo = difficultyDef(st.difficulty).elo;
+  const foes: AdvEnemy[] =
+    !onPath && place.together && remainingEnemies(place, st.world).length > 1
+      ? remainingEnemies(place, st.world)
+          .slice(0, 3)
+          .map((e) => ({ ...e, elo: Math.max(800, e.elo + diffElo) }))
+      : [foe];
+  // gleiche Gegner (Name/Art/Elo) bekämen denselben Bot → Nummer anhängen, damit jeder sein eigener Spieler ist
+  const seenKeys = new Map<string, number>();
+  for (const f of foes) {
+    const k0 = enemyBotKey(f);
+    const n = (seenKeys.get(k0) ?? 0) + 1;
+    seenKeys.set(k0, n);
+    if (n > 1) f.name = `${f.name} ${n}`;
+  }
+  const fightStyle = foes.length > 1 ? "matchplay" : style; // mehrere gleichzeitig: immer Matchplay
+  const fightMinutes = foes.length > 1 ? null : minutes;
   // Turnier dieser Spielweise (eins je Spielweise – Statistik + Bots bleiben sauber)
-  const ens = await ensureStyleTournament(sb, run, place.style, place.playMinutes);
+  const ens = await ensureStyleTournament(sb, run, fightStyle, fightMinutes);
   if (!ens.t) return { ok: false, error: ens.error ?? "Turnier fehlt", status: 500 };
   const tid = ens.t.id;
   const tFormat = ens.t.format;
@@ -217,24 +263,31 @@ async function createFight(sb: Sb, run: AdvRun): Promise<Res> {
     | undefined;
   if (!me) return { ok: false, error: "Der Held fehlt im Turnier", status: 400 };
 
-  // 🤖 Gegner-Bot (gleicher Gegner = gleicher Bot, über profiles.arcade_key)
-  const key = enemyBotKey(cur.enemy);
-  const bots = await ensureArcadeBots(sb, [{ key, name: cur.enemy.name, kind: cur.enemy.kind, elo: cur.enemy.elo }]);
+  // 🤖 Gegner-Bots (gleicher Gegner = gleicher Bot, über profiles.arcade_key)
+  const specs = foes.map((f) => ({ key: enemyBotKey(f), name: f.name, kind: f.kind, elo: f.elo }));
+  const bots = await ensureArcadeBots(sb, specs);
   if (bots.error) return { ok: false, error: bots.error, status: 500 };
-  const botProfileId = bots.ids[key];
-  let botPlayer = (players ?? []).find((p: { profile_id: string | null }) => String(p.profile_id) === botProfileId) as { id: string } | undefined;
-  if (!botPlayer) {
-    const { data: np, error: npErr } = await sb
-      .from("players")
-      .insert({ tournament_id: tid, name: cur.enemy.name, profile_id: botProfileId })
-      .select("id")
-      .single();
-    if (npErr || !np) return { ok: false, error: `Gegner hinzufügen fehlgeschlagen: ${npErr?.message ?? "?"}`, status: 500 };
-    botPlayer = np as { id: string };
+  const botPlayers: { id: string }[] = [];
+  const botProfileIds: string[] = [];
+  for (const sp of specs) {
+    const botProfileId = bots.ids[sp.key];
+    botProfileIds.push(botProfileId);
+    let bp = (players ?? []).find((p: { profile_id: string | null }) => String(p.profile_id) === botProfileId) as { id: string } | undefined;
+    if (!bp) {
+      const { data: np, error: npErr } = await sb
+        .from("players")
+        .insert({ tournament_id: tid, name: sp.name, profile_id: botProfileId })
+        .select("id")
+        .single();
+      if (npErr || !np) return { ok: false, error: `Gegner hinzufügen fehlgeschlagen: ${npErr?.message ?? "?"}`, status: 500 };
+      bp = np as { id: string };
+    }
+    botPlayers.push(bp);
   }
+  const botPlayer = botPlayers[0];
 
   // Elo-Stand vor dem Turnier festhalten (wie Arcade) – für die Bot-Rechnung
-  const needTr = [String(heroProfile), botProfileId];
+  const needTr = [String(heroProfile), ...botProfileIds];
   const { data: trHave } = await sb.from("tournament_ratings").select("profile_id").eq("tournament_id", tid);
   const have = new Set(((trHave ?? []) as { profile_id: string }[]).map((x) => String(x.profile_id)));
   const missing = needTr.filter((id) => !have.has(id));
@@ -298,22 +351,27 @@ async function createFight(sb: Sb, run: AdvRun): Promise<Res> {
     .select("id")
     .single();
   if (nmErr || !match) return { ok: false, error: `Match anlegen fehlgeschlagen: ${nmErr?.message ?? "?"}`, status: 500 };
-  const meFirst = Math.random() < 0.5;
-  const { error: mpErr } = await sb.from("match_players").insert([
-    { match_id: (match as { id: string }).id, player_id: me.id, position: null, start_position: meFirst ? 1 : 2 },
-    { match_id: (match as { id: string }).id, player_id: botPlayer.id, position: null, start_position: meFirst ? 2 : 1 },
-  ]);
+  // Startreihenfolge zufällig (Held + alle Bots)
+  const order = [me.id, ...botPlayers.map((b) => b.id)]
+    .map((id) => ({ id, r: Math.random() }))
+    .sort((a, b) => a.r - b.r)
+    .map((x) => x.id);
+  const { error: mpErr } = await sb.from("match_players").insert(
+    order.map((pid, i) => ({ match_id: (match as { id: string }).id, player_id: pid, position: null, start_position: i + 1 }))
+  );
   if (mpErr) return { ok: false, error: `Spieler ins Match setzen fehlgeschlagen: ${mpErr.message}`, status: 500 };
 
-  const res = startFight(map, st, {
+  const fightInfo = {
     code: ens.t.code,
-    style: place.style,
+    style: fightStyle,
     matchId: String((match as { id: string }).id),
     roundNumber: nextNumber,
     machineName: pick.machine.name,
     fallback: pick.fallback,
     botPlayerId: String(botPlayer.id),
-  });
+    botPlayerIds: botPlayers.map((b) => String(b.id)),
+  };
+  const res = onPath ? startPathFight(st, fightInfo) : startFight(map, st, fightInfo);
   if (!res.ok) return { ok: false, error: res.error, status: 400 };
   return { ok: true, state: res.state };
 }
@@ -336,15 +394,27 @@ async function resolve(sb: Sb, run: AdvRun): Promise<Res> {
   };
   const heroProfile = String(run.hero.profile_id);
   const mine = rows.find((x) => heroProfile && profOf(x) === heroProfile);
-  const bot = rows.find((x) => x !== mine);
+  const others = rows.filter((x) => x !== mine);
+  const bot = others[0];
   if (!mine || !bot) return { ok: false, error: "Match unvollständig", status: 400 };
   const v = (x: (typeof rows)[number]) => ({
     position: x.position ?? null,
     score: x.score != null && x.score !== "" ? Number(x.score) : null,
   });
-  const won = arcadeDuelWon(v(mine), v(bot));
+  let won: boolean | null;
+  if (others.length > 1) {
+    // ⚔️ gleichzeitig: erst verbuchen, wenn alle ein Ergebnis haben; gewonnen = vor allen
+    if (![mine, ...others].every((x) => v(x).score != null || v(x).position != null)) won = null;
+    else if ([mine, ...others].every((x) => v(x).score != null)) won = others.every((o) => (v(mine).score as number) > (v(o).score as number));
+    else won = v(mine).position === 1;
+  } else won = arcadeDuelWon(v(mine), v(bot));
   if (won == null) return { ok: false, error: "Der Kampf hat noch kein Ergebnis", status: 409 };
-  const res = resolveFight(run.map.data, run.state, { won, heroScore: v(mine).score, enemyScore: v(bot).score });
+  const res = resolveFight(run.map.data, run.state, {
+    won,
+    heroScore: v(mine).score,
+    enemyScore: v(bot).score,
+    enemyScores: others.map((o) => v(o).score),
+  });
   if (!res.ok) return { ok: false, error: res.error, status: 409 };
   if (res.xp) await addHeroXp(sb, run.hero.id, res.xp);
   const last = res.state.log[res.state.log.length - 1];
