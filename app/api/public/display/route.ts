@@ -29,6 +29,7 @@ import { rotationActiveMap, rotationBlocksFrom } from "@/lib/rotationTurn";
 import { finalRankingFromResults, loadMatchDisplay, personalRecords } from "@/lib/displayMatchServer";
 import { personalKey } from "@/lib/recordWatch";
 import { loadStatsExclusions } from "@/lib/statsExclusions";
+import { effectiveMinutes } from "@/lib/playMinutes";
 import {
   displayText,
   displayPinList,
@@ -521,6 +522,12 @@ export async function GET(req: Request) {
     // Animationen am Display (3-2-1-LOS, letzte 60 s, Score eintragen): nur bei Round the Pinball mit diesem Flipper
     const rtp = !!t && t.format === "rotation" && inTournament && hasRounds;
     const timer = rtp ? displayTimerInfo(t?.rotation_timer ?? null, Date.now()) : displayTimerInfo(null, 0);
+    // 📟 ganze Spielzeit eines Durchgangs (Zeit-Balken am Gerät)
+    if (rtp && t) {
+      // eigene Abfrage: play_minutes fehlt bei älteren Datenbanken → Standard 10 min
+      const { data: pmRow } = await sb.from("tournaments").select("play_minutes").eq("id", t.id).maybeSingle();
+      timer.total = effectiveMinutes(t.format ?? null, (pmRow as { play_minutes?: number | null } | null)?.play_minutes ?? null) * 60;
+    }
 
     return NextResponse.json(
       {

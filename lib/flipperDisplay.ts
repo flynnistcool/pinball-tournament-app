@@ -33,6 +33,10 @@ export type DisplayTimerInfo = {
   phase: "off" | "prestart" | "running" | "paused";
   /** Sekunden bis LOS (nur prestart) */
   toStart: number | null;
+  /** Sekunden Restzeit in der Pause (nur paused) */
+  left?: number | null;
+  /** 📟 ganze Spielzeit eines Durchgangs in Sekunden (für den Zeit-Balken; setzt die Route) */
+  total?: number | null;
   /** Sekunden bis Schluss (nur running) */
   toEnd: number | null;
 };
@@ -322,7 +326,15 @@ export type DisplayOutput = {
    *  Nur in ruhigen Momenten – top/bottom bleiben für ältere Geräte */
   lines?: string[];
   lineColors?: number[];
+  /** 📟 Wechselanzeige (neues Gerät): Blöcke nacheinander – Text-Block 20 s, Maskottchen-Block bis die Animation durch ist.
+   *  Hat Vorrang vor lines. (Nutzer 2026-11-28: Ruhe-Anzeige + RtP-Flipper ohne Spieler im Durchgang) */
+  cycle?: DisplayCycleBlock[];
+  /** 📟 Round the Pinball, Timer gestartet: lines = [Highscore-Halter, Score], Zeile 3 zeichnet das Gerät
+   *  selbst (Restzeit + Balken, Farbe wird bei wenig Zeit gelb/rot) */
+  timerLine?: boolean;
 };
+
+export type DisplayCycleBlock = { lines: string[]; lineColors: number[] } | { mascot: true };
 
 /** 📟 drei Zeilen: Titel / Name / Score */
 function threeLines(title: string, name: string, score: string, titleColor: number): { lines: string[]; lineColors: number[] } {
@@ -415,7 +427,10 @@ const round1 = (ms: number) => Math.round(ms / 100) / 10;
 export function displayTimerInfo(timer: DisplayTimer, now: number): DisplayTimerInfo {
   const off: DisplayTimerInfo = { phase: "off", toStart: null, toEnd: null };
   if (!timer) return off;
-  if (timer.state === "paused") return { phase: "paused", toStart: null, toEnd: null };
+  if (timer.state === "paused") {
+    const left = Number(timer.remainingMs);
+    return { phase: "paused", toStart: null, toEnd: null, left: Number.isFinite(left) ? round1(Math.max(0, left)) : null };
+  }
   if (timer.state === "prestart") {
     // ältere Einträge ohne startAt: at + remainingMs
     const start = Number.isFinite(Number(timer.startAt)) && timer.startAt != null
@@ -432,9 +447,24 @@ export function displayTimerInfo(timer: DisplayTimer, now: number): DisplayTimer
   return off;
 }
 
+/** 📟 Block: Flippername / Allzeit-Rekordhalter / Score (ohne Rekord: "NOCH KEIN HIGHSCORE") */
+function allTimeBlock(flipper: string, allTime: DisplayRecord | null): DisplayCycleBlock {
+  const name = displayText(flipper) || "FLIPPER";
+  if (!allTime) return { lines: [name, "NOCH KEIN", "HIGHSCORE"], lineColors: [ORANGE, GRAY, GRAY] };
+  const holder = displayText(allTime.holder);
+  return { lines: [name, holder ? `REKORD ${holder}` : "REKORD", displayScore(allTime.score)], lineColors: [ORANGE, GOLD, BLUE] };
+}
+
 function allTimeView(flipper: string, allTime: DisplayRecord | null): DisplayOutput {
   if (!allTime) {
-    return { mode: "alltime", top: displayText(flipper) || "FLIPPER", bottom: "NOCH FREI", topColor: ORANGE, bottomColor: GRAY };
+    return {
+      mode: "alltime",
+      top: displayText(flipper) || "FLIPPER",
+      bottom: "NOCH FREI",
+      topColor: ORANGE,
+      bottomColor: GRAY,
+      cycle: [{ mascot: true }, allTimeBlock(flipper, null)],
+    };
   }
   const holder = displayText(allTime.holder);
   return {
@@ -443,7 +473,7 @@ function allTimeView(flipper: string, allTime: DisplayRecord | null): DisplayOut
     bottom: displayScore(allTime.score),
     topColor: YELLOW,
     bottomColor: BLUE,
-    ...(holder ? threeLines("HIGHSCORE", holder, displayScore(allTime.score), GOLD) : {}),
+    cycle: [{ mascot: true }, allTimeBlock(flipper, allTime)],
   };
 }
 
@@ -486,7 +516,9 @@ export function flipperDisplay(input: DisplayInput): DisplayOutput {
     };
   }
 
-  // 🔵 neuer Durchgang, Timer läuft noch nicht → Spieler an diesem Flipper anfeuern
+  const flipperName = displayText(input.flipper) || "FLIPPER";
+
+  // 🔵 neuer Durchgang, Timer läuft noch nicht → Flippername / ALS NAECHSTES / Spieler
   if (!timerRunning(input.timer, input.now) && input.activePlayer) {
     const name = displayText(input.activePlayer);
     return {
@@ -495,10 +527,22 @@ export function flipperDisplay(input: DisplayInput): DisplayOutput {
       bottom: name,
       topColor: GREEN,
       bottomColor: BLUE,
+      lines: [flipperName, "ALS NAECHSTES", name],
+      lineColors: [ORANGE, WHITE, BLUE],
     };
   }
 
-  // ⏱️ Timer läuft (oder niemand dran) → Turnier-Highscore an diesem Flipper
+  // 📟 niemand an diesem Flipper in diesem Durchgang → Wechsel: "wird gerade nicht gespielt" / Maskottchen / Allzeit
+  //    (ältere Geräte: top/bottom = Turnier-Highscore wie bisher)
+  const idleCycle: DisplayCycleBlock[] | undefined = input.activePlayer
+    ? undefined
+    : [
+        { lines: [flipperName, "WIRD GERADE", "NICHT GESPIELT"], lineColors: [ORANGE, GRAY, GRAY] },
+        { mascot: true },
+        allTimeBlock(input.flipper, input.allTime),
+      ];
+
+  // ⏱️ Timer läuft → Highscore-Halter / Score / (Gerät: Restzeit + Balken)
   if (input.tournamentBest) {
     const holder = displayText(input.tournamentBest.holder);
     return {
@@ -507,6 +551,13 @@ export function flipperDisplay(input: DisplayInput): DisplayOutput {
       bottom: displayScore(input.tournamentBest.score),
       topColor: ORANGE,
       bottomColor: BLUE,
+      ...(idleCycle
+        ? { cycle: idleCycle }
+        : {
+            lines: [holder ? `HS ${holder}` : "HIGHSCORE", displayScore(input.tournamentBest.score)],
+            lineColors: [GOLD, BLUE],
+            timerLine: true,
+          }),
     };
   }
   const at = input.allTime;
@@ -518,5 +569,8 @@ export function flipperDisplay(input: DisplayInput): DisplayOutput {
     bottom: at ? displayScore(at.score) : "---",
     topColor: ORANGE,
     bottomColor: GRAY,
+    ...(idleCycle
+      ? { cycle: idleCycle }
+      : { lines: ["SETZ DEN HIGHSCORE!", "---"], lineColors: [YELLOW, GRAY], timerLine: true }),
   };
 }
