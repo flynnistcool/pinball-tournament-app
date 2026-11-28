@@ -215,15 +215,15 @@ export function matchDisplay(input: MatchDisplayInput): DisplayOutput & { slides
   }
   const m = input.match;
   const flipperName = displayText(input.flipper) || "FLIPPER";
-  // 📟 Wechsel (Nutzer 2026-11-28), je 10 s: Sieger an diesem Flipper / Live-Tabelle (läuft ganz durch)
+  // 📟 Wechsel (Nutzer 2026-11-28), je 10 s: SIEGER (an diesem Flipper) / LEADERBOARD (läuft ganz durch)
   const resultCycle = (round: number): DisplayCycleBlock[] => {
     const out: DisplayCycleBlock[] = [];
     if (m?.finished && m.winner) {
-      out.push({ lines: [`SIEGER AUF ${flipperName}`, `RUNDE ${round}`, m.winner.name], lineColors: [YELLOW, ORANGE, GOLD], sec: 10 });
+      out.push({ lines: ["SIEGER", `RUNDE ${round}`, m.winner.name], lineColors: [YELLOW, ORANGE, GOLD], sec: 10 });
     }
     if (input.standings.length) {
       out.push({
-        lines: ["LIVE TABELLE", `NACH RUNDE ${round}`, input.standings.map((e) => `${e.place}. ${e.name} ${e.points}`).join(" - ")],
+        lines: ["LEADERBOARD", `RUNDE ${round}`, input.standings.map((e) => `${e.place}. ${e.name} ${e.points}`).join(" - ")],
         lineColors: [ORANGE, WHITE, BLUE],
         sec: 10,
         waitScroll: true,
