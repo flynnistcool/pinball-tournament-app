@@ -4,7 +4,7 @@
 
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
-import { loadHeroByProfile } from "@/lib/adventureServer";
+import { loadHeroByProfile, loadHeroSkills } from "@/lib/adventureServer";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -60,7 +60,8 @@ export async function GET(req: Request) {
         finished: r.state?.finished === true || r.status === "finished",
       };
     });
-    return NextResponse.json({ ok: true, hero: h.hero, runs }, { headers: { "Cache-Control": "no-store" } });
+    const skills = await loadHeroSkills(sb, h.hero.id);
+    return NextResponse.json({ ok: true, hero: { ...h.hero, skills }, runs }, { headers: { "Cache-Control": "no-store" } });
   } catch (e: unknown) {
     return fail(String((e as Error)?.message ?? e), 500);
   }

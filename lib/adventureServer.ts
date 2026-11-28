@@ -11,7 +11,15 @@ import { KUGELTAL, advStyleDef, normalizeMap, parseState, type AdvMapData, type 
 type Sb = ReturnType<typeof supabaseAdmin>;
 
 export type AdvMapRow = { id: string; name: string; chapter: number; active: boolean; data: AdvMapData; updated_at: string | null };
-export type AdvHeroRow = { id: string; profile_id: string; name: string; xp: number; hardcore: boolean; created_at: string | null };
+export type AdvHeroRow = { id: string; profile_id: string; name: string; xp: number; hardcore: boolean; created_at: string | null; skills?: string[] };
+
+/** ⭐ Fähigkeiten des Helden (supabase_adventure_skills.sql) – fehlt die Spalte, hat er einfach keine */
+export async function loadHeroSkills(sb: Sb, heroId: string): Promise<string[]> {
+  const { data, error } = await sb.from("adventure_heroes").select("skills").eq("id", heroId).maybeSingle();
+  if (error || !data) return [];
+  const v = (data as { skills?: unknown }).skills;
+  return Array.isArray(v) ? v.map(String) : [];
+}
 export type AdvTournamentRow = { id: string; code: string; format: string | null; play_minutes: number | null; status: string | null };
 
 const SQL_HINT = "supabase_adventure.sql + supabase_adventure_runs.sql ausgeführt?";
@@ -84,6 +92,7 @@ export async function loadRunById(sb: Sb, runId: string): Promise<{ run: AdvRun 
     .eq("id", row.hero_id)
     .maybeSingle();
   if (hErr || !h) return { run: null, error: `Held fehlt: ${hErr?.message ?? "?"}`, status: 500 };
+  const skills = await loadHeroSkills(sb, String((h as { id: string }).id));
   const { data: ts, error: tErr } = await sb
     .from("tournaments")
     .select("id, code, format, play_minutes, status")
@@ -97,8 +106,8 @@ export async function loadRunById(sb: Sb, runId: string): Promise<{ run: AdvRun 
       locationId: row.location_id,
       updatedAt: row.updated_at,
       map: m.map,
-      state: parseState(row.state, m.map.data),
-      hero: h as AdvHeroRow,
+      state: { ...parseState(row.state, m.map.data), heroSkills: skills },
+      hero: { ...(h as AdvHeroRow), skills },
       tournaments: (ts ?? []) as AdvTournamentRow[],
     },
     error: null,
@@ -117,9 +126,12 @@ export async function loadRunByCode(sb: Sb, code: string): Promise<{ run: AdvRun
 }
 
 export async function saveRun(sb: Sb, runId: string, state: AdvState): Promise<string | null> {
+  // heroSkills gehören zum Helden, nicht zum Spielstand → nicht mitspeichern
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { heroSkills, ...toSave } = state;
   const { error } = await sb
     .from("adventure_runs")
-    .update({ state, status: state.finished ? "finished" : "active", updated_at: new Date().toISOString() })
+    .update({ state: toSave, status: state.finished ? "finished" : "active", updated_at: new Date().toISOString() })
     .eq("id", runId);
   return error ? `Spielstand speichern fehlgeschlagen: ${error.message}` : null;
 }

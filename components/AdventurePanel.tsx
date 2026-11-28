@@ -13,7 +13,7 @@ import AdventureHeroCard from "@/components/AdventureHeroCard";
 import AdventureShop from "@/components/AdventureShop";
 import AdventureCalc from "@/components/AdventureCalc";
 import BotPreviewLine from "@/components/BotPreviewLine";
-import { gearDef, potionDef, spellDef } from "@/lib/adventureItems";
+import { gearDef, heroSpellDef, potionDef, skillChoices, skillDef, spellDef } from "@/lib/adventureItems";
 import {
   ADV_BOT_KINDS,
   advItem,
@@ -34,7 +34,7 @@ import {
 } from "@/lib/adventure";
 import { arcadeDuelWon } from "@/lib/arcade";
 
-type Hero = { id: string; name: string; xp: number; profile_id: string };
+type Hero = { id: string; name: string; xp: number; profile_id: string; skills?: string[] };
 type TInfo = { code: string; format: string | null; play_minutes: number | null; status: string | null };
 type Run = {
   status: string;
@@ -209,6 +209,8 @@ export default function AdventurePanel({
     return `${d.icon} ${d.label}${t.format === "rotation" && t.play_minutes ? ` ${t.play_minutes} min` : ""}`;
   };
   const off = busy || disabled || finished || walking;
+  const heroSkills = run.hero?.skills ?? [];
+  const pendingSkills = Math.max(0, level - 1 - heroSkills.length);
   const kindOf = (k: string) => ADV_BOT_KINDS.find((x) => x.kind === k);
 
   return (
@@ -273,7 +275,58 @@ export default function AdventurePanel({
 
       {toast ? <div className="rounded-xl bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow">{toast}</div> : null}
 
-      {showHero ? <AdventureHeroCard world={w} disabled={off} fightRunning={!!fight} onAction={(a, k) => act(a, k)} /> : null}
+      {/* ⭐ Stufenaufstieg: eine Fähigkeit aus zwei wählen (gilt auf allen Karten) */}
+      {run.hero && pendingSkills > 0 ? (
+        <div className="space-y-2 rounded-xl border-2 border-amber-300 bg-amber-50 p-3">
+          <div className="font-bold text-amber-900">
+            ⭐ Stufe {level} erreicht! Wähle eine Fähigkeit{pendingSkills > 1 ? ` (noch ${pendingSkills})` : ""}:
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {skillChoices(run.hero.id, heroSkills).map((k) => {
+              const sk = skillDef(k);
+              return sk ? (
+                <button
+                  key={k}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => act("chooseSkill", k)}
+                  className="rounded-xl border border-amber-300 bg-white px-3 py-2 text-left text-sm shadow-sm hover:bg-amber-100 disabled:opacity-40"
+                >
+                  <div className="font-bold">
+                    {sk.icon} {sk.name}
+                  </div>
+                  <div className="text-xs text-neutral-600">{sk.hint}</div>
+                </button>
+              ) : null;
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      {showHero ? (
+        <AdventureHeroCard
+          world={w}
+          skills={heroSkills}
+          disabled={off}
+          fightRunning={!!fight}
+          onAction={(a, k) => act(a === "light" ? "light" : a, k)}
+        />
+      ) : null}
+
+      {/* ⏳ Zeitschleife direkt nach einem verlorenen Kampf */}
+      {!fight && st.lastFightLost && (w.spells.zeitschleife ?? 0) > 0 ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm">
+          <span>⏳ Du kennst die <b>Zeitschleife</b> – den Kampf ungeschehen machen und sofort noch einmal versuchen (1× je Karte)?</span>
+          <button
+            type="button"
+            disabled={off}
+            onClick={() => act("timeloop")}
+            className="rounded-lg bg-indigo-600 px-3 py-1 text-sm font-bold text-white disabled:opacity-40"
+          >
+            ⏳ Zeitschleife wirken
+          </button>
+        </div>
+      ) : null}
 
       {/* 🧮 Rechnung des letzten Kampfs (bis der nächste beginnt) */}
       {st.lastCalc && !fight ? <AdventureCalc calc={st.lastCalc} /> : null}
@@ -312,8 +365,13 @@ export default function AdventurePanel({
             </button>
           ) : null}
           {/* 🧪 Tränke + 🔮 Zauber in diesem Kampf */}
-          {(fight.potions ?? []).length || fight.spell ? (
+          {(fight.potions ?? []).length || (fight.spellsCast ?? []).length || fight.spell ? (
             <div className="flex w-full flex-wrap gap-1 text-xs">
+              {(fight.spellsCast ?? []).map((k, i) => (
+                <span key={"s" + i} className="rounded-full bg-indigo-100 px-2 py-0.5 text-indigo-800">
+                  📜 {heroSpellDef(k)?.icon} {heroSpellDef(k)?.name}
+                </span>
+              ))}
               {(fight.potions ?? []).map((k, i) => (
                 <span key={i} className="rounded-full bg-emerald-100 px-2 py-0.5 text-emerald-800">
                   {potionDef(k)?.icon} {potionDef(k)?.name}
@@ -396,7 +454,16 @@ export default function AdventurePanel({
               ) : null}
               {sel.type === "event" ? <div className="text-xs text-neutral-500">✨ Ereignisse kommen später.</div> : null}
               {sel.shop !== "none" && !isHere ? <div className="text-xs text-amber-800">🛒 Hier gibt es einen Händler.</div> : null}
-              {isHere ? <AdventureShop map={map} world={w} disabled={off || !!fight} onBuy={(k) => act("buy", k)} /> : null}
+              {isHere ? (
+                <AdventureShop
+                  map={map}
+                  world={w}
+                  skills={heroSkills}
+                  disabled={off || !!fight}
+                  onBuy={(k) => act("buy", k)}
+                  onLearn={(k) => act("learn", k)}
+                />
+              ) : null}
               {/* 🔮 angekündigter Gegner-Zauber */}
               {isHere && enemy && !fight && w.encounter?.spell
                 ? (() => {
@@ -455,9 +522,9 @@ export default function AdventurePanel({
                     ⚔️ Kämpfen gegen {enemy.enemy.name}
                   </button>
                 ) : null}
-                {isHere && enemy && !fight && w.prep.length ? (
+                {isHere && enemy && !fight && (w.prep.length || w.castPrep.length) ? (
                   <span className="self-center text-xs text-emerald-700">
-                    🧪 bereit: {w.prep.map((k) => potionDef(k)?.name ?? k).join(", ")}
+                    bereit: {[...w.castPrep.map((k) => `📜 ${heroSpellDef(k)?.name ?? k}`), ...w.prep.map((k) => `🧪 ${potionDef(k)?.name ?? k}`)].join(", ")}
                   </span>
                 ) : null}
                 {isHere && sel.healHearts > 0 && !fight ? (

@@ -12,6 +12,11 @@
 //   action "drink"   target = Trank                 → 🧪 Heiltrank sofort trinken
 //   action "prep"    target = Trank                 → 🧪 für den nächsten Kampf bereitlegen / weglegen
 //   action "reroll"                                   → 🎲 Glückstrank: Flipper im laufenden Kampf neu auslosen
+//   action "learn"   target = Zauber                → 📜 Zauber lernen (Tempel)
+//   action "cast"    target = Zauber                → 📜 Zauber für den nächsten Kampf bereitlegen / weglegen
+//   action "light"                                    → 🕯️ Lichtzauber: Nebel ringsum aufdecken
+//   action "timeloop"                                 → ⏳ Zeitschleife: verlorenen Kampf ungeschehen machen
+//   action "chooseSkill" target = Fähigkeit          → ⭐ beim Stufenaufstieg eine Fähigkeit wählen
 //   action "undo"                                     → ⏪ einen Schritt zurück (Kampf: Runde/Match wird gelöscht,
 //                                                       Erfahrung wieder abgezogen – als ob es nie passiert wäre)
 // Spiellogik: lib/adventure.ts
@@ -35,11 +40,17 @@ import {
   drinkNow,
   togglePrep,
   parseState,
+  learnSpell,
+  toggleCast,
+  castLight,
+  timeLoop,
+  levelForXp,
   type AdvState,
 } from "@/lib/adventure";
 import { arcadeDuelWon } from "@/lib/arcade";
 import { ensureArcadeBots } from "@/lib/arcadeServer";
 import { addHeroXp, ensureStyleTournament, loadRunByCode, saveRun, type AdvRun } from "@/lib/adventureServer";
+import { skillChoices } from "@/lib/adventureItems";
 import { normalizeMachineTags } from "@/lib/machineTags";
 
 export const dynamic = "force-dynamic";
@@ -107,6 +118,34 @@ export async function POST(req: Request) {
       if (!res.ok) return fail(res.error, res.status);
       next = res.state;
       message = res.message;
+    } else if (action === "learn") {
+      const res = learnSpell(map, run.state, String(body?.target ?? ""));
+      if (!res.ok) return fail(res.error, 400);
+      next = recordStep(run.state, res.state, "spell");
+    } else if (action === "cast") {
+      const res = toggleCast(run.state, String(body?.target ?? ""));
+      if (!res.ok) return fail(res.error, 400);
+      next = res.state;
+    } else if (action === "light") {
+      const res = castLight(map, run.state);
+      if (!res.ok) return fail(res.error, 400);
+      next = recordStep(run.state, res.state, "spell");
+    } else if (action === "timeloop") {
+      const res = timeLoop(run.state);
+      if (!res.ok) return fail(res.error, 400);
+      next = recordStep(run.state, res.state, "spell");
+      message = "⏳ Zeitschleife – der Kampf ist ungeschehen";
+    } else if (action === "chooseSkill") {
+      // ⭐ je Stufenaufstieg eine Fähigkeit (gilt für den Helden auf allen Karten)
+      const have = run.hero.skills ?? [];
+      const pending = levelForXp(run.hero.xp) - 1 - have.length;
+      if (pending <= 0) return fail("Gerade ist keine Fähigkeit zu wählen", 400);
+      const target = String(body?.target ?? "");
+      if (!skillChoices(run.hero.id, have).includes(target as never)) return fail("Diese Fähigkeit steht nicht zur Wahl", 400);
+      const { error: skErr } = await sb.from("adventure_heroes").update({ skills: [...have, target] }).eq("id", run.hero.id);
+      if (skErr) return fail(`Fähigkeit speichern fehlgeschlagen (supabase_adventure_skills.sql ausgeführt?): ${skErr.message}`, 500);
+      next = { ...run.state, heroSkills: [...have, target] };
+      message = "⭐ Neue Fähigkeit gelernt";
     } else if (action === "undo") {
       const u = undoStep(run.state);
       if (!u.ok) return fail(u.error, 400);

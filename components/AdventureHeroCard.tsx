@@ -1,28 +1,44 @@
 "use client";
 
-// 🦸 Heldenkarte (Abenteuer, Schritt 7): Ausrüstung je Platz, Tränke in der Tasche (trinken / für den Kampf
-// bereitlegen) und die Boni, die im nächsten Kampf gelten (±30 %). Später: Zauber, Fähigkeiten.
+// 🦸 Heldenkarte (Abenteuer, Schritt 7+8): Ausrüstung je Platz, Tränke (trinken / für den Kampf bereitlegen),
+// 📜 Zauber (Ladungen, bereitlegen / wirken), ⭐ Fähigkeiten und die Boni im nächsten Kampf (±30 %).
 
-import { fightMods, type AdvWorld } from "@/lib/adventure";
-import { ADV_BONUS_CAP, POTION_SLOTS, RARITY_ICON, SLOT_LABEL, gearDef, potionDef, spellDef, type AdvGearSlot } from "@/lib/adventureItems";
+import { fightMods, spellMax, type AdvWorld } from "@/lib/adventure";
+import {
+  ADV_BONUS_CAP,
+  HERO_SPELL_SLOTS,
+  POTION_SLOTS,
+  RARITY_ICON,
+  SLOT_LABEL,
+  gearDef,
+  heroSpellDef,
+  potionDef,
+  skillDef,
+  spellDef,
+  type AdvGearSlot,
+} from "@/lib/adventureItems";
 
 const pctTxt = (p: number) => `${p > 0 ? "+" : ""}${p} %`;
 
 export default function AdventureHeroCard({
   world,
+  skills = [],
   disabled,
   fightRunning,
   onAction,
 }: {
   world: AdvWorld;
+  /** ⭐ Fähigkeiten des Helden */
+  skills?: string[];
   disabled?: boolean;
   fightRunning?: boolean;
-  onAction: (action: "drink" | "prep", key: string) => void;
+  onAction: (action: "drink" | "prep" | "cast" | "light", key: string) => void;
 }) {
   const slots: AdvGearSlot[] = ["weapon", "armor", "amulet"];
   const ward = gearDef(world.equip.amulet)?.effect === "ward";
   const spell = world.encounter?.spell ?? null;
-  const mods = fightMods(world, world.prep, spell, !!spell && ward);
+  const mods = fightMods(world, world.prep, spell, !!spell && ward, world.castPrep, skills);
+  const spellKeys = Object.keys(world.spells);
   const sp = spellDef(spell);
   // Tränke zählen (mehrere gleiche möglich)
   const counts = new Map<string, number>();
@@ -96,6 +112,69 @@ export default function AdventureHeroCard({
               )}
             </div>
           );
+        })}
+      </div>
+
+      <div className="space-y-1.5">
+        <div className="text-sm font-semibold">
+          📜 Zauber <span className="text-xs font-normal text-neutral-500">({spellKeys.length}/{HERO_SPELL_SLOTS} · laden an 💾 Speicherpunkten auf)</span>
+        </div>
+        {!spellKeys.length ? <div className="text-xs text-neutral-400">noch keine – lernen im Tempel oder als Belohnung</div> : null}
+        {spellKeys.map((k) => {
+          const hs = heroSpellDef(k);
+          if (!hs) return null;
+          const charges = world.spells[k] ?? 0;
+          const max = spellMax(k, skills);
+          const ready = world.castPrep.includes(k);
+          return (
+            <div key={k} className="flex flex-wrap items-center gap-2 text-sm">
+              <span>
+                {hs.icon} <b>{hs.name}</b>{" "}
+                <span className="tabular-nums text-xs text-indigo-700">
+                  {"●".repeat(charges)}
+                  {"○".repeat(Math.max(0, max - charges))}
+                </span>{" "}
+                <span className="text-xs text-neutral-500">{hs.hint}</span>
+              </span>
+              {hs.use === "fight" ? (
+                <button
+                  type="button"
+                  disabled={disabled || fightRunning || (!ready && charges <= 0)}
+                  onClick={() => onAction("cast", k)}
+                  className={
+                    "rounded-lg px-2 py-0.5 text-xs font-semibold disabled:opacity-40 " +
+                    (ready ? "bg-indigo-600 text-white" : "bg-indigo-100 text-indigo-800")
+                  }
+                >
+                  {ready ? "✓ wird gewirkt" : "im Kampf wirken"}
+                </button>
+              ) : hs.use === "now" ? (
+                <button
+                  type="button"
+                  disabled={disabled || charges <= 0}
+                  onClick={() => onAction("light", k)}
+                  className="rounded-lg bg-indigo-100 px-2 py-0.5 text-xs font-semibold text-indigo-800 disabled:opacity-40"
+                >
+                  jetzt wirken
+                </button>
+              ) : (
+                <span className="text-[11px] text-neutral-500">nach einem verlorenen Kampf</span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="space-y-1.5">
+        <div className="text-sm font-semibold">⭐ Fähigkeiten <span className="text-xs font-normal text-neutral-500">(gelten auf allen Karten)</span></div>
+        {!skills.length ? <div className="text-xs text-neutral-400">noch keine – bei jedem Stufenaufstieg eine wählen</div> : null}
+        {skills.map((k) => {
+          const sk = skillDef(k);
+          return sk ? (
+            <div key={k} className="text-sm">
+              {sk.icon} <b>{sk.name}</b> <span className="text-xs text-neutral-500">{sk.hint}</span>
+            </div>
+          ) : null;
         })}
       </div>
 

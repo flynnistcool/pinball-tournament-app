@@ -23,7 +23,7 @@ import {
   type AdvStyle,
 } from "@/lib/adventure";
 import { PLAY_MINUTE_OPTIONS } from "@/lib/playMinutes";
-import { ADV_GEAR, ADV_SPELLS, RARITY_ICON, type AdvShopSize, type AdvSpellKey } from "@/lib/adventureItems";
+import { ADV_GEAR, ADV_SPELLS, HERO_SPELLS, RARITY_ICON, type AdvShopSize, type AdvSpellKey } from "@/lib/adventureItems";
 import { MACHINE_TAGS } from "@/lib/machineTags";
 
 type MapRow = { id: string | null; name: string; chapter: number; active: boolean; data: AdvMapData };
@@ -147,6 +147,8 @@ export default function AdventureMapsAdmin() {
         wishMachine: null,
         wishTags: [],
         shop: "none",
+        teach: [],
+        rewardSpell: null,
       });
     });
     setSel(id);
@@ -511,6 +513,37 @@ export default function AdventureMapsAdmin() {
                   <option value="big">groß (wechselndes Angebot je Besuch)</option>
                 </select>
               </label>
+
+              {/* 📜 Zauber lehren / als Belohnung */}
+              <div className="space-y-1">
+                <div className={lbl}>📜 Zauber, die man hier lernen kann (z. B. Tempel)</div>
+                <div className="flex flex-wrap gap-1">
+                  {HERO_SPELLS.map((hs) => {
+                    const on = place.teach.includes(hs.key);
+                    return (
+                      <button
+                        key={hs.key}
+                        type="button"
+                        onClick={() => updPlace((p) => void (p.teach = on ? p.teach.filter((x) => x !== hs.key) : [...p.teach, hs.key]))}
+                        className={"rounded-full border px-2 py-0.5 text-xs " + (on ? "border-indigo-300 bg-indigo-100 text-indigo-900" : "bg-white text-neutral-600")}
+                      >
+                        {hs.icon} {hs.name} ({hs.price})
+                      </button>
+                    );
+                  })}
+                </div>
+                <label className={lbl}>
+                  📜 Zauber als Belohnung (wenn alle Gegner hier besiegt sind)
+                  <select className={inp} value={place.rewardSpell ?? ""} onChange={(e) => updPlace((p) => void (p.rewardSpell = e.target.value || null))}>
+                    <option value="">–</option>
+                    {HERO_SPELLS.map((hs) => (
+                      <option key={hs.key} value={hs.key}>
+                        {hs.icon} {hs.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
 
               {/* Speichern / Heilen */}
               <div className="grid grid-cols-3 items-end gap-2">

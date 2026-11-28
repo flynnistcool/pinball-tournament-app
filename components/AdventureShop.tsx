@@ -3,23 +3,62 @@
 // 🏪 Händler im Abenteuer (Schritt 7): Angebot am aktuellen Ort (wechselt je Besuch), kaufen mit Gold.
 // Ausrüstung wird sofort angelegt – die alte geht für die Hälfte zurück. Tränke: höchstens 3 in der Tasche.
 
-import { shopHere, type AdvMapData, type AdvWorld } from "@/lib/adventure";
-import { POTION_SLOTS, RARITY_ICON, SLOT_LABEL, gearDef, itemPrice, potionDef } from "@/lib/adventureItems";
+import { placeById, shopHere, type AdvMapData, type AdvWorld } from "@/lib/adventure";
+import { HERO_SPELL_SLOTS, POTION_SLOTS, RARITY_ICON, SLOT_LABEL, gearDef, heroSpellDef, itemPrice, potionDef, priceFor } from "@/lib/adventureItems";
 
 export default function AdventureShop({
   map,
   world,
+  skills = [],
   disabled,
   onBuy,
+  onLearn,
 }: {
   map: AdvMapData;
   world: AdvWorld;
+  skills?: string[];
   disabled?: boolean;
   onBuy: (key: string) => void;
+  onLearn?: (key: string) => void;
 }) {
   const offer = shopHere(map, world);
-  if (!offer.length) return null;
+  const teach = placeById(map, world.place)?.teach ?? [];
+  if (!offer.length && !teach.length) return null;
   return (
+    <div className="space-y-2">
+    {teach.length ? (
+      <div className="space-y-1 rounded-lg border border-indigo-200 bg-indigo-50 p-2">
+        <div className="flex items-center justify-between text-sm font-semibold text-indigo-900">
+          <span>📜 Zauber lernen</span>
+          <span className="tabular-nums">💰 {world.gold}</span>
+        </div>
+        {teach.map((k) => {
+          const hs = heroSpellDef(k);
+          if (!hs) return null;
+          const price = priceFor(hs.price, skills);
+          const known = world.spells[k] != null;
+          const full = Object.keys(world.spells).length >= HERO_SPELL_SLOTS;
+          return (
+            <div key={k} className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="min-w-0 flex-1">
+                {hs.icon} <b>{hs.name}</b> <span className="text-xs text-neutral-600">{hs.hint}</span>
+              </span>
+              <span className="w-10 text-right tabular-nums text-indigo-800">{price}</span>
+              <button
+                type="button"
+                disabled={disabled || known || full || world.gold < price}
+                onClick={() => onLearn?.(k)}
+                className="rounded-lg bg-indigo-600 px-2 py-0.5 text-xs font-bold text-white disabled:opacity-40"
+                title={known ? "kannst du schon" : full ? `höchstens ${HERO_SPELL_SLOTS} Zauber` : world.gold < price ? "zu wenig Gold" : "lernen"}
+              >
+                {known ? "gelernt" : "lernen"}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    ) : null}
+    {offer.length ? (
     <div className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 p-2">
       <div className="flex items-center justify-between text-sm font-semibold text-amber-900">
         <span>🛒 Händler</span>
@@ -28,7 +67,7 @@ export default function AdventureShop({
       {offer.map((k) => {
         const p = potionDef(k);
         const g = gearDef(k);
-        const price = itemPrice(k) ?? 0;
+        const price = priceFor(itemPrice(k) ?? 0, skills);
         const equipped = g ? world.equip[g.slot] === k : false;
         const old = g ? gearDef(world.equip[g.slot]) : null;
         const refund = old ? Math.floor((old.price ?? 0) / 2) : 0;
@@ -66,6 +105,8 @@ export default function AdventureShop({
           </div>
         );
       })}
+    </div>
+    ) : null}
     </div>
   );
 }

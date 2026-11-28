@@ -162,3 +162,68 @@ export function rollLoot(
   if (!pool.length) return null;
   return pool[Math.floor(rnd() * pool.length)].key;
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 📜 Zauber des Helden (Schritt 8): einmal lernen (Tempel / Belohnung), laden an jedem 💾 Speicherpunkt auf.
+// Höchstens HERO_SPELL_SLOTS verschiedene. Zeitschleife: 1× je Karte (lädt nicht auf).
+
+export type HeroSpellKey = "blitz" | "ballsperre" | "zeitschleife" | "licht";
+export type HeroSpell = {
+  key: HeroSpellKey;
+  icon: string;
+  name: string;
+  price: number;
+  /** "fight" = für den nächsten Kampf bereitlegen · "now" = sofort wirken · "afterLoss" = nach verlorenem Kampf */
+  use: "fight" | "now" | "afterLoss";
+  heroPct?: number;
+  enemyPct?: number;
+  /** lädt am Speicherpunkt nicht auf (1× je Karte) */
+  oncePerMap?: boolean;
+  hint: string;
+};
+
+export const HERO_SPELL_SLOTS = 3;
+
+export const HERO_SPELLS: HeroSpell[] = [
+  { key: "blitz", icon: "⚡", name: "Blitzschlag", price: 60, use: "fight", heroPct: 20, hint: "+20 % Score in einem Kampf" },
+  { key: "ballsperre", icon: "🛑", name: "Ballsperre", price: 60, use: "fight", enemyPct: 15, hint: "Gegner −15 % in einem Kampf" },
+  { key: "zeitschleife", icon: "⏳", name: "Zeitschleife", price: 100, use: "afterLoss", oncePerMap: true, hint: "verlorenen Kampf sofort wiederholen, ohne ❤️-Verlust (1× je Karte)" },
+  { key: "licht", icon: "🕯️", name: "Lichtzauber", price: 40, use: "now", hint: "lichtet den Nebel rund um deinen Ort – du siehst, was dort wartet" },
+];
+
+export function heroSpellDef(key: string | null | undefined): HeroSpell | null {
+  return HERO_SPELLS.find((s) => s.key === key) ?? null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ⭐ Fähigkeiten (Schritt 8): bei jedem Stufenaufstieg eine aus zwei wählen – gelten für immer, auf allen Karten
+
+export type SkillKey = "praezision" | "schatzsucher" | "zaeh" | "zauberkundig" | "handel";
+export type Skill = { key: SkillKey; icon: string; name: string; hint: string };
+
+export const SKILLS: Skill[] = [
+  { key: "praezision", icon: "🏹", name: "Präzision", hint: "+3 % Score in jedem Kampf" },
+  { key: "schatzsucher", icon: "💎", name: "Schatzsucher", hint: "+10 % Gold" },
+  { key: "zaeh", icon: "🩹", name: "Zäh", hint: "Rasten heilt 1 ❤️ mehr" },
+  { key: "zauberkundig", icon: "🧙", name: "Zauberkundig", hint: "+1 Ladung für jeden Zauber (außer Zeitschleife)" },
+  { key: "handel", icon: "🗣️", name: "Handelsgeschick", hint: "Händler und Tempel 10 % billiger" },
+];
+
+export function skillDef(key: string | null | undefined): Skill | null {
+  return SKILLS.find((s) => s.key === key) ?? null;
+}
+
+/** zwei Fähigkeiten zur Wahl (fester Zufall je Held + Anzahl schon gewählter), ohne bereits gewählte */
+export function skillChoices(heroId: string, have: readonly string[]): SkillKey[] {
+  const left = SKILLS.filter((s) => !have.includes(s.key));
+  return left
+    .map((s) => ({ k: s.key, h: hash(`${heroId}|${have.length}|${s.key}`) }))
+    .sort((a, b) => a.h - b.h)
+    .slice(0, 2)
+    .map((x) => x.k);
+}
+
+/** Preis mit Handelsgeschick */
+export function priceFor(base: number, skills: readonly string[] | undefined): number {
+  return skills?.includes("handel") ? Math.ceil(base * 0.9) : base;
+}
