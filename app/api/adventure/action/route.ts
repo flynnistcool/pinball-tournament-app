@@ -41,6 +41,7 @@ import {
   pickMachine,
   placeById,
   resolveFight,
+  resolveGroupFight,
   startFight,
   recordStep,
   snapshotOf,
@@ -76,6 +77,8 @@ import {
   fightMods,
   type AdvPlace,
   type AdvEnemy,
+  type AdvFightMate,
+  type GroupHeroResult,
   type AdvState,
 } from "@/lib/adventure";
 import { arcadeDuelWon } from "@/lib/arcade";
@@ -277,15 +280,34 @@ export async function POST(req: Request) {
 
 type Res = { ok: true; state: AdvState; message?: string; xp?: number } | { ok: false; error: string; status: number };
 
-/** ⏪ Kampf-Match samt Spielern löschen, die Runde auch, wenn sie danach leer ist */
+/** 🏋️ Solo-Kampf (nur der Held im Match: Score-Ziel, Time-Attack) nach dem Verbuchen sauber abschließen:
+ *  Platz 1, Match + Runde "finished" – sonst bleiben sie ewig "läuft". Statistik: zählt als Training (nur 1 Mensch). */
+async function closeSoloMatch(sb: Sb, matchId: string): Promise<void> {
+  const { data: m } = await sb.from("matches").select("id, round_id").eq("id", matchId).maybeSingle();
+  if (!m) return;
+  const { data: mps } = await sb.from("match_players").select("player_id, position").eq("match_id", matchId);
+  const rows = (mps ?? []) as { player_id: string; position: number | null }[];
+  if (rows.length !== 1) return; // nur echte Solo-Matches
+  if (rows[0].position == null) await sb.from("match_players").update({ position: 1 }).eq("match_id", matchId).eq("player_id", rows[0].player_id);
+  await sb.from("matches").update({ status: "finished" }).eq("id", matchId);
+  const roundId = String((m as { round_id: string }).round_id);
+  const { data: others } = await sb.from("matches").select("status").eq("round_id", roundId);
+  if (((others ?? []) as { status: string | null }[]).every((x) => x.status === "finished")) {
+    await sb.from("rounds").update({ status: "finished" }).eq("id", roundId);
+  }
+}
+
+/** ⏪ Kampf-Match samt Spielern löschen (👥 Gruppe: alle Matches dieser Kampf-Runde), die Runde auch, wenn sie danach leer ist */
 async function deleteFightMatch(sb: Sb, matchId: string): Promise<string | null> {
   const { data: m, error } = await sb.from("matches").select("id, round_id").eq("id", matchId).maybeSingle();
   if (error) return `Match laden fehlgeschlagen: ${error.message}`;
   if (!m) return null; // schon weg
   const roundId = String((m as { round_id: string }).round_id);
-  const { error: e1 } = await sb.from("match_players").delete().eq("match_id", matchId);
+  const { data: inRound } = await sb.from("matches").select("id").eq("round_id", roundId);
+  const ids = Array.from(new Set([matchId, ...((inRound ?? []) as { id: string }[]).map((x) => String(x.id))]));
+  const { error: e1 } = await sb.from("match_players").delete().in("match_id", ids);
   if (e1) return `Scores löschen fehlgeschlagen: ${e1.message}`;
-  const { error: e2 } = await sb.from("matches").delete().eq("id", matchId);
+  const { error: e2 } = await sb.from("matches").delete().in("id", ids);
   if (e2) return `Match löschen fehlgeschlagen: ${e2.message}`;
   const { data: rest } = await sb.from("matches").select("id").eq("round_id", roundId).limit(1);
   if (!rest?.length) {
@@ -296,7 +318,7 @@ async function deleteFightMatch(sb: Sb, matchId: string): Promise<string | null>
 }
 
 /** ⚔️ Runde + Match anlegen: Held vs. Bot des aktuellen Gegners */
-async function createFight(sb: Sb, run: AdvRun, onPath = false): Promise<Res> {
+async function createFight(sb: Sb, run: AdvRun, onPath = false, group = true): Promise<Res> {
   const map = run.map.data;
   const st = run.state;
   if (st.fight) return { ok: false, error: "Es läuft schon ein Kampf", status: 409 };
@@ -378,8 +400,10 @@ async function createFight(sb: Sb, run: AdvRun, onPath = false): Promise<Res> {
   }
   const botPlayer = botPlayers[0];
 
+  // 👥 Gruppe: Mitspieler kämpfen parallel mit (nicht bei Herausforderungen)
+  const mateHeroes = group ? run.companions : [];
   // Elo-Stand vor dem Turnier festhalten (wie Arcade) – für die Bot-Rechnung
-  const needTr = [String(heroProfile), ...botProfileIds];
+  const needTr = [String(heroProfile), ...mateHeroes.map((c) => String(c.profile_id)), ...botProfileIds];
   const { data: trHave } = await sb.from("tournament_ratings").select("profile_id").eq("tournament_id", tid);
   const have = new Set(((trHave ?? []) as { profile_id: string }[]).map((x) => String(x.profile_id)));
   const missing = needTr.filter((id) => !have.has(id));
@@ -453,6 +477,39 @@ async function createFight(sb: Sb, run: AdvRun, onPath = false): Promise<Res> {
   );
   if (mpErr) return { ok: false, error: `Spieler ins Match setzen fehlgeschlagen: ${mpErr.message}`, status: 500 };
 
+  // 👥 Gruppe: jeder Mitspieler bekommt ein eigenes Match in derselben Runde – eigener Flipper, dieselben Gegner
+  const mates: AdvFightMate[] = [];
+  if (mateHeroes.length) {
+    const used = new Set<string>([String(pick.machine.id)]);
+    for (const c of mateHeroes) {
+      let cp = (players ?? []).find((p: { profile_id: string | null }) => String(p.profile_id) === String(c.profile_id)) as { id: string } | undefined;
+      if (!cp) {
+        const { data: np, error: npErr } = await sb.from("players").insert({ tournament_id: tid, name: c.name, profile_id: c.profile_id }).select("id").single();
+        if (npErr || !np) return { ok: false, error: `Mitspieler hinzufügen fehlgeschlagen: ${npErr?.message ?? "?"}`, status: 500 };
+        cp = np as { id: string };
+      }
+      const free = withTags.filter((x) => !used.has(x.id));
+      const pk = free.length ? pickMachine(free, place, null) : pick; // nur 1 Flipper → nacheinander am selben
+      const mach = pk.machine ?? pick.machine;
+      used.add(String(mach.id));
+      const { data: mm, error: mmErr } = await sb
+        .from("matches")
+        .insert({ round_id: (round as { id: string }).id, machine_id: mach.id, status: "open", game_number: 1 })
+        .select("id")
+        .single();
+      if (mmErr || !mm) return { ok: false, error: `Match für ${c.name} anlegen fehlgeschlagen: ${mmErr?.message ?? "?"}`, status: 500 };
+      const ord = [cp.id, ...botPlayers.map((b) => b.id)]
+        .map((id) => ({ id, r: Math.random() }))
+        .sort((a, b) => a.r - b.r)
+        .map((x) => x.id);
+      const { error: mpErr2 } = await sb
+        .from("match_players")
+        .insert(ord.map((pid, i) => ({ match_id: (mm as { id: string }).id, player_id: pid, position: null, start_position: i + 1 })));
+      if (mpErr2) return { ok: false, error: `${c.name} ins Match setzen fehlgeschlagen: ${mpErr2.message}`, status: 500 };
+      mates.push({ heroId: String(c.id), name: c.name, profileId: String(c.profile_id), matchId: String((mm as { id: string }).id), machineName: mach.name });
+    }
+  }
+
   const fightInfo = {
     code: ens.t.code,
     style: fightStyle,
@@ -463,6 +520,7 @@ async function createFight(sb: Sb, run: AdvRun, onPath = false): Promise<Res> {
     machineTags: pick.machine.tags,
     botPlayerId: String(botPlayer.id),
     botPlayerIds: botPlayers.map((b) => String(b.id)),
+    ...(mates.length ? { mates } : {}),
   };
   const res = onPath ? startPathFight(st, fightInfo) : startFight(map, st, fightInfo);
   if (!res.ok) return { ok: false, error: res.error, status: 400 };
@@ -498,6 +556,7 @@ async function resolve(sb: Sb, run: AdvRun, gaveUp = false): Promise<Res> {
     const res = resolveFight(run.map.data, run.state, { won: false, heroScore: null, enemyScore: null, timeMs, gaveUp });
     if (!res.ok) return { ok: false, error: res.error, status: 409 };
     if (res.xp) await addHeroXp(sb, run.hero.id, res.xp);
+    await closeSoloMatch(sb, f.matchId);
     const last = res.state.log[res.state.log.length - 1];
     return { ok: true, state: res.state, message: last ? `${last.icon} ${last.text}` : undefined, xp: res.xp };
   }
@@ -514,6 +573,38 @@ async function resolve(sb: Sb, run: AdvRun, gaveUp = false): Promise<Res> {
     const res = resolveFight(run.map.data, run.state, { won: false, heroScore: sc, enemyScore: null });
     if (!res.ok) return { ok: false, error: res.error, status: 409 };
     if (res.xp) await addHeroXp(sb, run.hero.id, res.xp);
+    await closeSoloMatch(sb, f.matchId);
+    const last = res.state.log[res.state.log.length - 1];
+    return { ok: true, state: res.state, message: last ? `${last.icon} ${last.text}` : undefined, xp: res.xp };
+  }
+  // 👥 Gruppenkampf: alle Matches der Runde (Anführer + Mitspieler) – erst verbuchen, wenn alle Scores da sind
+  if (f.mates?.length) {
+    const ids = [f.matchId, ...f.mates.map((m) => m.matchId)];
+    const { data: all, error: aErr } = await sb.from("match_players").select("match_id, player_id, score, players(profile_id)").in("match_id", ids);
+    if (aErr) return { ok: false, error: aErr.message, status: 500 };
+    const allRows = (all ?? []) as { match_id: string; player_id: string; score: number | string | null; players: { profile_id?: string | null } | { profile_id?: string | null }[] | null }[];
+    const sc = (x: { score: number | string | null }) => (x.score != null && x.score !== "" ? Number(x.score) : null);
+    const pr = (x: (typeof allRows)[number]) => {
+      const p = Array.isArray(x.players) ? x.players[0] : x.players;
+      return p?.profile_id ? String(p.profile_id) : null;
+    };
+    const resultFor = (matchId: string, profileId: string, heroId: string | null, name: string): GroupHeroResult => {
+      const list = allRows.filter((x) => String(x.match_id) === String(matchId));
+      const me = list.find((x) => pr(x) === String(profileId));
+      const foes = list.filter((x) => x !== me);
+      const fs = foes.map(sc);
+      return { heroId, name, heroScore: me ? sc(me) : null, enemyScore: fs.length && fs.every((v) => v != null) ? Math.max(...(fs as number[])) : null };
+    };
+    const results = [
+      resultFor(f.matchId, String(run.hero.profile_id), null, run.hero.name),
+      ...f.mates.map((m) => resultFor(m.matchId, m.profileId, m.heroId, m.name)),
+    ];
+    const res = resolveGroupFight(run.map.data, run.state, results);
+    if (!res.ok) return { ok: false, error: res.error, status: 409 };
+    if (res.xp) {
+      await addHeroXp(sb, run.hero.id, res.xp);
+      for (const m of f.mates) await addHeroXp(sb, m.heroId, res.xp);
+    }
     const last = res.state.log[res.state.log.length - 1];
     return { ok: true, state: res.state, message: last ? `${last.icon} ${last.text}` : undefined, xp: res.xp };
   }
@@ -716,7 +807,7 @@ async function createChallenge(sb: Sb, run: AdvRun, bet: boolean): Promise<Res> 
   if (stake > st.world.gold) return { ok: false, error: `Zu wenig Gold für den Einsatz (${stake})`, status: 400 };
 
   if (c.kind === "duel") {
-    const res = await createFight(sb, run, false);
+    const res = await createFight(sb, run, false, false);
     if (!res.ok) return res;
     return { ok: true, state: attachChallenge(res.state, place.id, "duel", null, stake) };
   }

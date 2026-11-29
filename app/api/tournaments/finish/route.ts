@@ -388,8 +388,16 @@ export async function POST(req: Request) {
     }
   }
 
+  // 🗺️ Abenteuer-Turniere (Nutzer 2026-11-29): keine Turnierpunkte, keine Turnierplatzierung – auch nicht zu zweit
+  // (die Gruppe spielt zusammen, nicht gegeneinander). Scores zählen trotzdem (stehen in match_players).
+  let isAdventure = false;
+  {
+    const { data: advRow, error: advErr } = await sb.from("tournaments").select("adventure_run_id").eq("id", (t as any).id).maybeSingle();
+    if (!advErr) isAdventure = !!(advRow as { adventure_run_id?: string | null } | null)?.adventure_run_id;
+  }
+
   // 6) In tournament_results speichern (Upsert nach tournament_id + player_id)
-  if (resultRows.length > 0) {
+  if (resultRows.length > 0 && !isAdventure) {
     const { error: insErr } = await sb
       .from("tournament_results")
       .upsert(resultRows, {

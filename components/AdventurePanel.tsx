@@ -33,6 +33,7 @@ import {
   trappedHere,
   hasPortal,
   partyNeedsHearts,
+  GROUP_ENEMY_PCT,
   targetOriginText,
   currentEnemy,
   heroTitle,
@@ -495,6 +496,29 @@ export default function AdventurePanel({
           <span className="rounded-full bg-white px-2 py-0.5 text-xs">
             {advStyleDef(fight.style).icon} {advStyleDef(fight.style).label}
           </span>
+          {fight.mates?.length ? (
+            // 👥 Gruppenkampf: jeder an seinem Flipper, gleichzeitig
+            <div className="w-full rounded-lg bg-white px-2 py-1 text-xs text-indigo-900">
+              👥 Parallel: <b>{run.hero?.name ?? "Held"}</b> an {fight.machineName ?? "?"}
+              {fight.mates.map((m) => (
+                <span key={m.heroId}>
+                  {" "}
+                  · <b>{m.name}</b> an {m.machineName ?? "?"}
+                </span>
+              ))}
+              <span className="text-neutral-500">
+                {" "}
+                – Gegner +{GROUP_ENEMY_PCT} % in der Gruppe ·{" "}
+                {(() => {
+                  const pl = placeById(map, fight.placeId);
+                  const foeNow = pl && !fight.pathEnemy ? enemiesOf(pl, w)[fight.enemyIndex] : null;
+                  const isBoss = !fight.pathEnemy && (pl?.type === "boss" || !!pl?.final || (foeNow?.bossPct ?? 0) > 0);
+                  return isBoss ? "👑 Boss: Team-Durchschnitt zählt" : "einer gewinnt reicht";
+                })()}{" "}
+                · wer verliert, verliert 1 eigenes ❤️
+              </span>
+            </div>
+          ) : null}
           {fight.challenge?.kind === "score" && fight.challenge.target ? (
             // 🎯 Score-Ziel groß und gut sichtbar (Nutzer 2026-11-29)
             <div className="w-full rounded-lg border-2 border-fuchsia-300 bg-white px-3 py-2">

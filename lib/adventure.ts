@@ -343,6 +343,9 @@ export type AdvWorld = {
   party: AdvPartyMember[];
 };
 
+/** 👥 Kampf eines Mitspielers (eigenes Match im selben Kampf) */
+export type AdvFightMate = { heroId: string; name: string; profileId: string; matchId: string; machineName: string | null };
+
 /** 👥 Mitspieler in der Gruppe (Herzen je Held) */
 export type AdvPartyMember = { heroId: string; name: string; hearts: number; maxHearts: number };
 
@@ -377,6 +380,8 @@ export type AdvFight = {
   botPlayerIds?: string[];
   /** 🏰 Kampf in diesem Raum der Ortskarte */
   roomId?: string | null;
+  /** 👥 Gruppe (Schritt 13b): Matches der Mitspieler – parallel an eigenen Flippern gegen dieselben Gegner */
+  mates?: AdvFightMate[];
   /** 🎸 Herausforderung: Art, Score-Ziel, Einsatz */
   challenge?: {
     placeId: string;
@@ -409,6 +414,10 @@ export type AdvCalc = {
   bossPct?: number;
   /** ⏱️ Time-Attack: Zeit gegen Limit */
   time?: { timeMs: number | null; baseLimitSec: number; limitSec: number; task: string } | null;
+  /** 👥 Gruppenkampf: Ergebnis je Held (Anführer zuerst), Gruppen-Zuschlag der Gegner, Wertung */
+  group?: { name: string; heroScore: number; heroAdj: number; enemyScore: number; enemyAdj: number; won: boolean }[] | null;
+  groupPct?: number;
+  teamMode?: "any" | "avg";
   /** 🎯 Score-Ziel (Herausforderung): "Gegner" ist hier das Ziel – Erklärung, wie es entstanden ist */
   target?: { avg: number | null; pct: number | null } | null;
   won: boolean;
@@ -1284,6 +1293,91 @@ export function resolveFight(
     }
   }
   return res;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 👥 Gruppenkampf (Schritt 13b, Nutzer 2026-11-29): jeder Held spielt parallel an seinem Flipper gegen dieselben Gegner.
+// - normale Gegner: einer gewinnt reicht → Gegner besiegt, alle bekommen Gold/Erfahrung
+// - Bosse (Boss-Ort, Endboss, Boss-Zuschlag): Team-Durchschnitt (angepasster Score in % vom Gegner) ≥ 100 %
+// - jeder Held, der selbst verliert, verliert 1 eigenes ❤️; fällt einer auf 0 → Game Over für alle
+// - Gegner bekommen in der Gruppe +GROUP_ENEMY_PCT % (zusätzlich, außerhalb der 30-%-Grenze)
+
+export const GROUP_ENEMY_PCT = 10;
+
+export type GroupHeroResult = { heroId: string | null; name: string; heroScore: number | null; enemyScore: number | null };
+
+export function resolveGroupFight(
+  map: AdvMapData,
+  st: AdvState,
+  results: GroupHeroResult[],
+  now = new Date(),
+  rnd: () => number = Math.random
+): { ok: true; state: AdvState; xp: number; finishedNow: boolean } | { ok: false; error: string } {
+  const f = st.fight;
+  if (!f) return { ok: false, error: "Kein laufender Kampf." };
+  if (results.some((r) => r.heroScore == null || r.enemyScore == null)) return { ok: false, error: "Der Kampf hat noch kein Ergebnis." };
+  const place = placeById(map, f.placeId);
+  const foe = f.pathEnemy ?? (place ? enemiesOf(place, st.world)[f.enemyIndex] ?? null : null);
+  const mods = fightMods(st.world, f.potions ?? [], f.spell ?? null, !!f.spellBlocked, f.spellsCast ?? [], st.heroSkills ?? [], foe, !!place?.final && !f.pathEnemy);
+  const rows = results.map((r) => {
+    const heroAdj = (r.heroScore as number) * (1 + mods.heroPct / 100);
+    const enemyAdj = (r.enemyScore as number) * (1 + mods.enemyPct / 100) * (1 + mods.bossPct / 100) * (1 + GROUP_ENEMY_PCT / 100);
+    return { ...r, heroScore: r.heroScore as number, enemyScore: r.enemyScore as number, heroAdj, enemyAdj, won: heroAdj > enemyAdj };
+  });
+  const boss = !f.pathEnemy && (place?.type === "boss" || !!place?.final || (foe?.bossPct ?? 0) > 0);
+  const avgRatio = rows.reduce((t, r) => t + (r.enemyAdj > 0 ? r.heroAdj / r.enemyAdj : 1), 0) / rows.length;
+  const teamWon = boss ? avgRatio >= 1 : rows.some((r) => r.won);
+
+  // Ort/Gegner/Gold/Beute wie bisher – mit dem Team-Ergebnis (ohne Scores → zählt "won")
+  const base = resolveFight(map, st, { won: teamWon, heroScore: null, enemyScore: null }, now, rnd);
+  if (!base.ok) return base;
+  let next = base.state;
+  const notes: string[] = [`👥 Gruppe: Gegner +${GROUP_ENEMY_PCT} %`, boss ? `👑 Boss: Team-Ø ${Math.round(avgRatio * 100)} % (ab 100 % besiegt)` : "einer gewinnt reicht"];
+  const calc: AdvCalc = {
+    enemyName: f.enemyName,
+    heroScore: rows[0].heroScore,
+    heroPct: mods.heroPct,
+    heroAdj: rows[0].heroAdj,
+    heroParts: mods.hero,
+    enemyScore: rows[0].enemyScore,
+    enemyPct: mods.enemyPct,
+    enemyAdj: rows[0].enemyAdj,
+    enemyParts: mods.enemy,
+    bossPct: mods.bossPct,
+    group: rows.map((r) => ({ name: r.name, heroScore: r.heroScore, heroAdj: r.heroAdj, enemyScore: r.enemyScore, enemyAdj: r.enemyAdj, won: r.won })),
+    groupPct: GROUP_ENEMY_PCT,
+    teamMode: boss ? "avg" : "any",
+    won: teamWon,
+    notes,
+  };
+  const newLogs = next.log.slice(Math.max(0, next.log.length - 6));
+  const gameOverAlready = newLogs.some((l) => l.text.startsWith("Game Over") && !st.log.includes(l));
+  if (!gameOverAlready) {
+    const world = cloneWorld(next.world);
+    const lead = rows[0];
+    // Anführer: das Team-Ergebnis wurde oben verbucht – jetzt sein eigenes Ergebnis
+    if (teamWon && !lead.won) world.hearts -= 1;
+    if (!teamWon && lead.won) world.hearts = Math.min(world.maxHearts, world.hearts + 1);
+    const parts: string[] = [];
+    const fmt = (n: number) => Math.round(n).toLocaleString("de-DE");
+    for (const r of rows) {
+      if (r.heroId) {
+        const m = world.party.find((x) => x.heroId === r.heroId);
+        if (m && !r.won) m.hearts -= 1;
+        parts.push(`${r.name} ${fmt(r.heroScore)} ${r.won ? "✅" : `❌ (noch ${m ? Math.max(0, m.hearts) : "?"} ❤️)`}`);
+      } else parts.push(`${r.name} ${fmt(r.heroScore)} ${r.won ? "✅" : `❌ (noch ${Math.max(0, world.hearts)} ❤️)`}`);
+    }
+    next = withLog({ ...next, world }, "👥", `Gruppenkampf: ${parts.join(" · ")}`, now);
+    const down = [...(world.hearts <= 0 ? [rows[0].name] : []), ...world.party.filter((m) => m.hearts <= 0).map((m) => m.name)];
+    if (down.length) {
+      // 💀 einer hat keine Herzen mehr → Game Over für alle (zurück zum Speicherpunkt, alle Herzen voll)
+      const back = { ...fullHearts(cloneWorld(next.saved)), travel: null, insideAt: null };
+      const savePlace = placeById(map, back.place);
+      next = withLog({ ...next, world: back, saved: cloneWorld(back) }, "💀", `Game Over gegen ${f.enemyName}. Zurück in ${savePlace?.name ?? "?"}.`, now);
+      notes.push(`💀 ${down.join(" & ")} ohne Herzen – Game Over für alle`);
+    }
+  }
+  return { ok: true, state: { ...next, lastCalc: calc, lastFightLost: !teamWon }, xp: teamWon ? base.xp : 0, finishedNow: base.finishedNow };
 }
 
 /** ⏱️ Time-Attack-Rechnung (Limit steht schon mit Boni in fight.task.limitSec) */
