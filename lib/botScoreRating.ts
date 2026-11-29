@@ -69,6 +69,9 @@ const TIERS: { tier: BotTier; min: number; emoji: string; label: string }[] = [
   { tier: "bad", min: -1, emoji: "😖", label: "rabenschwarzer Tag" },
 ];
 
+/** so viel Prozent muss ein Score mindestens vom typischen abweichen, um als gut/schwach zu gelten (Nutzer 2026-11-29) */
+export const MIN_DIFF_PCT = 5;
+
 /** Einstufung; null, wenn der Rechenzettel keinen Bereich hat */
 export function rateBotScore(
   calc: { ok?: boolean; range?: { low: number; high: number } | null; settings?: { outlierChance?: number; outlierMax?: number } | null } | null | undefined,
@@ -84,7 +87,12 @@ export function rateBotScore(
   if (!Number.isFinite(shape.low) || !Number.isFinite(shape.high) || shape.high <= 0) return null;
   const rank = Math.round(botRollCdf(score, shape) * 1000) / 10;
   const typical = Math.round(botRollQuantile(0.5, shape));
-  const t = TIERS.find((x) => rank >= x.min) ?? TIERS[TIERS.length - 1];
+  let t = TIERS.find((x) => rank >= x.min) ?? TIERS[TIERS.length - 1];
+  // 📏 Mindestabstand: sehr gleichmäßige Bots (Champion, Pro) haben eine enge Spanne – 1 % unter typisch wäre
+  // dort schon "schwach". Gut/schlecht erst ab MIN_DIFF_PCT Abstand zum typischen Score, sonst "typisch".
+  const rel = typical > 0 ? (score / typical - 1) * 100 : 0;
+  if ((t.tier === "weak" || t.tier === "bad") && rel > -MIN_DIFF_PCT) t = TIERS.find((x) => x.tier === "typical")!;
+  if ((t.tier === "good" || t.tier === "top") && rel < MIN_DIFF_PCT) t = TIERS.find((x) => x.tier === "typical")!;
   return {
     tier: t.tier,
     emoji: t.emoji,

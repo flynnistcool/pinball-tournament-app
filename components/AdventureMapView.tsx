@@ -8,7 +8,7 @@
 // walkStop: unterwegs anhalten (z. B. Weg-Ereignis "Räuber" – kommt mit Schritt 10), kurz stehen, dann weiter.
 
 import { useEffect, useRef, useState } from "react";
-import { MAP_H, MAP_W, canEnter, currentEnemy, enemiesOf, neighbors, visibility, type AdvMapData, type AdvWorld } from "@/lib/adventure";
+import { MAP_H, MAP_W, canEnter, currentEnemy, enemiesOf, hasPortal, neighbors, visibility, type AdvMapData, type AdvWorld } from "@/lib/adventure";
 import { EVENT_INFO } from "@/lib/adventureEvents";
 
 const DANGER_COLOR = { safe: "#6ee7b7", normal: "#c8b98a", danger: "#f87171" } as const;
@@ -298,6 +298,12 @@ export default function AdventureMapView({
               {cleared ? (
                 <text x={22} y={-20} fontSize={18}>
                   ✅
+                </text>
+              ) : null}
+              {/* 🌀 Heimweh-Portal (weit weg von zu Hause) */}
+              {!fog && !edit && hasPortal(map, p.id) ? (
+                <text x={-42} y={-20} fontSize={18}>
+                  🌀
                 </text>
               ) : null}
               {here ? (

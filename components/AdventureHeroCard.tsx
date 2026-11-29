@@ -24,6 +24,7 @@ export default function AdventureHeroCard({
   world,
   skills = [],
   foe = null,
+  finalBoss = false,
   disabled,
   fightRunning,
   onAction,
@@ -33,6 +34,8 @@ export default function AdventureHeroCard({
   skills?: string[];
   /** Gegner am aktuellen Ort (für Element/Boss in der Vorschau) */
   foe?: import("@/lib/adventure").AdvEnemy | null;
+  /** Gegner am aktuellen Ort ist der Endboss der Karte (🌟 Herz des Flippers) */
+  finalBoss?: boolean;
   disabled?: boolean;
   fightRunning?: boolean;
   onAction: (action: "drink" | "prep" | "cast" | "light", key: string) => void;
@@ -40,7 +43,7 @@ export default function AdventureHeroCard({
   const slots: AdvGearSlot[] = ["weapon", "armor", "amulet"];
   const ward = gearDef(world.equip.amulet)?.effect === "ward";
   const spell = world.encounter?.spell ?? null;
-  const mods = fightMods(world, world.prep, spell, !!spell && ward, world.castPrep, skills, foe);
+  const mods = fightMods(world, world.prep, spell, !!spell && ward, world.castPrep, skills, foe, finalBoss);
   const spellKeys = Object.keys(world.spells);
   const sp = spellDef(spell);
   // Tränke zählen (mehrere gleiche möglich)
@@ -189,7 +192,13 @@ export default function AdventureHeroCard({
         {mods.enemy.length ? ` (${mods.enemy.map((x) => `${x.label} ${pctTxt(x.pct)}`).join(", ")})` : ""}
         {mods.bossPct ? ` · 👑 Boss-Zuschlag +${mods.bossPct} % (zusätzlich)` : ""}
         {sp ? (ward ? ` · 🧿 Bannring wehrt ${sp.icon} ${sp.name} ab` : ` · 🔮 ${sp.icon} ${sp.name}: ${sp.hint}`) : ""}
-        <span className="text-indigo-700/70"> · Grenze je Seite ±{ADV_BONUS_CAP} % · Statistik zählt den echten Score</span>
+        <span className="text-indigo-700/70">
+          {" · "}
+          {mods.heroCap > ADV_BONUS_CAP
+            ? `Grenze: du bis +${mods.heroCap} % (🌟 Herz des Flippers), Gegner ±${ADV_BONUS_CAP} %`
+            : `Grenze je Seite ±${ADV_BONUS_CAP} %`}
+          {" · Statistik zählt den echten Score"}
+        </span>
       </div>
     </div>
   );

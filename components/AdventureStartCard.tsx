@@ -4,7 +4,7 @@
 // Karte, Spielweise und Location wählen. Legt über /api/adventure/start ein Abenteuer-Turnier an (oder gibt das
 // laufende zurück) und öffnet es (onStarted).
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { heroTitle, levelForXp, MAX_LEVEL, xpForLevel } from "@/lib/adventure";
 import { DIFFICULTIES, type AdvDifficulty } from "@/lib/adventureEvents";
 
@@ -34,6 +34,33 @@ export default function AdventureStartCard({
   onStarted: (code: string) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  // ⬇️ beim Aufklappen und immer wenn darin weiter etwas aufklappt (Block wird höher):
+  // ist die Seite nicht ganz unten, sanft nach ganz unten scrollen, damit man alles sieht.
+  useEffect(() => {
+    if (!open) return;
+    const el = boxRef.current;
+    if (!el) return;
+    let lastH = 0;
+    let t: number | undefined;
+    const toBottom = () => {
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      if (max - window.scrollY > 4) window.scrollTo({ top: max, behavior: "smooth" });
+    };
+    const ro = new ResizeObserver(() => {
+      const h = el.getBoundingClientRect().height;
+      const grew = h > lastH + 2;
+      lastH = h;
+      if (!grew) return;
+      window.clearTimeout(t);
+      t = window.setTimeout(toBottom, 120); // kurz warten, bis das Aufklappen fertig ist
+    });
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      window.clearTimeout(t);
+    };
+  }, [open]);
   const [profiles, setProfiles] = useState<Prof[]>([]);
   const [profileId, setProfileId] = useState("");
   const [hero, setHero] = useState<Hero | null>(null);
@@ -133,7 +160,7 @@ export default function AdventureStartCard({
   const next = level >= MAX_LEVEL ? null : xpForLevel(level + 1);
 
   return (
-    <div className="rounded-2xl border border-indigo-200 bg-white shadow-sm">
+    <div ref={boxRef} className="mt-6 rounded-2xl border border-indigo-200 bg-gradient-to-br from-indigo-50 via-white to-white shadow-sm">
       <button type="button" onClick={() => setOpen((v) => !v)} className="flex w-full items-center gap-3 px-4 py-3 text-left">
         <span className="text-2xl">🗺️</span>
         <span className="min-w-0 flex-1">

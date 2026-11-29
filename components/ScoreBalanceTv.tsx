@@ -29,7 +29,7 @@ function pctTxt(p: number) {
   return `${p > 0 ? "+" : ""}${p} %`;
 }
 
-function Bar({ label, value, max, cls, strong }: { label: string; value: number | null; max: number; cls: string; strong?: boolean }) {
+function Bar({ label, value, max, cls, strong, approx }: { label: string; value: number | null; max: number; cls: string; strong?: boolean; approx?: boolean }) {
   const pct = value != null && max > 0 ? Math.max(2, Math.round((value / max) * 100)) : 0;
   return (
     <div className="grid grid-cols-[3.6rem_minmax(0,1fr)_6.5rem] items-center gap-2 text-sm">
@@ -38,7 +38,7 @@ function Bar({ label, value, max, cls, strong }: { label: string; value: number 
         {value != null ? <div className={"h-2.5 rounded-full " + cls} style={{ width: `${pct}%` }} /> : null}
       </div>
       <span className={"text-right tabular-nums " + (strong ? "font-bold text-white" : "text-white/60")}>
-        {value != null ? fmt.format(value) : "–"}
+        {value != null ? (approx ? "≈ " : "") + fmt.format(value) : "–"}
       </span>
     </div>
   );
@@ -75,8 +75,8 @@ function MatchBlock({ r }: { r: BalanceRow }) {
           <div className="text-sm text-white/40">🆕 noch kein Vergleichswert</div>
         ) : (
           <>
-            <Bar label="Ø" value={r.avg} max={max} cls="bg-white/40" />
-            <Bar label="Best" value={r.best} max={max} cls="bg-indigo-400" />
+            <Bar label="Ø" value={r.avg} max={max} cls="bg-white/40" approx={r.avgConverted} />
+            <Bar label="Best" value={r.best} max={max} cls="bg-indigo-400" approx={r.bestConverted} />
           </>
         )}
       </div>
@@ -140,6 +140,7 @@ export default function ScoreBalanceTv({ code, data }: { code: string; data: TvD
             match_players: data.match_players ?? [],
             personal: ref.personal,
             personalAvg: ref.personalAvg,
+            personalBest: ref.personalBest, // ⏱️ Bestwert nach Spielzeit (≈ = umgerechnet)
           })
         : [],
     [ref, data]

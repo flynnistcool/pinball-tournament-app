@@ -4,6 +4,7 @@
 // animiert von Raum zu Raum. Darunter: Infos zum angetippten Raum + Aktionen (hineingehen, kämpfen, verlassen).
 
 import { useState } from "react";
+import FloatingWindow from "@/components/FloatingWindow";
 import {
   ADV_BOT_KINDS,
   ROOM_COLS,
@@ -165,7 +166,10 @@ export default function AdventureRooms({
       </div>
       <RoomMap rooms={rooms} progress={prog} selectedId={selRoom?.id ?? null} onSelect={setSel} />
 
-      <div className="space-y-2 rounded-xl border bg-white p-3">
+      {/* 📍 Raum-Info: breiter Bildschirm → schwebendes Fenster (gleiche Stelle wie die Ortsinfo auf der Karte) */}
+      {(() => {
+        const roomInfo = (
+          <>
         {!selRoom ? null : selVis === "fog" ? (
           <div className="text-lg font-bold">❔ Unbekannter Raum</div>
         ) : (
@@ -268,7 +272,20 @@ export default function AdventureRooms({
         ) : null}
         {guard ? <div className="text-xs font-semibold text-red-700">🚧 {enemy?.enemy.name} versperrt den Weg – erst besiegen oder zurückgehen.</div> : null}
         {place.noRetreat && !world.cleared.includes(place.id) ? <div className="text-[11px] text-red-700">🚪 Kein Rückzug – raus erst nach dem Boss-Raum.</div> : null}
-      </div>
+          </>
+        );
+        const winTitle = !selRoom ? `🏰 ${place.name}` : selVis === "fog" ? "❔ Unbekannter Raum" : `${selRoom.icon} ${selRoom.name}`;
+        return (
+          <FloatingWindow
+            storageKey="pb_advPlaceWin"
+            title={winTitle}
+            restoreLabel="📍 Raum"
+            fallback={<div className="space-y-2 rounded-xl border bg-white p-3">{roomInfo}</div>}
+          >
+            <div className="space-y-2">{roomInfo}</div>
+          </FloatingWindow>
+        );
+      })()}
     </div>
   );
 }

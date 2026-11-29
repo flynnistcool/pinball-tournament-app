@@ -9,6 +9,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { fetchAllIn } from "@/lib/supabaseChunks";
 import { loadMachineRecords } from "@/lib/feedContextServer";
+import { playMinutesOf } from "@/lib/playMinutes";
 import { computeScoreBalance, type BalanceRow, type BalanceSummary } from "@/lib/scoreBalance";
 
 export const dynamic = "force-dynamic";
@@ -25,6 +26,7 @@ type Tournament = {
   format: string | null;
   location_id: string | null;
   created_at: string | null;
+  play_minutes?: number | null;
 };
 type Mp = { match_id: string; player_id: string; score: number | string | null; stats_ignored?: boolean | null };
 type Match = { id: string; round_id: string; machine_id: string | null; tournament_id?: string | null };
@@ -33,6 +35,9 @@ export type ScoreBalanceGroup = {
   tournamentId: string;
   tournamentName: string | null;
   createdAt: string | null;
+  /** Modus + ⏱️ Spielzeit (Round the Pinball) – für die Überschrift je Turnier */
+  format?: string | null;
+  playMinutes?: number | null;
   rows: BalanceRow[];
 };
 
@@ -55,7 +60,7 @@ export async function GET(req: Request) {
     // 2) Turniere (nur mit Location, ohne Timeplay/DYP)
     const tRes = await fetchAllIn<Tournament>(
       players.map((p) => String(p.tournament_id ?? "")),
-      (chunk) => sb.from("tournaments").select("id, name, code, format, location_id, created_at").in("id", chunk).order("id")
+      (chunk) => sb.from("tournaments").select("id, name, code, format, location_id, created_at, play_minutes").in("id", chunk).order("id")
     );
     if (tRes.error) return fail(`Turniere laden fehlgeschlagen: ${tRes.error.message}`, 500);
     const tById = new Map(
@@ -143,8 +148,16 @@ export async function GET(req: Request) {
         match_players: items.map((x) => ({ match_id: String(x.r.match_id), player_id: playerId, score: x.r.score })),
         personal: refs.personal ?? {},
         personalAvg: refs.personalAvg ?? {},
+        personalBest: refs.personalBest ?? {}, // ⏱️ Bestwert nach Spielzeit (≈ = umgerechnet)
       });
-      if (bal.rows.length) groups.push({ tournamentId: tId, tournamentName: t.name ?? null, createdAt: t.created_at ?? null, rows: bal.rows });
+      if (bal.rows.length) groups.push({
+          tournamentId: tId,
+          tournamentName: t.name ?? null,
+          createdAt: t.created_at ?? null,
+          format: t.format ?? null,
+          playMinutes: playMinutesOf(t.format, t.play_minutes ?? null),
+          rows: bal.rows,
+        });
     }
 
     // 7) Zusammenfassung über alle Zeilen (wie im Turnier)

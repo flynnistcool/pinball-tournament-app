@@ -81,6 +81,8 @@ import ArcadeTower, { arcadeViewOf as pbArcadeViewOf } from "@/components/Arcade
 import ArcadeStartCard from "@/components/ArcadeStartCard";
 import AdventureStartCard from "@/components/AdventureStartCard";
 import AdventurePanel from "@/components/AdventurePanel";
+import { ADVENTURE_FEED_KINDS } from "@/lib/adventureFeed";
+import AdventureSwitchVeil, { finishAdventureSwitch, startAdventureSwitch } from "@/components/AdventureSwitchVeil";
 import ArcadeLeaderboard from "@/components/ArcadeLeaderboard";
 import ArcadeOverlay, { ArcadeBar, type ArcadeMoment } from "@/components/ArcadeOverlay";
 import { arcadeModeDef as pbArcadeModeDef } from "@/lib/arcade";
@@ -1889,7 +1891,7 @@ function toggleOpen(profileId: string) {
 function LeaderboardsTab({ isAdmin }: { isAdmin: boolean }) {
   const myProfileId = useMyProfileId(); // ⭐ eigene Zeile hervorheben
   const [subTab, setSubTab] = useState<
-    "elo" | "tournaments" | "matches" | "highscores"
+    "elo" | "tournaments" | "matches" | "highscores" | "arcade"
   >("elo");
 
   // --- Elo ---
@@ -2970,6 +2972,19 @@ async function loadMatchHistory() {
               }
             >
               Highscores
+            </button>
+            {/* 🕹️ Arcade-Rangliste & Hall of Fame (früher im Reiter "Erstellen") */}
+            <button
+              type="button"
+              onClick={() => setSubTab("arcade")}
+              className={
+                "rounded-full px-3 py-1 border text-xs font-medium " +
+                (subTab === "arcade"
+                  ? "bg-neutral-900 text-white border-neutral-900"
+                  : "bg-white text-neutral-700 border-neutral-200 hover:bg-neutral-50")
+              }
+            >
+              Arcade
             </button>
           </div>
         </div>
@@ -4304,6 +4319,9 @@ return (
     )}
   </div>
 )}
+
+        {/* ---------------- 🕹️ Arcade ---------------- */}
+        {subTab === "arcade" ? <ArcadeLeaderboard /> : null}
 
       </CardBody>
     </Card>
@@ -6616,6 +6634,9 @@ function RoundMatchesCard({
   // Finished-Runden können optional manuell aufgeklappt werden.
   const [openFinishedRoundIds, setOpenFinishedRoundIds] = useState<Set<string>>(() => new Set());
   const lastRoundCountRef = useRef<number>(0);
+  // 🗺️ zuletzt gesehene neueste Runde – im Abenteuer kommt nur die letzte Runde an (Anzahl bleibt 1),
+  // eine neue Kampf-Runde erkennt man dann nur an der neuen ID
+  const lastNewestRoundIdRef = useRef<string | null>(null);
   const elimSpeechUnlockedRef = useRef(false);
 
   const roundsPerCycle = useMemo(() => calcRoundsPerCycle(tournament, playersCount), [
@@ -6840,20 +6861,23 @@ const prevRoundStatusRef = useRef<Record<string, string | undefined>>({});
      //alert(`count=${count}`);
     if (!rounds || count === 0) {
       lastRoundCountRef.current = 0;
+      lastNewestRoundIdRef.current = null;
       return;
     }
- //alert(`count > lastRoundCountRef.current=${lastRoundCountRef.current}`);
-    if (count > lastRoundCountRef.current) {
-      const sorted = rounds
-        .slice()
-        .sort((a: any, b: any) => (a.number ?? 0) - (b.number ?? 0));
-      const newest = sorted[sorted.length - 1];
-      if (newest?.id) {
-        setOpenRoundId(newest.id);
-      }
+    const sorted = rounds
+      .slice()
+      .sort((a: any, b: any) => (a.number ?? 0) - (b.number ?? 0));
+    const newest = sorted[sorted.length - 1];
+    // neue Runde dazugekommen: mehr Runden ODER (gleich viele, aber eine andere neueste – Abenteuer zeigt nur die letzte)
+    const isNew =
+      count > lastRoundCountRef.current ||
+      (count === lastRoundCountRef.current && !!newest?.id && lastNewestRoundIdRef.current != null && newest.id !== lastNewestRoundIdRef.current);
+    if (isNew && newest?.id) {
+      setOpenRoundId(newest.id);
     }
 
     lastRoundCountRef.current = count;
+    lastNewestRoundIdRef.current = newest?.id ?? null;
   }, [rounds]);
 
   useEffect(() => {
@@ -10820,7 +10844,18 @@ if (joined)
 
         <CardBody>
           {/* ✅ Hier ist jetzt dein Turnier-UI */}
-          <Dashboard key={joined.code} code={joined.code} name={joined.name} isAdmin={isAdmin} onOpenCode={(c) => joinTournament(c)} />
+          {/* 🗺️ Abenteuer: Wechsel ins Turnier einer anderen Spielweise weich überblenden (components/AdventureSwitchVeil.tsx) */}
+          <AdventureSwitchVeil />
+          <Dashboard
+            key={joined.code}
+            code={joined.code}
+            name={joined.name}
+            isAdmin={isAdmin}
+            onOpenCode={(c) => {
+              startAdventureSwitch();
+              joinTournament(c).catch(() => finishAdventureSwitch());
+            }}
+          />
         </CardBody>
       </Card>
       {/* 🎤 Avatar overlay while speech is playing */}
@@ -11084,7 +11119,6 @@ if (joined)
                 defaultLocationId={locationId || null}
                 onStarted={(c) => joinTournament(c)}
               />
-              <ArcadeLeaderboard />
               {/* 🗺️ Abenteuer */}
               <AdventureStartCard
                 locations={locations}
@@ -11361,6 +11395,8 @@ function RefreshBadge({
 
 
 function Dashboard({ code, name, isAdmin, onOpenCode }: { code: string; name: string; isAdmin: boolean; onOpenCode?: (code: string) => void }) {
+  // 🗺️ Kartenname (von AdventurePanel gemeldet) → Überschrift des schwebenden Live-Tickers
+  const [advMapName, setAdvMapName] = useState<string | null>(null);
   // Bottom menu: hidden when idle, shows on scroll, hides again after a short pause.
   const [showBottomBar, setShowBottomBar] = useState(false);
   const bottomBarHideTimerRef = useRef<any>(null);
@@ -14453,6 +14489,13 @@ if (rotEndTimeoutRef.current != null) {
   const pbArcade = pbArcadeViewOf(data);
   // 🗺️ Abenteuer: Kämpfe startet man auf der Karte (AdventurePanel), nicht über "Neue Runde"
   const pbAdventure = !!data?.tournament?.adventure_run_id;
+  // 🗺️ Abenteuer (aufgeräumt): im Match-Bereich nur der aktuelle bzw. letzte Kampf = letzte Runde dieses Turniers
+  const advLastRound = pbAdventure
+    ? [...(rounds ?? [])].sort((a: any, b: any) => Number(b?.number ?? 0) - Number(a?.number ?? 0))[0] ?? null
+    : null;
+  const advMatches = advLastRound ? (matches ?? []).filter((m: any) => String(m.round_id) === String(advLastRound.id)) : [];
+  const advMatchIds = new Set(advMatches.map((m: any) => String(m.id)));
+  const advMatchPlayers = advLastRound ? (matchPlayers ?? []).filter((x: any) => advMatchIds.has(String(x.match_id))) : [];
   const pbArcadeDef = pbArcadeModeDef(data?.tournament?.arcade_mode);
   const arcadeRoundMsgsOn = useBadgeOn("arcade:roundMessages"); // 🕹️ Runden-Meldungen im Arcade (Standard aus)
   // 🎬 Overlay: READY? / STAGE CLEAR! / TRY AGAIN / CONGRATULATIONS! / GAME OVER (bzw. 🗼 Turm von Hand)
@@ -14985,12 +15028,13 @@ const tasksById = useMemo(() => {
       ) : null}
       {/* 🏆 Highscore-Jubel wie am TV – hier ohne Ton, Antippen schließt */}
       {/* 📣 Live-Ticker als schwebendes, verschiebbares Fenster (zum Ausprobieren; alter Ticker rechts bleibt) */}
-      <FloatingTicker code={code} canHide={isAdmin} />
+      <FloatingTicker code={code} canHide={isAdmin} title={pbAdventure && advMapName ? `🗺️ ${advMapName}` : undefined} />
       {/* 🪧 Karten für Ticker-Meldungen ohne eigene Einblendung (z. B. Finalspiel im Superfinale) */}
       <FeedPopups code={code} variant="admin" />
       {/* 🎲 Runde generiert / ✅ Runde abgeschlossen + Rückblick (alle Formate außer Round the Pinball) */}
       {/* 🕹️ im Arcade-Lauf nur, wenn "Runden-Meldungen im Arcade" eingeschaltet ist (Standard: aus) */}
-      {!isRotationFormat && (!pbArcade || arcadeRoundMsgsOn) ? (
+      {/* 🗺️ Abenteuer: keine Runden-Einblendung (Runde generiert/abgeschlossen, Führung …) */}
+      {!isRotationFormat && !pbAdventure && (!pbArcade || arcadeRoundMsgsOn) ? (
         <RoundSplash data={data} variant="admin" onFeed={isAdmin ? (items) => postFeedItems(code, items) : undefined} />
       ) : null}
       {/* 📰 Turnier-Shortnews: Match-Ergebnis in den Ticker (Round the Pinball: je Durchgang in RotationTurnSplash) */}
@@ -15023,6 +15067,7 @@ const tasksById = useMemo(() => {
         dismissOnTap
         device="admin"
         onEvents={isAdmin ? (items) => postFeedItems(code, items) : undefined}
+        onlyKinds={pbAdventure ? ADVENTURE_FEED_KINDS : undefined} // 🗺️ Abenteuer: nur Highscores
         // Elo genau wie im Leaderboard daneben: Turnierbeginn (tournament_ratings) → jetzt (Profil)
         elo={Object.fromEntries(
           (data?.players ?? []).map((p: any) => {
@@ -15036,7 +15081,9 @@ const tasksById = useMemo(() => {
         )}
       />
       {/* 🥋 Flawless Victory am Turnierende (RtP: wenn alle Durchgänge fertig) */}
-      <FlawlessCelebration data={data} variant="admin" onFeed={isAdmin ? (items) => postFeedItems(code, items) : undefined} />
+      {!pbAdventure ? (
+        <FlawlessCelebration data={data} variant="admin" onFeed={isAdmin ? (items) => postFeedItems(code, items) : undefined} />
+      ) : null}
 
 
 
@@ -15292,6 +15339,8 @@ const tasksById = useMemo(() => {
 )}
 
 
+      {/* 🗺️ Abenteuer: kein Turnier-Kopf – die Abenteuer-Karte ist der Kopf; Löschen unter ⚙️ Verwaltung */}
+      {!pbAdventure ? (
       <Card>
         <CardHeader>
 {/* ===== TURNIER-HEADER START ===== */}
@@ -15616,6 +15665,7 @@ const tasksById = useMemo(() => {
           )}
         </CardBody>
       </Card>
+      ) : null}
 
       {/* 🗺️ Abenteuer: keine "Runde starten"-Karte – Kämpfe startet die Karte, Elo gibt es gegen Bots nicht */}
       {!pbAdventure ? (
@@ -15881,6 +15931,7 @@ const tasksById = useMemo(() => {
     onReload={reloadAll}
     disabled={locked}
     onOpenCode={onOpenCode}
+    onMapName={setAdvMapName}
     onJumpToMatches={() => matchesSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
   />
 ) : null}
@@ -15889,6 +15940,9 @@ const tasksById = useMemo(() => {
   <ArcadeTower data={data} profilesById={profilesById} onNext={arcadeNextStage} busy={busy || locked} />
 ) : null}
 
+{/* 🗺️ Abenteuer: Maschinen-/Spielerliste + Statistik ausgeblendet */}
+{!pbAdventure ? (
+<>
 <MachinesList
   machines={data?.machines ?? []}
   onToggle={toggleMachine}
@@ -15919,8 +15973,10 @@ const tasksById = useMemo(() => {
       />
       <div ref={tournamentLeaderboardRef} />
       <Stats code={code} tournamentName={tournamentName} />
+</>
+) : null}
 
-<div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,1fr)] items-stretch">
+<div className={"grid gap-4 items-stretch " + (pbAdventure && !isRotationFormat ? "" : "lg:grid-cols-[minmax(0,3fr)_minmax(0,1fr)]")}>
   {/* 🔹 LINKE SEITE */}
   <div className="lg:flex-[3] min-w-0">
     <div ref={matchesSectionRef} />
@@ -15934,11 +15990,16 @@ const tasksById = useMemo(() => {
         onTower={() => setArcadeMoment("tower")}
       />
     ) : null}
+    {pbAdventure && !advLastRound ? (
+      <div className="rounded-2xl border border-dashed bg-white p-4 text-center text-sm text-neutral-500">
+        ⚔️ Noch kein Kampf – starte ihn oben auf der Karte.
+      </div>
+    ) : (
     <RoundMatchesCard
       code={code}
-      rounds={rounds}
-      matches={matches}
-      matchPlayers={matchPlayers}
+      rounds={pbAdventure ? [advLastRound] : rounds}
+      matches={pbAdventure ? advMatches : matches}
+      matchPlayers={pbAdventure ? advMatchPlayers : matchPlayers}
       machinesInfoById={machinesInfoById}
       playersById={playersById}
       tasksById={tasksById}   // ✅ HINZUFÜGEN
@@ -15947,12 +16008,16 @@ const tasksById = useMemo(() => {
       tournament={(data as any)?.tournament}
       playersCount={(data as any)?.players?.length ?? null}
     />
+    )}
   </div>
 
-  {/* 🔹 RECHTE SEITE */}
+  {/* 🔹 RECHTE SEITE (Abenteuer: nur bei Round the Pinball – für den Timer) */}
+  {!pbAdventure || isRotationFormat ? (
   <div className="lg:flex-[1] min-w-0">
 <div className="rounded-2xl border bg-white p-3 h-full flex flex-col">
   <div className="sticky top-4">
+    {!pbAdventure ? (
+    <>
     <MiniLeaderboard
       code={code}
       rotation={isRotationFormat}
@@ -15981,6 +16046,8 @@ const tasksById = useMemo(() => {
       playersById={playersById}
       compact
     />
+    </>
+    ) : null}
     {/* 🎱 DYP: Kontrolle – wie oft war jeder an welchem Gerät */}
     {String((data as any)?.tournament?.format ?? "") === "dyp_round_robin" ? (
       <DypDeviceCounts
@@ -16006,7 +16073,7 @@ const tasksById = useMemo(() => {
     {/* 🔵 Durchgang X von Y (eine Vergabe der blauen Felder) */}
     {/* 🔵 kurze Einblendung bei neuem Durchgang / alle fertig */}
     {/* 🕹️ Arcade (RtP-Spielweise): keine Durchgangs-Anzeigen – nur der Timer */}
-    {!pbArcade ? (
+    {!pbArcade && !pbAdventure ? (
     <>
     <RotationTurnSplash
       progress={rotProgressNow}
@@ -16067,7 +16134,8 @@ const tasksById = useMemo(() => {
       onOpenSettings={() => setSoundOpen(true)}
       musicVol={soundSettings.musicVol}
       fixedMinutes={pbPlayMinutesOf(data?.tournament?.format, data?.tournament?.play_minutes)}
-      minutesLocked={(matchPlayers ?? []).some((x: any) => x?.score != null && x.score !== "")}
+      // 🗺️ Abenteuer: Spielzeit gibt der Ort/Weg vor (je Spielzeit ein eigenes Turnier) → nicht verstellbar
+      minutesLocked={pbAdventure || (matchPlayers ?? []).some((x: any) => x?.score != null && x.score !== "")}
       onMinutesChange={async (m) => {
         const res = await fetch("/api/tournaments/set-play-minutes", {
           method: "POST",
@@ -16135,9 +16203,34 @@ const tasksById = useMemo(() => {
   </div>
 </div>
   </div>
+  ) : null}
 </div>
 
+{/* ⚙️ Abenteuer: Verwaltung (zugeklappt) – Löschen + Turnier-Code */}
+{pbAdventure && isAdmin ? (
+  <details className="mt-6 rounded-2xl border bg-white px-4 py-3 text-sm">
+    <summary className="cursor-pointer select-none font-semibold text-neutral-700">⚙️ Verwaltung</summary>
+    <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+      <div className="text-xs text-neutral-500">
+        Turnier dieses Kampfs: <b className="font-mono">{code}</b> · {String(data?.tournament?.name ?? "")}
+        <br />
+        🗺️ Das Abenteuer endet automatisch, wenn das Kapitel geschafft ist – dann werden alle seine Turniere abgeschlossen.
+      </div>
+      <Button
+        variant="secondary"
+        onClick={deleteTournament}
+        disabled={busy}
+        className="!px-3 !py-2 !text-sm bg-red-50 text-red-700 hover:bg-red-100 disabled:opacity-50"
+      >
+        🗑️ Abenteuer löschen
+      </Button>
+    </div>
+  </details>
+) : null}
 
+
+      {/* 🗺️ Abenteuer: kein Super-Finale, keine Bilanz, keine Ranglisten */}
+      {!pbAdventure ? (
       <Card className="border-2 border-amber-300 shadow-sm mt-6">
         <CardHeader>
           <div className="flex items-center justify-between gap-2">
@@ -16324,9 +16417,10 @@ const tasksById = useMemo(() => {
           )}
         </CardBody>
       </Card>
+      ) : null}
 
 {/* 📈 Bilanz: Scores heute vs. eigener Ø/Bestwert (nicht Timeplay/DYP) */}
-{!["timeplay", "dyp_round_robin"].includes(String(data?.tournament?.format ?? "")) ? (
+{!pbAdventure && !["timeplay", "dyp_round_robin"].includes(String(data?.tournament?.format ?? "")) ? (
   <ScoreBalanceAdmin
     ref={balanceRef}
     code={code}
@@ -16338,6 +16432,8 @@ const tasksById = useMemo(() => {
 
 {/* --- Leaderboards unten --- */}
 <div className="mt-6 grid gap-4 lg:grid-cols-3">
+  {!pbAdventure ? (
+  <>
   {/* A) Turnierpunkte (dein Turnierleaderboard) – Reiter: Serie (Kategorie) | gleicher Turniername */}
   {(() => {
     const catName = String(tournament?.category ?? "").trim();
@@ -16563,7 +16659,11 @@ const tasksById = useMemo(() => {
     )}
   </CardBody>
 </Card>
+  </>
+  ) : null}
 
+{/* 🗺️ Abenteuer: keine untere Leiste (Neue Runde, Elo, Leaderboard …) */}
+{!pbAdventure ? (
 <div
   data-pb-bottombar=""
   className={`fixed bottom-0 left-1/2 -translate-x-1/2 z-50
@@ -16674,6 +16774,7 @@ const tasksById = useMemo(() => {
     </div>
   </div>
 </div>
+) : null}
 </div>
 </div>
   );

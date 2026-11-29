@@ -136,7 +136,8 @@ export default function BotPlayOverlay({
 
         {/* kleines Spielfeld: Kugel springt zwischen Bumpern */}
         <div className="relative mx-auto mt-4 h-28 w-56 overflow-hidden rounded-2xl bg-gradient-to-b from-indigo-950 to-neutral-900 ring-1 ring-white/10">
-          {phase === "play" ? (
+          {/* Spielfeld läuft weiter, solange die Zahl noch zählt – Smiley + Bewertung kommen genau beim Stehenbleiben */}
+          {phase !== "show" ? (
             <>
               {["left-6 top-4", "right-6 top-6", "left-24 top-10"].map((pos, i) => (
                 <span

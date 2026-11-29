@@ -161,6 +161,12 @@ const { data: matchPlayers, error: mpErr } = matchIds.length
       };
     }
   }
+  // 🗺️ Abenteuer? (Spalte evtl. nicht vorhanden → nein) – TV blendet dann Turnier-Momente aus
+  let adventure = false;
+  {
+    const { data: av, error: avErr } = await sb.from("tournaments").select("adventure_run_id").eq("id", t.id).maybeSingle();
+    adventure = !avErr && !!(av as { adventure_run_id?: string | null } | null)?.adventure_run_id;
+  }
   // 🔊 Sprache der Ansagen (TV-Timer) – Spalte evtl. nicht vorhanden → Englisch
   let speechLang: string = "en";
   if (t.format === "rotation") {
@@ -169,7 +175,7 @@ const { data: matchPlayers, error: mpErr } = matchIds.length
   }
 
   return NextResponse.json({
-    tournament: arcade ? { ...t, ...arcade } : t,
+    tournament: { ...t, ...(arcade ?? {}), ...(adventure ? { adventure: true } : {}) },
     final,
     rotation_timer: rotationTimer,
     speech_lang: speechLang,

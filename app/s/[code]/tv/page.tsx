@@ -36,6 +36,7 @@ import { DefenderBadge, LastWinnerBadge } from "@/components/TitleDefender";
 import { RivalryEventTv, useRivalryEvents } from "@/components/RivalryEvents";
 import LiveTicker from "@/components/LiveTicker";
 import RoundSplash from "@/components/RoundSplash";
+import { ADVENTURE_FEED_KINDS } from "@/lib/adventureFeed";
 import { DisplayDeviceProvider, useBadgeOn } from "@/components/DisplayDevice";
 import { notifSetting } from "@/lib/notifications";
 import { playSoundById } from "@/lib/playSound";
@@ -1381,7 +1382,7 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
       {/* 🔵 Round the Pinball: kurze Einblendung bei neuem Durchgang / alle fertig */}
       {isRotation && !tvArcade ? <RotationTurnSplash progress={rotProgress} variant="tv" detectStart data={data as any} /> : null}
       {/* 🎲 Runde generiert / ✅ Runde abgeschlossen + Rückblick (alle Formate außer Round the Pinball; im Arcade nur per Schalter) */}
-      {!isRotation && data && (!tvArcade || tvArcadeRoundMsgsOn) ? <RoundSplash data={data as any} variant="tv" soundOn={soundOn} /> : null}
+      {!isRotation && data && !(data as any)?.tournament?.adventure && (!tvArcade || tvArcadeRoundMsgsOn) ? <RoundSplash data={data as any} variant="tv" soundOn={soundOn} /> : null}
       {/* 🎬 Arcade-Overlay (STAGE CLEAR / TRY AGAIN …) – reine Anzeige, schließt von selbst */}
       {tvArcade && tvArcadeDef && tvArcadeMoment ? (
         <ArcadeOverlay
@@ -1395,7 +1396,7 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
         />
       ) : null}
       {/* 🥋 Flawless Victory am Turnierende (RtP: wenn alle Durchgänge fertig) */}
-      {data ? <FlawlessCelebration data={data as any} variant="tv" soundOn={soundOn} /> : null}
+      {data && !(data as any)?.tournament?.adventure ? <FlawlessCelebration data={data as any} variant="tv" soundOn={soundOn} /> : null}
       {/* 🪧 Karten für Ticker-Meldungen ohne eigene Einblendung (z. B. Finalspiel im Superfinale) */}
       {data ? <FeedPopups code={code} variant="tv" soundOn={soundOn} /> : null}
       {/* Platzhalter in skalierter Größe (für Zentrierung + Scrollen nur im Notfall) */}
@@ -1675,6 +1676,7 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
             code={code}
             data={data}
             soundOn={soundOn}
+            onlyKinds={(data as any)?.tournament?.adventure ? ADVENTURE_FEED_KINDS : undefined} // 🗺️ Abenteuer: nur Highscores
             onRecordSound={(kind, volume) => {
               const f = fanfareRef.current;
               if (!f) return;

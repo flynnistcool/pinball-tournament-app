@@ -199,6 +199,7 @@ import { Button, Card, CardBody, CardHeader, Input, Select } from "@/components/
 import { EloSparkline, WinrateSparkline } from "@/components/charts";
 import RivalsPanel from "@/components/RivalsPanel";
 import PlayerOverviewCard from "@/components/PlayerOverviewCard";
+import { MachineScoreLine, MachineScoreModeSelect } from "@/components/MachineScoreModes";
 import PlayerScoreBalanceCard from "@/components/PlayerScoreBalanceCard";
 import TournamentBalancePanel from "@/components/TournamentBalancePanel";
 import AchievementsPanel from "@/components/AchievementsPanel";
@@ -6082,6 +6083,8 @@ return (
 
                               {/* Vollständige Maschinenliste */}
                               <div className="pt-2 border-t border-neutral-100 mt-2"> {/*Scrollbar*/}
+                                  {/* 💪 Bestwert + Ø je Modus (Matchplay mit/ohne Extraball, RtP je Spielzeit) */}
+                                  <MachineScoreModeSelect profileId={String(p.id)} />
                                   <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
                                     {machineStatsSortedByWinrate.map((m, idx) => {
                                       const winRatePercent =
@@ -6140,6 +6143,7 @@ return (
                                                 ? `Ø-Platz ${avgPos}`
                                                 : "Ø-Platz –"}
                                             </div>
+                                            <MachineScoreLine profileId={String(p.id)} locationName={m.locationName ?? null} machineName={m.machineName ?? null} />
                                           </div>
                                         </div>
                                       );

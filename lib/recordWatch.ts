@@ -25,6 +25,9 @@ export type PriorRecords = {
   /** `${profileId}|${machineKey}` → Durchschnittsscore + Anzahl Spiele (gleiche Basis wie der Bestwert);
    *  converted = ⏱️ zu wenig Spiele mit gleicher Spielzeit → andere Zeiten umgerechnet */
   personalAvg?: Record<string, { avg: number; n: number; converted?: boolean }>;
+  /** 📈 Bilanz: Bestwert mit GLEICHER Spielzeit (ab 3 Spielen, wie der Ø); sonst aus allen Zeiten umgerechnet (converted) –
+   *  gleiche Basis wie personalAvg. (personal = echter Rekord, unabhängig von der Spielzeit – für Highscores) */
+  personalBest?: Record<string, { best: number; converted?: boolean }>;
   /** `${profileId}|${machineKey}` → alle bisherigen Scores (älteste zuerst) – für den Verlauf beim Aufklappen */
   personalHistory?: Record<string, PersonalHistoryEntry[]>;
   /** 🤖/🚫 Profile im laufenden Turnier, die keine Allzeit-/30-Tage-Rekorde halten dürfen (Bots, Platzhalter) */
@@ -82,6 +85,9 @@ export function buildPriorRecords(input: {
   const personalSumSame: Record<string, { sum: number; n: number }> = {};
   const AVG_SAME_TIME_MIN = 3;
   const personalHistory: Record<string, PersonalHistoryEntry[]> = {};
+  // 📈 Bilanz-Bestwert: gleiche Spielzeit (roh) bzw. alle Zeiten umgerechnet
+  const bestSame: Record<string, number> = {};
+  const bestConv: Record<string, number> = {};
 
   for (const mp of input.matchPlayers) {
     const score = toScore(mp.score);
@@ -126,7 +132,9 @@ export function buildPriorRecords(input: {
           const same = personalSumSame[pk] ?? (personalSumSame[pk] = { sum: 0, n: 0 });
           same.sum += score;
           same.n += 1;
+          if (!(pk in bestSame) || score > bestSame[pk]) bestSame[pk] = score;
         }
+        if (!(pk in bestConv) || score * f > bestConv[pk]) bestConv[pk] = score * f;
       }
       (personalHistory[pk] ?? (personalHistory[pk] = [])).push({ score, ...info });
       const prev = personalInfo[pk];
@@ -139,15 +147,21 @@ export function buildPriorRecords(input: {
     }
   }
   const personalAvg: Record<string, { avg: number; n: number; converted?: boolean }> = {};
+  const personalBest: Record<string, { best: number; converted?: boolean }> = {};
   for (const [pk, a] of Object.entries(personalSum)) {
     const same = personalSumSame[pk];
-    if (same && (same.n >= AVG_SAME_TIME_MIN || same.n === a.n)) personalAvg[pk] = { avg: Math.round(same.sum / same.n), n: same.n };
-    else personalAvg[pk] = { avg: Math.round(a.sum / a.n), n: a.n, converted: true };
+    if (same && (same.n >= AVG_SAME_TIME_MIN || same.n === a.n)) {
+      personalAvg[pk] = { avg: Math.round(same.sum / same.n), n: same.n };
+      personalBest[pk] = { best: bestSame[pk] };
+    } else {
+      personalAvg[pk] = { avg: Math.round(a.sum / a.n), n: a.n, converted: true };
+      personalBest[pk] = { best: Math.round(bestConv[pk]), converted: true };
+    }
   }
   for (const list of Object.values(personalHistory)) {
     list.sort((a, b) => String(a.at ?? "").localeCompare(String(b.at ?? "")));
   }
-  return { records, monthly, personal, personalInfo, personalAvg, personalHistory };
+  return { records, monthly, personal, personalInfo, personalAvg, personalBest, personalHistory };
 }
 
 /** Ein Score im laufenden Turnier (Match + Spieler). */

@@ -518,10 +518,14 @@ export const NOTIFICATIONS: readonly NotificationDef[] = [
   {
     id: "adventure",
     icon: "🗺️",
-    title: "Abenteuer: 📖 Erzähler",
+    title: "Abenteuer: 📖 Erzähler (+ Einblendungen)",
     when:
-      "Im Abenteuer erzählt der Ticker die ganze Geschichte – jeder Schritt, ausgeschmückt (Ankunft, Ereignisse unterwegs, Kämpfe, Siege, Niederlagen, 🗺️ neue Orte, ⭐ Stufenaufstieg, Herausforderungen, Aufträge …). Im Abenteuer erscheinen sonst nur Highscores, Score-Form und Bot-Sahnetage im Ticker.",
-    devices: { ticker: TICKER },
+      "Im Abenteuer erzählt der Ticker die ganze Geschichte – jeder Schritt, ausgeschmückt (Ankunft, Ereignisse unterwegs, Kämpfe, Siege, Niederlagen, 🗺️ neue Orte, ⭐ Stufenaufstieg, Herausforderungen, Aufträge …). Im Abenteuer erscheinen sonst nur Highscores, Score-Form und Bot-Sahnetage im Ticker. Einblendung: groß in der Mitte (Abenteuer beginnt, Kapitel geschafft, Game Over, Stufenaufstieg, Boss besiegt), klein unten links (Sieg/Niederlage, neuer Ort, Ereignis unterwegs, Herausforderung, Auftrag); Rasten, Einkaufen usw. nur im Ticker.",
+    devices: {
+      ticker: TICKER,
+      tv: { where: "Pergament-Karte: groß Mitte / klein unten links", seconds: 5, sound: SILENT },
+      admin: { where: "Pergament-Karte: groß Mitte / klein unten links", seconds: 5, sound: SILENT, note: "Antippen schließt" },
+    },
   },
   {
     id: "timer",

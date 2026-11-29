@@ -10,7 +10,8 @@ const REFRESH_MS = 5 * 60_000;
 export type BalanceRefs = {
   enabled: boolean;
   personal: Record<string, number>;
-  personalAvg: Record<string, { avg: number; n: number }>;
+  personalAvg: Record<string, { avg: number; n: number; converted?: boolean }>;
+  personalBest: Record<string, { best: number; converted?: boolean }>;
 };
 
 export function useBalanceRefs(code: string, active = true): { ref: BalanceRefs | null; error: boolean } {
@@ -31,7 +32,7 @@ export function useBalanceRefs(code: string, active = true): { ref: BalanceRefs 
             return;
           }
           setError(false);
-          setRef({ enabled: !!j.enabled, personal: j.personal ?? {}, personalAvg: j.personalAvg ?? {} });
+          setRef({ enabled: !!j.enabled, personal: j.personal ?? {}, personalAvg: j.personalAvg ?? {}, personalBest: j.personalBest ?? {} });
         })
         .catch(() => alive && setError(true));
     run();

@@ -6,9 +6,17 @@
 
 import { useEffect, useState } from "react";
 import { MatchBlock, pctTxt } from "@/components/ScoreBalanceAdmin";
+import { formatLabel } from "@/lib/formatLabel";
 import type { BalanceRow, BalanceSummary } from "@/lib/scoreBalance";
 
-type Group = { tournamentId: string; tournamentName: string | null; createdAt: string | null; rows: BalanceRow[] };
+type Group = {
+  tournamentId: string;
+  tournamentName: string | null;
+  createdAt: string | null;
+  format?: string | null;
+  playMinutes?: number | null;
+  rows: BalanceRow[];
+};
 
 const fmtDate = (iso: string | null) => {
   if (!iso) return "";
@@ -80,6 +88,13 @@ export default function PlayerScoreBalanceCard({ profileId }: { profileId: strin
               <div key={g.tournamentId} className="flex flex-col gap-1.5 lg:col-span-2">
                 <div className="mt-1 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-neutral-400">
                   <span className="truncate">{g.tournamentName || "Turnier"}</span>
+                  {/* Modus + ⏱️ Spielzeit (Round the Pinball) – Ø/Bestwert gelten für diese Spielzeit (≈ = umgerechnet) */}
+                  {g.format ? (
+                    <span className="shrink-0 normal-case tracking-normal text-neutral-500">
+                      {formatLabel(g.format)}
+                      {g.playMinutes ? ` · ${g.playMinutes} min` : ""}
+                    </span>
+                  ) : null}
                   <span className="shrink-0">{fmtDate(g.createdAt)}</span>
                   <span className="h-px flex-1 bg-neutral-200" />
                 </div>

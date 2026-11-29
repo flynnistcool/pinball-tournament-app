@@ -18,6 +18,9 @@ export type BalanceRow = {
   best: number | null;
   /** Score liegt über dem bisherigen Bestwert */
   newBest: boolean;
+  /** ⏱️ ≈ – Ø bzw. Bestwert aus anderen Spielzeiten umgerechnet (zu wenig Spiele mit gleicher Spielzeit) */
+  avgConverted?: boolean;
+  bestConverted?: boolean;
   /** Abweichung vom Ø in Prozent (z. B. +18), null ohne Ø */
   vsAvgPct: number | null;
 };
@@ -39,7 +42,9 @@ type Input = {
   matches: readonly { id: string; round_id: string; machine_id: string | null }[];
   match_players: readonly { match_id: string; player_id: string; score: number | string | null }[];
   personal: Record<string, number>;
-  personalAvg: Record<string, { avg: number; n: number }>;
+  personalAvg: Record<string, { avg: number; n: number; converted?: boolean }>;
+  /** 📈 Bestwert nach Spielzeit (lib/recordWatch personalBest); fehlt er → personal (Rekord ohne Spielzeit) */
+  personalBest?: Record<string, { best: number; converted?: boolean }>;
 };
 
 function toScore(v: unknown): number | null {
@@ -66,7 +71,8 @@ export function computeScoreBalance(inp: Input): { rows: BalanceRow[]; summary: 
     const name = String(machine?.name ?? "").trim();
     if (!name) continue;
     const pk = profileId ? personalKey(profileId, machineKey(name)) : "";
-    const best = pk && pk in inp.personal ? inp.personal[pk] : null;
+    const pb = pk && inp.personalBest ? inp.personalBest[pk] : undefined;
+    const best = pb ? pb.best : pk && pk in inp.personal ? inp.personal[pk] : null;
     const a = pk ? inp.personalAvg[pk] : undefined;
     const avg = a && a.n > 0 ? a.avg : null;
     rows.push({
@@ -79,6 +85,8 @@ export function computeScoreBalance(inp: Input): { rows: BalanceRow[]; summary: 
       avgN: a?.n ?? 0,
       best,
       newBest: best != null && score > best,
+      avgConverted: avg != null && !!a?.converted,
+      bestConverted: best != null && !!pb?.converted,
       vsAvgPct: avg != null && avg > 0 ? Math.round((score / avg - 1) * 100) : null,
     });
   }
@@ -112,7 +120,8 @@ export function computeAllBalances(inp: {
   matches: Input["matches"];
   match_players: Input["match_players"];
   personal: Record<string, number>;
-  personalAvg: Record<string, { avg: number; n: number }>;
+  personalAvg: Input["personalAvg"];
+  personalBest?: Input["personalBest"];
 }): PlayerBalance[] {
   const bots = new Set((inp.profiles ?? []).filter((p) => p.is_bot).map((p) => String(p.id)));
   const out: PlayerBalance[] = [];

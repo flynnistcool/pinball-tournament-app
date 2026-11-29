@@ -20,11 +20,13 @@ type Sb = ReturnType<typeof supabaseAdmin>;
 export async function ensureArcadeBots(
   sb: Sb,
   specs: readonly ArcadeStageSpec[]
-): Promise<{ ids: Record<string, string>; error: string | null }> {
+): Promise<{ ids: Record<string, string>; names: Record<string, string>; error: string | null }> {
   const ids: Record<string, string> = {};
+  /** tatsächlicher Profilname je Bot (kann bei Namensgleichheit " II", " III" … tragen) */
+  const names: Record<string, string> = {};
 
   const { data: bots, error } = await sb.from("profiles").select("id, name, arcade_key").eq("is_bot", true);
-  if (error) return { ids, error: `Bots laden fehlgeschlagen (supabase_arcade.sql ausgeführt?): ${error.message}` };
+  if (error) return { ids, names, error: `Bots laden fehlgeschlagen (supabase_arcade.sql ausgeführt?): ${error.message}` };
   const list = (bots ?? []) as { id: string; name: string | null; arcade_key: string | null }[];
 
   for (const s of specs) {
@@ -36,12 +38,20 @@ export async function ensureArcadeBots(
     const hit = byName ?? byKey;
     if (hit) {
       ids[s.key] = String(hit.id);
+      names[s.key] = String(hit.name ?? s.name);
       continue;
     }
+    // profiles.name ist eindeutig: gleicher Name, aber anderer Bot (z. B. 🗡️ Strauchdieb Fest 1900 und Pro 1600)
+    // → freien Namen suchen: "Strauchdieb", "Strauchdieb II", "Strauchdieb III" …
+    const { data: same } = await sb.from("profiles").select("name").ilike("name", `${s.name.replace(/[%_]/g, "")}%`);
+    const taken = new Set(((same ?? []) as { name: string | null }[]).map((p) => String(p.name ?? "").trim().toLowerCase()));
+    const ROMAN = ["", " II", " III", " IV", " V", " VI", " VII", " VIII", " IX", " X"];
+    let name = s.name;
+    for (let i = 0; taken.has(name.trim().toLowerCase()); i++) name = i + 1 < ROMAN.length ? s.name + ROMAN[i + 1] : `${s.name} ${i + 2}`;
     const { data: created, error: cErr } = await sb
       .from("profiles")
       .insert({
-        name: s.name,
+        name,
         rating: s.elo,
         provisional_matches: 0,
         matches_played: 0,
@@ -54,13 +64,15 @@ export async function ensureArcadeBots(
     if (cErr || !created) {
       return {
         ids,
-        error: `Bot „${s.name}“ konnte nicht angelegt werden (supabase_arcade.sql und supabase_bot_kinds_character.sql ausgeführt?): ${cErr?.message ?? "?"}`,
+        names,
+        error: `Bot „${name}“ konnte nicht angelegt werden (supabase_arcade.sql und supabase_bot_kinds_character.sql ausgeführt?): ${cErr?.message ?? "?"}`,
       };
     }
     ids[s.key] = String((created as { id: string }).id);
-    list.push({ id: ids[s.key], name: s.name, arcade_key: s.key });
+    names[s.key] = name;
+    list.push({ id: ids[s.key], name, arcade_key: s.key });
   }
-  return { ids, error: null };
+  return { ids, names, error: null };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

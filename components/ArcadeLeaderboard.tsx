@@ -1,6 +1,6 @@
 "use client";
 
-// 🏆 Arcade-Rangliste + 🏛️ Hall of Fame (Admin, Reiter "Erstellen" unter "Arcade starten").
+// 🏆 Arcade-Rangliste + 🏛️ Hall of Fame (Admin, Reiter "Statistik" → Unterpunkt "Arcade").
 // Je Modus mit Rangliste: bester Lauf je Spieler (mehr Stufen, dann mehr übrige Leben, dann früher).
 // Hall of Fame: wer den Modus geschafft hat – in der Reihenfolge des ersten Schaffens.
 

@@ -233,6 +233,14 @@ const RULES: Rule[] = [
 
   // ── Kampf ───────────────────────────────────────────────────────────────
   {
+    re: /^Kampf unterwegs gegen (.+?)(?: an (.+))?\.$/,
+    title: "Kampf unterwegs!",
+    v: [
+      (h, m) => `Kein Ausweichen möglich – ${m[1]} stellt sich ${h} mitten auf dem Weg entgegen${m[2] ? `. Gekämpft wird an ${m[2]}` : ""}!`,
+      (h, m) => `${h} zieht die Flipperfinger warm: ${m[1]} will es wissen${m[2] ? ` – an ${m[2]}` : ""}.`,
+    ],
+  },
+  {
     re: /^Kampf gegen (.+?)(?: an (.+))?\.$/,
     title: "Kampf!",
     v: [
@@ -307,6 +315,32 @@ const RULES: Rule[] = [
     title: "Game Over",
     big: true,
     v: [(h, m) => `In den Gängen von ${m[1]} wird es dunkel um ${h} … Erwacht wieder in ${m[2]}.`],
+  },
+  {
+    re: /^(.+) bezwungen – der Endboss ist besiegt!$/,
+    title: "Endboss besiegt!",
+    big: true,
+    v: [
+      (h, m) => `Jubel hallt durch das Land: ${m[1]} ist bezwungen! ${h} hat den Endboss besiegt. 🎉`,
+      (h, m) => `Die Glocken läuten, Konfetti regnet: ${h} hat ${m[1]} bezwungen! Wer mag, kann sich noch in Ruhe umsehen.`,
+    ],
+  },
+  {
+    re: /^Heimweh-Portal: von (.+?) zurück nach (.+?)\.$/,
+    title: "Heimweh-Portal",
+    v: [
+      (h, m) => `Ein Wirbel aus Licht – und ${h} steht wieder in ${m[2]}. ${m[1]} ist plötzlich ganz weit weg.`,
+      (h, m) => `${h} tritt ins Portal. Ein Ziehen im Bauch, ein Funkeln – schon riecht es nach ${m[2]}.`,
+    ],
+  },
+  {
+    re: /^Kapitel abgeschlossen\.$/,
+    title: "Kapitel abgeschlossen",
+    big: true,
+    v: [
+      (h) => `${h} rollt die Karte zusammen. Dieses Kapitel ist geschrieben – auf zu neuen Abenteuern! 🏁`,
+      (h) => `Ein letzter Blick zurück, dann klappt ${h} das Buch zu. Das Kapitel ist geschafft. 🏁`,
+    ],
   },
   {
     re: /^(.+) bezwungen – das Kapitel ist geschafft!$/,

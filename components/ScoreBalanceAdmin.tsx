@@ -25,7 +25,7 @@ export function pctTxt(p: number) {
   return `${p > 0 ? "+" : ""}${p} %`;
 }
 
-function Bar({ label, value, max, cls, strong }: { label: string; value: number | null; max: number; cls: string; strong?: boolean }) {
+function Bar({ label, value, max, cls, strong, approx }: { label: string; value: number | null; max: number; cls: string; strong?: boolean; approx?: boolean }) {
   const pct = value != null && max > 0 ? Math.max(2, Math.round((value / max) * 100)) : 0;
   return (
     <div className="grid grid-cols-[3.2rem_minmax(0,1fr)_auto] items-center gap-2 text-xs">
@@ -34,7 +34,7 @@ function Bar({ label, value, max, cls, strong }: { label: string; value: number 
         {value != null ? <div className={"h-2.5 rounded-full " + cls} style={{ width: `${pct}%` }} /> : null}
       </div>
       <span className={"tabular-nums " + (strong ? "font-bold text-neutral-900" : "text-neutral-600")}>
-        {value != null ? fmt.format(value) : "–"}
+        {value != null ? (approx ? "≈ " : "") + fmt.format(value) : "–"}
       </span>
     </div>
   );
@@ -73,8 +73,8 @@ export function MatchBlock({ r, scoreLabel = "Heute" }: { r: BalanceRow; scoreLa
           <div className="text-xs text-neutral-500">🆕 noch kein Vergleichswert an diesem Flipper</div>
         ) : (
           <>
-            <Bar label="Ø" value={r.avg} max={max} cls="bg-neutral-400" />
-            <Bar label="Bestwert" value={r.best} max={max} cls="bg-indigo-400" />
+            <Bar label="Ø" value={r.avg} max={max} cls="bg-neutral-400" approx={r.avgConverted} />
+            <Bar label="Bestwert" value={r.best} max={max} cls="bg-indigo-400" approx={r.bestConverted} />
           </>
         )}
       </div>
@@ -172,6 +172,7 @@ const ScoreBalanceAdmin = forwardRef<
             match_players: data.match_players ?? [],
             personal: refs.personal,
             personalAvg: refs.personalAvg,
+            personalBest: refs.personalBest, // ⏱️ Bestwert nach Spielzeit (≈ = umgerechnet)
           })
         : [],
     [open, refs, data, profiles]

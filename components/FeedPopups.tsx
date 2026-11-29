@@ -18,11 +18,23 @@ import { useNotificationSettings } from "@/components/useNotificationSettings";
 import { fmtScore, posLabel, shortLines, type ShortMatchLine, type ShortWaveLine } from "@/lib/shortNews";
 
 /** Arten, die als Karte aus dem Ticker kommen */
-const FROM_FEED = new Set(["superfinalGame", "superfinalChampion", "tournamentEnd", "matchShort", "waveShort", "scoreForm", "closeMatch", "scoreHelper", "titleDefender"]);
+const FROM_FEED = new Set(["adventure", "superfinalGame", "superfinalChampion", "tournamentEnd", "matchShort", "waveShort", "scoreForm", "closeMatch", "scoreHelper", "titleDefender"]);
 /** 📰 Shortnews: kleine Karte unten links, eigene Warteschlange (hält die großen Karten nicht auf) */
 const SMALL_KINDS = new Set(["matchShort", "waveShort", "scoreForm", "closeMatch", "scoreHelper", "titleDefender"]);
 /** 📊 Score-Form im Admin rechts unten (stört dort nicht), sonst links unten */
 const RIGHT_IN_ADMIN = new Set(["scoreForm"]);
+/** 🗺️ Abenteuer: Einblendung steht in der Meldung (data.popup: "big" | "small" | null – lib/adventureFeed.ts) */
+const advPopup = (x: FeedItem): "big" | "small" | null => {
+  if (x.kind !== "adventure") return null;
+  const p = (x.data as { popup?: unknown } | null)?.popup;
+  return p === "big" || p === "small" ? p : null;
+};
+/** Abenteuer-Start: die Meldung entsteht kurz bevor die Seite lädt → beim ersten Laden trotzdem zeigen, wenn ganz frisch */
+const ADV_FRESH_MS = 20_000;
+/** schon gezeigte Abenteuer-Meldungen (Kennung) – dieselbe Meldung steht in allen Turnieren des Abenteuers;
+ *  nach einem Turnierwechsel im Hintergrund nicht noch einmal zeigen */
+const advShown = new Set<string>();
+
 /** große Karte in der Mitte mit Effekten */
 const BIG_KINDS = new Set(["superfinalChampion", "tournamentEnd"]);
 
@@ -139,15 +151,27 @@ export default function FeedPopups({
         .then((r) => r.json())
         .then((j) => {
           if (cancelled || !j?.ok) return;
-          const list: FeedItem[] = (j.items ?? []).filter((x: FeedItem) => FROM_FEED.has(x.kind));
+          // 🗺️ Abenteuer-Meldungen nur mit Einblendung (Rasten, Einkaufen … stehen nur im Ticker)
+          const list: FeedItem[] = (j.items ?? []).filter((x: FeedItem) => FROM_FEED.has(x.kind) && (x.kind !== "adventure" || !!advPopup(x)));
+          let fresh: FeedItem[];
           if (!seenRef.current) {
-            seenRef.current = new Set(list.map((x) => x.id)); // Bestand: nicht anzeigen
-            return;
+            // Bestand: nicht anzeigen – außer ganz frische Abenteuer-Meldungen (z. B. "Das Abenteuer beginnt")
+            const now = Date.now();
+            fresh = list.filter((x) => x.kind === "adventure" && now - new Date(x.at).getTime() < ADV_FRESH_MS).reverse();
+            seenRef.current = new Set(list.map((x) => x.id));
+          } else {
+            fresh = list.filter((x) => !seenRef.current!.has(x.id)).reverse(); // älteste zuerst
+            fresh.forEach((x) => seenRef.current!.add(x.id));
           }
-          const fresh = list.filter((x) => !seenRef.current!.has(x.id)).reverse(); // älteste zuerst
-          fresh.forEach((x) => seenRef.current!.add(x.id));
-          const small = fresh.filter((x) => SMALL_KINDS.has(x.kind));
-          const big = fresh.filter((x) => !SMALL_KINDS.has(x.kind));
+          fresh = fresh.filter((x) => {
+            if (x.kind !== "adventure") return true;
+            if (advShown.has(x.key)) return false;
+            advShown.add(x.key);
+            return true;
+          });
+          const isSmall = (x: FeedItem) => (x.kind === "adventure" ? advPopup(x) === "small" : SMALL_KINDS.has(x.kind));
+          const small = fresh.filter(isSmall);
+          const big = fresh.filter((x) => !isSmall(x));
           if (big.length) setQueue((q) => [...q, ...big]);
           if (small.length) setSmallQueue((q) => [...q, ...small]);
         })
@@ -189,22 +213,37 @@ export default function FeedPopups({
       return;
     }
     if ((variant === "tv" ? soundOn : true) && st.sound !== "none") playSoundById(st.sound, st.volume);
-    const t = window.setTimeout(() => setSmallQueue((q) => q.slice(1)), st.ms ?? 5_000);
+    // 🗺️ kleine Abenteuer-Karte etwas kürzer als die große (≈ 4 s bei 5 s)
+    const ms = small.kind === "adventure" ? Math.round((st.ms ?? 5_000) * 0.8) : st.ms ?? 5_000;
+    const t = window.setTimeout(() => setSmallQueue((q) => q.slice(1)), ms);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [small]);
 
   if (!mounted) return null;
   const smallEl = small ? (
+    small.kind === "adventure" ? (
+      <AdventureCard key={small.id} item={small} big={false} tv={variant === "tv"} onClose={variant === "admin" ? () => setSmallQueue((q) => q.slice(1)) : undefined} />
+    ) : (
     <ShortNewsCard
       key={small.id}
       item={small}
       right={variant === "admin" && RIGHT_IN_ADMIN.has(small.kind)}
       onClose={variant === "admin" ? () => setSmallQueue((q) => q.slice(1)) : undefined}
     />
+    )
   ) : null;
   if (!current) return smallEl;
   const close = variant === "admin" ? () => setQueue((q) => q.slice(1)) : undefined;
+  if (current.kind === "adventure") {
+    // 🗺️ große Abenteuer-Karte in der Mitte (Pergament)
+    return (
+      <>
+        {smallEl}
+        <AdventureCard key={current.id} item={current} big tv={variant === "tv"} onClose={close} />
+      </>
+    );
+  }
   if (BIG_KINDS.has(current.kind)) {
     // 👑 Super Grand Champion (gold) / 🏁 Turnier beendet (blau): große Karte in der Mitte
     const isEnd = current.kind === "tournamentEnd";
@@ -321,6 +360,65 @@ export default function FeedPopups({
     document.body
     )}
     </>
+  );
+}
+
+/** 🗺️ Abenteuer-Karte im Pergament-Look (wie "📖 Ganze Geschichte"): groß in der Mitte oder klein unten links */
+function AdventureCard({ item, big, tv, onClose }: { item: FeedItem; big: boolean; tv: boolean; onClose?: () => void }) {
+  const card = (
+    <div
+      className={
+        "relative rounded-3xl bg-gradient-to-br from-[#fdf6e3] via-[#fbf0d4] to-[#f3e2b8] text-neutral-900 shadow-2xl " +
+        (big ? "w-[min(92vw,640px)] px-[max(22px,3vw)] py-[max(18px,2.4vw)] text-center" : "max-w-[min(28rem,calc(100vw-1rem))] px-4 py-3")
+      }
+      style={{ animation: big ? "advCardIn 0.6s ease-out both" : "advCardSmallIn 0.45s ease-out both" }}
+    >
+      {big ? (
+        <div className="text-[max(52px,5.5vw)] leading-none" style={{ animation: "advIconBob 2.4s ease-in-out infinite" }}>
+          {item.icon}
+        </div>
+      ) : null}
+      <div
+        className={
+          big
+            ? "mt-2 text-[max(22px,2.4vw)] font-black leading-tight text-amber-900"
+            : "flex items-center gap-2 text-[max(14px,1.05vw)] font-bold leading-snug text-amber-900"
+        }
+      >
+        {!big ? <span className="text-[1.2em] leading-none">{item.icon}</span> : null}
+        <span>{item.title}</span>
+      </div>
+      {item.body ? (
+        <div
+          className={
+            "font-serif italic leading-snug text-neutral-800 " +
+            (big ? "mt-3 text-[max(17px,1.6vw)]" : "mt-1 text-[max(14px,1.05vw)]")
+          }
+        >
+          {item.body}
+        </div>
+      ) : null}
+      {onClose ? <div className={"text-amber-800/60 " + (big ? "mt-3 text-xs" : "mt-1 text-[10px]")}>Antippen schließt</div> : null}
+    </div>
+  );
+  return createPortal(
+    <div
+      className={
+        (big
+          ? "fixed inset-0 z-[100] flex items-center justify-center p-4 " + (tv ? "bg-black/45" : "bg-black/30")
+          : "fixed bottom-[4vh] left-[2vw] z-[99]") +
+        " " +
+        (onClose ? "cursor-pointer" : "pointer-events-none")
+      }
+      onClick={onClose}
+      role={onClose ? "button" : undefined}
+    >
+      <style>{`@keyframes advCardIn { 0% { opacity: 0; transform: translateY(18px) scale(0.92) } 70% { opacity: 1; transform: translateY(0) scale(1.02) } 100% { transform: scale(1) } }
+@keyframes advCardSmallIn { from { opacity: 0; transform: translateX(-16px) } to { opacity: 1; transform: none } }
+@keyframes advIconBob { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-6px) } }`}</style>
+      {card}
+    </div>,
+    document.body
   );
 }
 

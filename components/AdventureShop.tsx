@@ -3,7 +3,7 @@
 // 🏪 Händler im Abenteuer (Schritt 7): Angebot am aktuellen Ort (wechselt je Besuch), kaufen mit Gold.
 // Ausrüstung wird sofort angelegt – die alte geht für die Hälfte zurück. Tränke: höchstens 3 in der Tasche.
 
-import { placeById, shopHere, type AdvMapData, type AdvWorld } from "@/lib/adventure";
+import { RELIC_HERO_CAP, RELIC_KEY, RELIC_PRICE, placeById, shopHere, type AdvMapData, type AdvWorld } from "@/lib/adventure";
 import { HERO_SPELL_SLOTS, POTION_SLOTS, RARITY_ICON, SLOT_LABEL, gearDef, heroSpellDef, itemPrice, potionDef, priceFor } from "@/lib/adventureItems";
 
 export default function AdventureShop({
@@ -13,6 +13,7 @@ export default function AdventureShop({
   disabled,
   onBuy,
   onLearn,
+  onRelic,
 }: {
   map: AdvMapData;
   world: AdvWorld;
@@ -20,6 +21,8 @@ export default function AdventureShop({
   disabled?: boolean;
   onBuy: (key: string) => void;
   onLearn?: (key: string) => void;
+  /** 🌟 Herz des Flippers kaufen */
+  onRelic?: () => void;
 }) {
   const offer = shopHere(map, world);
   const teach = placeById(map, world.place)?.teach ?? [];
@@ -56,6 +59,31 @@ export default function AdventureShop({
             </div>
           );
         })}
+        {/* 🌟 Herz des Flippers – teures Ziel zum Sparen, wirkt nur gegen den Endboss */}
+        {(() => {
+          const price = priceFor(RELIC_PRICE, skills);
+          const own = world.items.includes(RELIC_KEY);
+          return (
+            <div className="mt-1 flex flex-wrap items-center gap-2 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-sm">
+              <span className="min-w-0 flex-1">
+                🌟 <b>Herz des Flippers</b>{" "}
+                <span className="text-xs text-neutral-600">
+                  legendär · nur gegen den Endboss: deine Boni zählen bis +{RELIC_HERO_CAP} % statt +30 %
+                </span>
+              </span>
+              <span className="w-10 text-right tabular-nums text-amber-800">{price}</span>
+              <button
+                type="button"
+                disabled={disabled || own || world.gold < price}
+                onClick={() => onRelic?.()}
+                className="rounded-lg bg-amber-500 px-2 py-0.5 text-xs font-bold text-white disabled:opacity-40"
+                title={own ? "hast du schon" : world.gold < price ? "zu wenig Gold" : "kaufen"}
+              >
+                {own ? "gekauft" : "kaufen"}
+              </button>
+            </div>
+          );
+        })()}
       </div>
     ) : null}
     {offer.length ? (

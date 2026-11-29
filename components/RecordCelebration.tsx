@@ -732,6 +732,7 @@ function RecordCelebrationInner({
   device = "tv",
   onEvents,
   elo,
+  onlyKinds,
 }: {
   code: string;
   data: LiveData | null;
@@ -746,7 +747,11 @@ function RecordCelebrationInner({
   onEvents?: (items: FeedItemInput[]) => void;
   /** Elo je Spieler-ID – GENAU die Werte, die das Leaderboard daneben zeigt (Turnierbeginn / jetzt) */
   elo?: Record<string, { start: number | null; now: number | null }>;
+  /** 🗺️ Abenteuer: nur diese Arten zeigen/melden (z. B. Highscores) – kein Tabellenführer, keine Serien usw. */
+  onlyKinds?: ReadonlySet<string>;
 }) {
+  const onlyKindsRef = useRef(onlyKinds);
+  onlyKindsRef.current = onlyKinds;
   const eloRef = useRef(elo);
   eloRef.current = elo;
   // welche Profile spielen mit? (ändert sich, wenn Spieler hinzugefügt werden)
@@ -1315,6 +1320,11 @@ function RecordCelebrationInner({
         }
       }
 
+      // 🗺️ Abenteuer: nur erlaubte Arten (Highscores)
+      if (onlyKindsRef.current) {
+        const ok = onlyKindsRef.current;
+        for (let i = found.length - 1; i >= 0; i--) if (!ok.has(found[i].kind)) found.splice(i, 1);
+      }
       if (found.length) {
         // Rekorde zuerst, dann 30 Tage, Matchsiege, persönliche – jeweils höchster Wert zuerst
         found.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || sortValue(b) - sortValue(a));

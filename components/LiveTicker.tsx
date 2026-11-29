@@ -526,7 +526,12 @@ export default function LiveTicker({
                 key={x.id}
                 className={
                   "flex items-start gap-2 rounded-xl transition-colors duration-1000 " +
-                  (gold
+                  (x.kind === "adventure" && !gold
+                    ? // 📖 Abenteuer-Erzähler: Pergament-Ton wie "Ganze Geschichte nachlesen"
+                      tv
+                      ? "px-3 py-2 ring-1 " + (isNew ? "bg-amber-200/20 ring-amber-300/60" : "bg-amber-200/10 ring-amber-200/25")
+                      : "px-2 py-1.5 ring-1 " + (isNew ? "bg-amber-100/80 ring-amber-300" : "bg-amber-50/60 ring-amber-200")
+                    : gold
                     ? tv
                       ? "bg-gradient-to-r from-amber-400/40 via-yellow-300/30 to-amber-500/40 px-3 py-2 ring-2 ring-amber-300/70"
                       : "bg-gradient-to-r from-amber-100 via-yellow-50 to-amber-200 px-2 py-1.5 ring-2 ring-amber-300"
@@ -616,8 +621,8 @@ export default function LiveTicker({
                         x.kind === "adventure"
                           ? // 📖 Abenteuer-Erzähler: ganzer Text, etwas größer und ruhiger zu lesen
                             tv
-                            ? "block text-base italic leading-snug text-white/85"
-                            : "block text-[13px] italic leading-snug text-neutral-700"
+                            ? "block font-serif text-base italic leading-snug text-white/85"
+                            : "block font-serif text-[13.4px] italic leading-snug text-neutral-700" /* × Zoom 1,12 im Ticker-Fenster ≈ 15 px wie „Ganze Geschichte“ */
                           : tv
                           ? "block text-sm text-white/70"
                           : "block text-[11px] leading-snug text-neutral-600"

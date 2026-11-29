@@ -26,6 +26,11 @@ export async function POST(req: Request) {
     if (!t) return fail("Turnier nicht gefunden", 404);
     if ((t as { format?: string }).format !== "rotation") return fail("Spielzeit gibt es nur bei Round the Pinball", 400);
     if ((t as { status?: string }).status === "finished") return fail("Das Turnier ist beendet", 400);
+    // 🗺️ Abenteuer: je Spielzeit ein eigenes Turnier (Ort/Weg gibt sie vor) → nicht änderbar
+    const { data: adv } = await sb.from("tournaments").select("adventure_run_id").eq("id", (t as { id: string }).id).maybeSingle();
+    if ((adv as { adventure_run_id?: string | null } | null)?.adventure_run_id) {
+      return fail("Im Abenteuer gibt der Ort die Spielzeit vor – sie lässt sich hier nicht ändern", 400);
+    }
 
     // 🔒 gesperrt, sobald ein Score eingetragen ist
     const { data: rounds } = await sb.from("rounds").select("id").eq("tournament_id", (t as { id: string }).id);

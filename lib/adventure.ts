@@ -246,7 +246,15 @@ export const ADV_ITEMS: AdvItemDef[] = [
   { key: "schlosssiegel", icon: "🔮", name: "Schlosssiegel", hint: "öffnet die Tore von Schloss Schwarzstahl" },
   { key: "ritterruestung", icon: "🛡️", name: "Ritterrüstung", hint: "wird als Rüstung angelegt (Gegner −15 %)" },
   { key: "herzkristall", icon: "💎", name: "Herz-Kristall", hint: "+1 ❤️ für immer (auf dieser Karte)" },
+  { key: "herzdesflippers", icon: "🌟", name: "Herz des Flippers", hint: "nur gegen den Endboss: deine Boni zählen bis +60 % statt +30 %" },
 ];
+
+// 🌟 Herz des Flippers (Nutzer 2026-11-29): teures Ziel zum Gold-Sparen – zu kaufen, wo Zauber gelehrt werden
+// (Kugeltempel). Wirkt NUR gegen den Endboss der Karte (place.final): Grenze für den Helden +60 % statt +30 %.
+// Bleibt bis zum Ende des Abenteuers (wird nicht verbraucht – neue Abenteuer starten ohne Ausrüstung).
+export const RELIC_KEY = "herzdesflippers";
+export const RELIC_PRICE = 400;
+export const RELIC_HERO_CAP = 60;
 
 export function advItem(key: string | null | undefined): AdvItemDef | null {
   return ADV_ITEMS.find((i) => i.key === key) ?? null;
@@ -401,6 +409,8 @@ export type AdvState = {
   /** in diesem Abenteuer verdiente Erfahrung (der Held behält sie auf allen Karten) */
   xpGained: number;
   finished: boolean;
+  /** 🐉 Endboss besiegt, Kapitel aber noch nicht abgeschlossen (man darf noch umherlaufen – Nutzer 2026-11-29) */
+  bossBeaten?: boolean;
   log: AdvLogEntry[];
   /** ⏪ Schrittzähler (Nutzer 2026-11-28): startet bei 0, jedes Ereignis +1, "Zurück" −1 */
   step: number;
@@ -439,7 +449,7 @@ const SNAP_LOG = 12;
 const START_HEARTS = 3;
 /** deutlicher Sieg: eigener Score mindestens 130 % vom Gegner → Extra-Gold */
 const CLEAR_WIN_FACTOR = 1.3;
-const CLEAR_WIN_GOLD = 15;
+const CLEAR_WIN_GOLD = 10; // deutlicher Sieg (vorher 15, Nutzer 2026-11-29)
 
 function cloneWorld(w: AdvWorld): AdvWorld {
   return {
@@ -579,6 +589,7 @@ export function parseState(raw: unknown, map: AdvMapData): AdvState {
     resolved: Array.isArray(s.resolved) ? s.resolved.map(String) : [],
     xpGained: Number(s.xpGained ?? 0),
     finished: s.finished === true,
+    bossBeaten: s.bossBeaten === true,
     log: Array.isArray(s.log) ? s.log.slice(-LOG_MAX) : [],
     step: Number(s.step ?? 0),
     history: Array.isArray(s.history) ? (s.history as AdvHistoryEntry[]).slice(-HISTORY_MAX) : [],
@@ -769,6 +780,47 @@ export function rollEncounter(place: AdvPlace, world: AdvWorld, rnd: () => numbe
 
 /** ➡️ zu einem benachbarten Ort ziehen */
 /** 🚪 Hier gibt es keinen Rückzug und noch Gegner → Ort verlassen geht nur mit 🏃 Fluchttrank */
+// 🌀 Heimweh-Portal (Nutzer 2026-11-29): an Orten weit weg von zu Hause (kürzester Weg auf der Karte – auch durch
+// verschlossene Tore – mindestens PORTAL_MIN_STEPS Schritte) geht es gratis direkt zurück zum Start (Heimatdorf).
+export const PORTAL_MIN_STEPS = 5;
+
+/** Schritte vom Start (kürzester Weg über alle Wege der Karte); null = nicht verbunden */
+export function homeDistance(map: AdvMapData, id: string): number | null {
+  const dist = new Map<string, number>([[map.start, 0]]);
+  const queue = [map.start];
+  while (queue.length) {
+    const cur = queue.shift() as string;
+    if (cur === id) return dist.get(cur) ?? 0;
+    for (const n of neighbors(map, cur)) {
+      if (dist.has(n)) continue;
+      dist.set(n, (dist.get(cur) ?? 0) + 1);
+      queue.push(n);
+    }
+  }
+  return dist.get(id) ?? null;
+}
+
+/** 🌀 hat dieser Ort ein Heimweh-Portal? */
+export function hasPortal(map: AdvMapData, id: string): boolean {
+  const d = homeDistance(map, id);
+  return d != null && d >= PORTAL_MIN_STEPS;
+}
+
+/** 🌀 Heimweh-Portal benutzen: sofort zum Start (ohne Weg-Ereignis), gratis */
+export function usePortal(map: AdvMapData, st: AdvState, now = new Date(), rnd: () => number = Math.random): AdvResult {
+  if (st.finished) return { ok: false, error: "Das Abenteuer ist geschafft." };
+  if (st.fight) return { ok: false, error: "Erst den laufenden Kampf zu Ende spielen." };
+  if (st.world.travel) return { ok: false, error: "Du bist unterwegs – erst das Ereignis klären." };
+  if (st.world.insideAt) return { ok: false, error: "Erst die Ortskarte über den Eingang verlassen." };
+  if (!hasPortal(map, st.world.place)) return { ok: false, error: "Hier gibt es kein Heimweh-Portal." };
+  if (trappedHere(map, st.world)) return { ok: false, error: "🚪 Kein Rückzug! Erst alle Gegner hier besiegen." };
+  const home = placeById(map, map.start);
+  if (!home) return { ok: false, error: "Heimatort nicht gefunden." };
+  const from = placeById(map, st.world.place);
+  const pre = withLog(st, "🌀", `Heimweh-Portal: von ${from?.name ?? "hier"} zurück nach ${home.name}.`, now);
+  return { ok: true, state: arrive(map, pre, cloneWorld(st.world), home, now, rnd) };
+}
+
 export function trappedHere(map: AdvMapData, world: AdvWorld): boolean {
   const here = placeById(map, world.place);
   return !!here && here.noRetreat && !!currentEnemy(here, world);
@@ -1206,7 +1258,7 @@ function resolveFightInner(
   // 🧮 Bonus-Rechnung: angepasste Scores entscheiden (ohne Scores – nur Platz – zählt das echte Ergebnis)
   const list = enemiesOf(place, st.world);
   const foeNow = list[f.enemyIndex] ?? null;
-  const mods = fightMods(world, f.potions ?? [], f.spell ?? null, !!f.spellBlocked, f.spellsCast ?? [], st.heroSkills ?? [], foeNow);
+  const mods = fightMods(world, f.potions ?? [], f.spell ?? null, !!f.spellBlocked, f.spellsCast ?? [], st.heroSkills ?? [], foeNow, !!place.final);
   let won = r.won;
   let calc: AdvCalc | null = null;
   const notes: string[] = [];
@@ -1325,7 +1377,8 @@ function resolveFightInner(
       now
     );
     if (finishedNow) {
-      next = withLog({ ...next, finished: true }, "🎉", `${place.name} bezwungen – das Kapitel ist geschafft!`, now);
+      // 🐉 Endboss besiegt → noch NICHT abschließen: der Spieler entscheidet (🏁 Kapitel abschließen / umherlaufen)
+      next = withLog({ ...next, bossBeaten: true }, "🎉", `${place.name} bezwungen – der Endboss ist besiegt!`, now);
     }
     return { ok: true, state: next, xp, finishedNow };
   }
@@ -1425,7 +1478,9 @@ export function fightMods(
   spellBlocked: boolean,
   spellsCast: string[] = [],
   skills: readonly string[] = [],
-  foe: AdvEnemy | null = null
+  foe: AdvEnemy | null = null,
+  /** Kampf gegen den Endboss der Karte (für 🌟 Herz des Flippers) */
+  finalBoss = false
 ) {
   const hero: AdvCalcPart[] = [];
   const enemy: AdvCalcPart[] = [];
@@ -1455,9 +1510,12 @@ export function fightMods(
   if (sp?.heroPct) hero.push({ label: `${sp.icon} ${sp.name}`, pct: sp.heroPct });
   if (sp?.enemyPct) enemy.push({ label: `${sp.icon} ${sp.name}`, pct: sp.enemyPct });
   const clamp = (x: number) => Math.max(-ADV_BONUS_CAP, Math.min(ADV_BONUS_CAP, x));
+  // 🌟 Herz des Flippers: gegen den Endboss darf der Held bis +60 % (statt +30 %)
+  const heroCap = finalBoss && world.items.includes(RELIC_KEY) ? RELIC_HERO_CAP : ADV_BONUS_CAP;
+  const clampHero = (x: number) => Math.max(-ADV_BONUS_CAP, Math.min(heroCap, x));
   const sum = (l: AdvCalcPart[]) => l.reduce((t, x) => t + x.pct, 0);
   const bossPct = Math.max(0, Math.round(foe?.bossPct ?? 0));
-  return { hero, enemy, heroPct: clamp(sum(hero)), enemyPct: clamp(sum(enemy)), banned, bossPct };
+  return { hero, enemy, heroPct: clampHero(sum(hero)), enemyPct: clamp(sum(enemy)), banned, bossPct, heroCap };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1589,6 +1647,50 @@ export function buy(map: AdvMapData, st: AdvState, key: string, now = new Date()
       now
     ),
   };
+}
+
+/** 🏁 Kapitel abschließen (nach dem Endboss): danach geht auf der Karte nichts mehr, alle Turniere werden beendet */
+export function finishChapter(st: AdvState, now = new Date()): AdvResult {
+  if (st.finished) return { ok: false, error: "Das Kapitel ist schon abgeschlossen." };
+  if (!st.bossBeaten) return { ok: false, error: "Erst den Endboss besiegen." };
+  if (st.fight) return { ok: false, error: "Erst den laufenden Kampf zu Ende spielen." };
+  return { ok: true, state: withLog({ ...st, finished: true }, "🏁", "Kapitel abgeschlossen.", now) };
+}
+
+/** 🏁 Bilanz am Ende eines Kapitels (reine Funktion) */
+export function chapterSummary(map: AdvMapData, st: AdvState) {
+  const w = st.world;
+  const places = map.places.filter((p) => p.type !== "empty"); // reine Wegpunkte zählen nicht als Ort
+  const visited = places.filter((p) => w.visited.includes(p.id));
+  const missed = places.filter((p) => !w.visited.includes(p.id));
+  // besucht, aber Gegner nicht (alle) besiegt – ohne Wiederkehrer (🌲 Flüsterwald) und Orte ohne Gegner
+  const unbeaten = visited.filter(
+    (p) => p.repeat !== "respawn" && !p.random && (p.enemies.length > 0 || !!p.rooms) && !w.cleared.includes(p.id)
+  );
+  return {
+    total: places.length,
+    visited: visited.length,
+    missed: missed.map((p) => ({ id: p.id, icon: p.icon, name: p.name, boss: p.type === "boss" })),
+    unbeaten: unbeaten.map((p) => ({ id: p.id, icon: p.icon, name: p.name, boss: p.type === "boss" })),
+    wins: w.wins,
+    gold: w.gold,
+    xp: st.xpGained,
+    items: w.items.slice(),
+  };
+}
+
+/** 🌟 Herz des Flippers kaufen (nur wo Zauber gelehrt werden, z. B. Kugeltempel) */
+export function buyRelic(map: AdvMapData, st: AdvState, now = new Date()): AdvResult {
+  if (st.fight) return { ok: false, error: "Erst den laufenden Kampf zu Ende spielen." };
+  const place = placeById(map, st.world.place);
+  if (!place || !place.teach.length) return { ok: false, error: "Das gibt es hier nicht." };
+  if (st.world.items.includes(RELIC_KEY)) return { ok: false, error: "Das Herz des Flippers hast du schon." };
+  const price = priceFor(RELIC_PRICE, st.heroSkills);
+  if (st.world.gold < price) return { ok: false, error: `Zu wenig Gold (${price} nötig).` };
+  const world = cloneWorld(st.world);
+  world.gold -= price;
+  world.items.push(RELIC_KEY);
+  return { ok: true, state: withLog({ ...st, world }, "🌟", `Herz des Flippers erworben (−${price} Gold).`, now) };
 }
 
 /** 🧪 Heiltrank sofort trinken */
@@ -1906,7 +2008,7 @@ function resolveRoomFight(
         (roomDone && room.type === "boss" ? ` – ${place.name} ist geschafft!` : roomDone ? ` – ${room.name} geschafft.` : ""),
       now
     );
-    if (finishedNow) next = withLog({ ...next, finished: true }, "🎉", `${place.name} bezwungen – das Kapitel ist geschafft!`, now);
+    if (finishedNow) next = withLog({ ...next, bossBeaten: true }, "🎉", `${place.name} bezwungen – der Endboss ist besiegt!`, now);
     return { ok: true, state: next, xp, finishedNow };
   }
   // verloren
@@ -2308,8 +2410,8 @@ export const KUGELTAL: { name: string; chapter: number; data: AdvMapData } = {
   data: {
     start: "kugelheim",
     places: [
-      P({ id: "kugelheim", x: 110, y: 575, icon: "🏘️", name: "Kugelheim", type: "town", save: true, healHearts: 1, healCost: 15, shop: "small", board: true,
-        text: "Dein Heimatdorf. Im Gasthaus „Zum goldenen Bumper“ kannst du für 15 Gold ein Herz heilen. Ein kleiner Laden hat Tränke." }),
+      P({ id: "kugelheim", x: 110, y: 575, icon: "🏘️", name: "Kugelheim", type: "town", save: true, healHearts: 1, healCost: 25, shop: "small", board: true,
+        text: "Dein Heimatdorf. Im Gasthaus „Zum goldenen Bumper“ kannst du für 25 Gold ein Herz heilen. Ein kleiner Laden hat Tränke." }),
       P({ id: "wald", x: 250, y: 430, icon: "🌲", name: "Flüsterwald", type: "fight", repeat: "respawn", rewardGold: 15, rewardXp: 20,
         enemies: [{ name: "Waldräuber", icon: "🗡️", kind: "fixed", elo: 1300, spell: "steal", spellChance: 20 }], wishTags: ["natur"],
         random: { count: 1, eloMin: 1200, eloMax: 1500, kinds: ["fixed", "gambler", "character"] },

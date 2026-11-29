@@ -23,6 +23,7 @@ export type MachineRecordsResult = {
   personal: PriorRecords["personal"];
   personalInfo?: PriorRecords["personalInfo"];
   personalAvg?: PriorRecords["personalAvg"];
+  personalBest?: PriorRecords["personalBest"];
   personalHistory?: PriorRecords["personalHistory"];
   /** Punkteniveau des laufenden Turniers, nach dem der Ø gebildet wird ("normal" | "high") */
   avgLevel?: string | null;

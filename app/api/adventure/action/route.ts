@@ -13,6 +13,9 @@
 //   action "prep"    target = Trank                 → 🧪 für den nächsten Kampf bereitlegen / weglegen
 //   action "reroll"                                   → 🎲 Glückstrank: Flipper im laufenden Kampf neu auslosen
 //   action "learn"   target = Zauber                → 📜 Zauber lernen (Tempel)
+//   action "relic"                                  → 🌟 Herz des Flippers kaufen (wo Zauber gelehrt werden)
+//   action "finishChapter"                          → 🏁 Kapitel abschließen (erst nach dem Endboss)
+//   action "portal"                                 → 🌀 Heimweh-Portal: zurück zum Start (Orte ≥ 5 Schritte entfernt)
 //   action "cast"    target = Zauber                → 📜 Zauber für den nächsten Kampf bereitlegen / weglegen
 //   action "light"                                    → 🕯️ Lichtzauber: Nebel ringsum aufdecken
 //   action "timeloop"                                 → ⏳ Zeitschleife: verlorenen Kampf ungeschehen machen
@@ -47,6 +50,9 @@ import {
   togglePrep,
   parseState,
   learnSpell,
+  buyRelic,
+  usePortal,
+  finishChapter,
   toggleCast,
   castLight,
   timeLoop,
@@ -111,6 +117,11 @@ export async function POST(req: Request) {
       const res = moveTo(map, run.state, String(body?.target ?? ""), new Date(), Math.random, body?.flee === true);
       if (!res.ok) return fail(res.error, 400);
       next = recordStep(run.state, res.state, "move");
+    } else if (action === "portal") {
+      // 🌀 Heimweh-Portal: von weit draußen gratis zurück ins Heimatdorf
+      const res = usePortal(map, run.state);
+      if (!res.ok) return fail(res.error, 400);
+      next = recordStep(run.state, res.state, "move");
     } else if (action === "heal") {
       const res = heal(map, run.state);
       if (!res.ok) return fail(res.error, 400);
@@ -147,6 +158,16 @@ export async function POST(req: Request) {
       if (!res.ok) return fail(res.error, res.status);
       next = res.state;
       message = res.message;
+    } else if (action === "finishChapter") {
+      // 🏁 Kapitel abschließen (nach dem Endboss) – nicht über ⏪ zurücknehmbar (Turniere werden beendet)
+      const res = finishChapter(run.state);
+      if (!res.ok) return fail(res.error, 400);
+      next = res.state;
+    } else if (action === "relic") {
+      // 🌟 Herz des Flippers (Kugeltempel)
+      const res = buyRelic(map, run.state);
+      if (!res.ok) return fail(res.error, 400);
+      next = recordStep(run.state, res.state, "buy");
     } else if (action === "learn") {
       const res = learnSpell(map, run.state, String(body?.target ?? ""));
       if (!res.ok) return fail(res.error, 400);
@@ -347,7 +368,7 @@ async function createFight(sb: Sb, run: AdvRun, onPath = false): Promise<Res> {
     if (!bp) {
       const { data: np, error: npErr } = await sb
         .from("players")
-        .insert({ tournament_id: tid, name: sp.name, profile_id: botProfileId })
+        .insert({ tournament_id: tid, name: bots.names[sp.key] ?? sp.name, profile_id: botProfileId })
         .select("id")
         .single();
       if (npErr || !np) return { ok: false, error: `Gegner hinzufügen fehlgeschlagen: ${npErr?.message ?? "?"}`, status: 500 };
@@ -676,7 +697,7 @@ async function createTimeFight(sb: Sb, run: AdvRun, onPath: boolean, place: AdvP
   const f = res.state.fight;
   if (f?.task) {
     const foe = f.pathEnemy ?? (enemiesOf(place, res.state.world)[f.enemyIndex] ?? null);
-    const mods = fightMods(res.state.world, f.potions ?? [], f.spell ?? null, !!f.spellBlocked, f.spellsCast ?? [], st.heroSkills ?? [], foe);
+    const mods = fightMods(res.state.world, f.potions ?? [], f.spell ?? null, !!f.spellBlocked, f.spellsCast ?? [], st.heroSkills ?? [], foe, !f.pathEnemy && !f.roomId && !!place.final);
     f.task.limitSec = boostedTimeLimit(base.sec, mods);
   }
   return { ok: true, state: res.state };

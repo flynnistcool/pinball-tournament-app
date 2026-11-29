@@ -9,13 +9,17 @@
 
 import { useEffect, useRef, useState } from "react";
 import AdventureMapView from "@/components/AdventureMapView";
+import FloatingWindow from "@/components/FloatingWindow";
 import AdventureHeroCard from "@/components/AdventureHeroCard";
 import AdventureShop from "@/components/AdventureShop";
+import FortuneWheel, { type WheelResult } from "@/components/FortuneWheel";
+import { BossBeatenPrompt, ChapterSummaryCard } from "@/components/AdventureChapterEnd";
 import AdventureCalc from "@/components/AdventureCalc";
 import AdventureEventCard from "@/components/AdventureEventCard";
 import AdventureRooms from "@/components/AdventureRooms";
 import { ChallengeCard, QuestBoard } from "@/components/AdventureChallenge";
 import { narrate } from "@/lib/adventureNarrator";
+import { finishAdventureSwitch, takeAdventureSwitch } from "@/components/AdventureSwitchVeil";
 import { difficultyDef } from "@/lib/adventureEvents";
 import BotPreviewLine from "@/components/BotPreviewLine";
 import { elementDef, gearDef, heroSpellDef, potionDef, skillChoices, skillDef, spellDef } from "@/lib/adventureItems";
@@ -27,6 +31,7 @@ import {
   canEnter,
   enemiesOf,
   trappedHere,
+  hasPortal,
   currentEnemy,
   heroTitle,
   levelForXp,
@@ -46,6 +51,7 @@ import { useNotificationSettings } from "@/components/useNotificationSettings";
 type Hero = { id: string; name: string; xp: number; profile_id: string; skills?: string[] };
 type TInfo = { code: string; format: string | null; play_minutes: number | null; status: string | null };
 type Run = {
+  runId?: string;
   status: string;
   map: { id: string; name: string; chapter: number; data: AdvMapData };
   state: AdvState;
@@ -67,6 +73,7 @@ export default function AdventurePanel({
   onReload,
   onJumpToMatches,
   onOpenCode,
+  onMapName,
   disabled,
 }: {
   code: string;
@@ -75,6 +82,8 @@ export default function AdventurePanel({
   onJumpToMatches?: () => void;
   /** anderes Turnier des Abenteuers öffnen (Kampf in anderer Spielweise) */
   onOpenCode?: (code: string) => void;
+  /** 🗺️ Kartenname nach oben melden (Überschrift des Live-Tickers) */
+  onMapName?: (name: string | null) => void;
   disabled?: boolean;
 }) {
   const [run, setRun] = useState<Run | null>(null);
@@ -89,6 +98,12 @@ export default function AdventurePanel({
   // 🦸 Heldenkarte auf-/zuklappen
   const [showHero, setShowHero] = useState(false);
   const stateKey = String(data?.tournament?.adventure_updated_at ?? "");
+  const mapNameNow = run?.map?.name ?? null;
+  useEffect(() => {
+    onMapName?.(mapNameNow);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mapNameNow]);
+  useEffect(() => () => onMapName?.(null), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function loadRun() {
     try {
@@ -97,16 +112,47 @@ export default function AdventurePanel({
       if (!j?.ok) setErr(j?.error ?? "Abenteuer konnte nicht geladen werden");
       else {
         setErr(null);
-        setRun({ status: j.status, map: j.map, state: j.state, hero: j.hero, tournaments: j.tournaments ?? [] });
+        setRun({ runId: j.runId, status: j.status, map: j.map, state: j.state, hero: j.hero, tournaments: j.tournaments ?? [] });
       }
     } catch {
       setErr("Abenteuer konnte nicht geladen werden");
     }
   }
+  // 🗺️ Wechsel aus einem anderen Turnier des Abenteuers (Schleier ist unten): nach dem Laden zum Kampf springen, dann aufhellen
+  const hasRun = !!run;
+  useEffect(() => {
+    if (!hasRun && !err) return;
+    if (!takeAdventureSwitch()) return;
+    const t1 = window.setTimeout(() => onJumpToMatches?.(), 250);
+    const t2 = window.setTimeout(() => finishAdventureSwitch(), 900);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      finishAdventureSwitch();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasRun, !!err]);
+
   useEffect(() => {
     loadRun();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [code, stateKey]);
+
+  // 🍀 Glücksrad: Stand aus der letzten Aktion (für das Ergebnis) + Rad-Anzeige
+  const lastStateRef = useRef<AdvState | null>(null);
+  const [wheel, setWheel] = useState<{ result: WheelResult | null; failed: boolean } | null>(null);
+  async function spinWheel() {
+    setWheel({ result: null, failed: false });
+    const ok = await act("event", "spin");
+    const log = lastStateRef.current?.log ?? [];
+    const e = ok ? [...log].reverse().find((l) => /^Glücksrad: (gewonnen|verloren)/.test(l.text)) : null;
+    if (!e) {
+      setWheel({ result: null, failed: true });
+      return;
+    }
+    const amount = Number(/(\d+) Gold/.exec(e.text)?.[1] ?? 0);
+    setWheel({ result: { win: /gewonnen/.test(e.text), amount }, failed: false });
+  }
 
   async function act(action: string, target?: string, quiet = false, extra?: Record<string, unknown>) {
     if (busy) return;
@@ -123,6 +169,7 @@ export default function AdventurePanel({
         return false;
       }
       if (j.message) setToast(j.message);
+      lastStateRef.current = j.state ?? null;
       setRun((cur) => (cur ? { ...cur, state: j.state } : cur));
       // ⚔️ Kampf in einem anderen Turnier (andere Spielweise) → dorthin wechseln, die Karte bleibt oben
       const startsFight = action === "fight" || action === "challenge" || (action === "event" && target === "fight");
@@ -366,6 +413,7 @@ export default function AdventurePanel({
             const pl = placeById(map, w.place);
             return pl ? currentEnemy(pl, w)?.enemy ?? null : null;
           })()}
+          finalBoss={!!placeById(map, w.place)?.final && !w.travel}
           disabled={off}
           fightRunning={!!fight}
           onAction={(a, k) => act(a === "light" ? "light" : a, k)}
@@ -390,10 +438,22 @@ export default function AdventurePanel({
       {/* 🧮 Rechnung des letzten Kampfs (bis der nächste beginnt) */}
       {st.lastCalc && !fight ? <AdventureCalc calc={st.lastCalc} /> : null}
 
-      {finished ? (
-        <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-center text-lg font-bold text-amber-900">
-          🎉 Kapitel geschafft! {run.hero?.name} hat {run.map.name} bezwungen.
-        </div>
+      {/* 🍀 Glücksrad dreht sich */}
+      {wheel ? <FortuneWheel result={wheel.result} failed={wheel.failed} onDone={() => setWheel(null)} /> : null}
+      {/* 🏁 Abspann mit Bilanz (nach dem Abschließen) */}
+      {finished ? <ChapterSummaryCard map={map} state={st} heroName={run.hero?.name ?? "Held"} mapName={run.map.name} /> : null}
+      {/* 🐉 Endboss besiegt, Kapitel noch offen → Glückwunsch + "Kapitel abschließen" */}
+      {!finished && st.bossBeaten ? (
+        <BossBeatenPrompt
+          runId={String(run.runId ?? run.map.id)}
+          heroName={run.hero?.name ?? "Held"}
+          bossName={(() => {
+            const fp = map.places.find((p) => p.final);
+            return fp?.enemies?.[fp.enemies.length - 1]?.name ?? fp?.name ?? "Der Endboss";
+          })()}
+          busy={busy}
+          onFinish={() => void act("finishChapter")}
+        />
       ) : null}
 
       {/* laufender Kampf */}
@@ -511,21 +571,24 @@ export default function AdventurePanel({
 
       <div className="grid gap-3" style={insidePlace ? { display: "none" } : undefined}>
         <div className="space-y-1">
-          <AdventureMapView map={map} world={w} selectedId={selId} onSelect={setSelected} onWalkChange={setWalking} />
+          <AdventureMapView map={map} world={finished ? { ...w, revealed: map.places.map((p) => p.id) } : w} selectedId={selId} onSelect={setSelected} onWalkChange={setWalking} />
           <div className="text-[11px] text-neutral-500">
             👆 Orte mit <span className="font-semibold text-amber-600">gelb gestricheltem Ring</span> erreichst du direkt: antippen, dann rechts ➡️ Hinziehen.
           </div>
         </div>
 
-        {/* gewählter Ort – oder 🛤️ Weg-Ereignis, wenn der Held unterwegs angehalten hat */}
-        <div className="space-y-2 rounded-xl border bg-white p-3">
+        {/* gewählter Ort – oder 🛤️ Weg-Ereignis, wenn der Held unterwegs angehalten hat.
+            📍 Breiter Bildschirm: als schwebendes Fenster (rechts, verschiebbar) – sonst wie gewohnt unter der Karte. */}
+        {(() => {
+          const placeInfo = (
+            <>
           {w.travel && !fight ? (
             <AdventureEventCard
               map={map}
               world={w}
               skills={heroSkills}
               disabled={off}
-              onChoice={(c) => act("event", c)}
+              onChoice={(c) => (c === "spin" ? void spinWheel() : act("event", c))}
             />
           ) : sel && selVis === "fog" ? (
             <>
@@ -597,6 +660,7 @@ export default function AdventurePanel({
                   disabled={off || !!fight}
                   onBuy={(k) => act("buy", k)}
                   onLearn={(k) => act("learn", k)}
+                  onRelic={() => act("relic")}
                 />
               ) : null}
               {/* 🔮 angekündigter Gegner-Zauber */}
@@ -681,6 +745,19 @@ export default function AdventurePanel({
                     🏰 Ortskarte betreten
                   </button>
                 ) : null}
+                {isHere && !fight && !w.travel && !w.insideAt && hasPortal(map, sel.id) && placeById(map, map.start) ? (
+                  <button
+                    type="button"
+                    disabled={off || trapped}
+                    onClick={() => {
+                      if (confirm(`🌀 Heimweh-Portal: sofort zurück nach ${placeById(map, map.start)?.name}?`)) act("portal");
+                    }}
+                    className="rounded-xl bg-violet-600 px-3 py-2 text-sm font-bold text-white shadow hover:bg-violet-700 disabled:opacity-40"
+                    title={trapped ? "Kein Rückzug – erst alle Gegner besiegen" : "Gratis zurück ins Heimatdorf"}
+                  >
+                    🌀 Heim nach {placeById(map, map.start)?.name}
+                  </button>
+                ) : null}
                 {isHere && sel.healHearts > 0 && !fight ? (
                   <button
                     type="button"
@@ -726,7 +803,28 @@ export default function AdventurePanel({
               })() : null}
             </>
           ) : null}
-        </div>
+            </>
+          );
+          const winTitle =
+            w.travel && !fight
+              ? "🛤️ Unterwegs"
+              : sel && selVis === "fog"
+                ? "❔ Unbekannter Ort"
+                : sel
+                  ? `${sel.icon} ${sel.name}`
+                  : "📍 Ort";
+          return (
+            <FloatingWindow
+              storageKey="pb_advPlaceWin"
+              title={winTitle}
+              restoreLabel="📍 Ort"
+              hidden={!!insidePlace}
+              fallback={<div className="space-y-2 rounded-xl border bg-white p-3">{placeInfo}</div>}
+            >
+              <div className="space-y-2">{placeInfo}</div>
+            </FloatingWindow>
+          );
+        })()}
       </div>
 
       {/* Tagebuch + Abend beenden */}
@@ -737,21 +835,34 @@ export default function AdventurePanel({
             📖 Ganze Geschichte nachlesen <span className="font-normal text-amber-700">({st.log.length} Einträge)</span>
           </summary>
           <div className="max-h-[28rem] space-y-2 overflow-y-auto px-3 pb-3">
-            {st.log
-              .slice()
+            {(() => {
+              // 🗺️ erster Besuch eines Orts → "Neuer Ort: …" (wie im Ticker)
+              const seenPlaces = new Set<string>();
+              const firstVisit = new Set<number>();
+              st.log.forEach((l, i) => {
+                const m = /^(?:Mit dem Fluchttrank entkommen – )?(.+) erreicht\.$/.exec(l.text);
+                if (m && !seenPlaces.has(m[1])) {
+                  seenPlaces.add(m[1]);
+                  firstVisit.add(i);
+                }
+              });
+              return st.log
+              .map((l, idx) => ({ l, idx }))
               .reverse()
-              .map((l, i) => {
-                const n = narrate(l, run.hero?.name ?? "");
+              .map(({ l, idx }, i) => {
+                const n0 = narrate(l, run.hero?.name ?? "");
+                const n = firstVisit.has(idx) ? { ...n0, title: `Neuer Ort: ${n0.title}` } : n0;
                 return (
                   <div key={`${l.at}-${i}`} className={"flex gap-2 " + (n.big ? "rounded-lg bg-white/80 p-1.5" : "")}>
                     <span className="text-base leading-6">{l.icon}</span>
                     <span className="min-w-0 flex-1">
-                      {n.title ? <span className="block text-xs font-semibold text-neutral-800">{n.title}</span> : null}
+                      {n.title ? <span className="block text-[13.4px] font-semibold text-neutral-800">{n.title}</span> : null}
                       <span className="block font-serif text-[15px] italic leading-snug text-neutral-800">{n.story}</span>
                     </span>
                   </div>
                 );
-              })}
+              });
+            })()}
           </div>
         </details>
         {/* 🧪 nur im Testmodus (Admin → Abenteuer): Schrittzähler + ⏪ Zurück */}

@@ -7,6 +7,7 @@ import type { supabaseAdmin } from "@/lib/supabaseServer";
 import { sha256, randomCode } from "@/lib/crypto";
 import { extraballForced } from "@/lib/botRules";
 import { KUGELTAL, advStyleDef, normalizeMap, parseState, type AdvMapData, type AdvState, type AdvStyle } from "@/lib/adventure";
+import { copyAdventureFeed } from "@/lib/adventureFeed";
 
 type Sb = ReturnType<typeof supabaseAdmin>;
 
@@ -202,5 +203,6 @@ export async function ensureStyleTournament(
   if (plErr) return { t: null, error: `Spieler hinzufügen fehlgeschlagen: ${plErr.message}` };
 
   run.tournaments.push(tr);
+  await copyAdventureFeed(sb, run.id, tr.id); // 📖 bisherige Geschichte in den Ticker des neuen Turniers
   return { t: tr, error: null };
 }

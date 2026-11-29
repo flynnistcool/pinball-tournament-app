@@ -109,15 +109,18 @@ export function rollPathEvent(
     const roll = rnd(); // 40 % Matchplay · 40 % RtP · 20 % Time-Attack
     const rotation = roll >= 0.4 && roll < 0.8;
     const timeplay = roll >= 0.8;
-    const gold = Math.round((kind === "robbers" ? 25 + rnd() * 30 : 10 + rnd() * 10) * goldF);
+    // 🗡️ Räuber: Stärke 0 (Elo 1300) … 1 (Elo 2100) – stärkere Räuber bringen mehr Beute UND verlangen mehr Zoll
+    //    Beute ≈ 25 … 60 Gold (+ bis 5 Zufall), Zoll 20 % … 40 % des eigenen Golds (Nutzer 2026-11-29)
+    const strength = Math.min(1, Math.max(0, (elo - 1300) / 800));
+    const gold = Math.round((kind === "robbers" ? 25 + strength * 35 + rnd() * 5 : 10 + rnd() * 10) * goldF);
     return {
       kind,
       enemy: { name: who.name, icon: who.icon, kind: pick(KINDS, rnd), elo },
       style: timeplay ? "timeplay" : rotation ? "rotation" : "matchplay",
-      playMinutes: rotation ? 5 : null,
+      playMinutes: rotation ? (rnd() < 0.5 ? 5 : 8) : null, // 🔄 unterwegs: 5 oder 8 Minuten (Nutzer 2026-11-29)
       gold,
       xp: kind === "robbers" ? 20 : 15,
-      toll: kind === "robbers" ? Math.max(5, Math.round(opts.gold * 0.2)) : undefined,
+      toll: kind === "robbers" ? Math.max(5, Math.round(opts.gold * (0.2 + 0.2 * strength))) : undefined,
     };
   }
   if (kind === "merchant") {

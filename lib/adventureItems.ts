@@ -46,17 +46,17 @@ export type AdvGear = {
 };
 
 export const ADV_GEAR: AdvGear[] = [
-  { key: "holzflipper", slot: "weapon", icon: "🗡️", name: "Holzflipper", rarity: "common", price: 30, heroPct: 5, hint: "+5 % Score" },
-  { key: "stahlflipper", slot: "weapon", icon: "⚔️", name: "Stahlflipper", rarity: "rare", price: 70, heroPct: 10, hint: "+10 % Score" },
-  { key: "glutklinge", slot: "weapon", icon: "🔥", name: "Glutklinge", rarity: "epic", price: 120, heroPct: 15, vs: { element: "ice", pct: 10 }, hint: "+15 % Score, gegen 🧊 Eis +25 %" },
+  { key: "holzflipper", slot: "weapon", icon: "🗡️", name: "Holzflipper", rarity: "common", price: 60, heroPct: 5, hint: "+5 % Score" },
+  { key: "stahlflipper", slot: "weapon", icon: "⚔️", name: "Stahlflipper", rarity: "rare", price: 140, heroPct: 10, hint: "+10 % Score" },
+  { key: "glutklinge", slot: "weapon", icon: "🔥", name: "Glutklinge", rarity: "epic", price: 240, heroPct: 15, vs: { element: "ice", pct: 10 }, hint: "+15 % Score, gegen 🧊 Eis +25 %" },
   { key: "sternenklinge", slot: "weapon", icon: "✨", name: "Sternenklinge", rarity: "legendary", price: null, heroPct: 20, hint: "+20 % Score (nur an besonderen Orten / bei Endbossen)" },
-  { key: "lederweste", slot: "armor", icon: "🧥", name: "Lederweste", rarity: "common", price: 30, enemyPct: 5, hint: "Gegner −5 %" },
-  { key: "magnetschild", slot: "armor", icon: "🛡️", name: "Magnet-Schild", rarity: "rare", price: 80, enemyPct: 10, hint: "Gegner −10 %" },
+  { key: "lederweste", slot: "armor", icon: "🧥", name: "Lederweste", rarity: "common", price: 60, enemyPct: 5, hint: "Gegner −5 %" },
+  { key: "magnetschild", slot: "armor", icon: "🛡️", name: "Magnet-Schild", rarity: "rare", price: 160, enemyPct: 10, hint: "Gegner −10 %" },
   { key: "ritterruestung", slot: "armor", icon: "🏰", name: "Ritterrüstung", rarity: "epic", price: null, enemyPct: 15, hint: "Gegner −15 % (aus Schloss Schwarzstahl)" },
-  { key: "kickbackring", slot: "amulet", icon: "🔁", name: "Kickback-Ring", rarity: "rare", price: 90, effect: "kickback", hint: "knapp verloren (unter 5 %) → kein ❤️ weg" },
-  { key: "glueckspfennig", slot: "amulet", icon: "🪙", name: "Glückspfennig", rarity: "common", price: 60, effect: "goldplus", hint: "+25 % Gold" },
-  { key: "seherauge", slot: "amulet", icon: "👁️", name: "Seherauge", rarity: "rare", price: 50, effect: "seer", hint: "zeigt im Kampf, was der Gegner würfelt" },
-  { key: "bannring", slot: "amulet", icon: "🧿", name: "Bannring", rarity: "epic", price: 100, effect: "ward", hint: "schützt vor Gegner-Zaubern" },
+  { key: "kickbackring", slot: "amulet", icon: "🔁", name: "Kickback-Ring", rarity: "rare", price: 180, effect: "kickback", hint: "knapp verloren (unter 5 %) → kein ❤️ weg" },
+  { key: "glueckspfennig", slot: "amulet", icon: "🪙", name: "Glückspfennig", rarity: "common", price: 120, effect: "goldplus", hint: "+25 % Gold" },
+  { key: "seherauge", slot: "amulet", icon: "👁️", name: "Seherauge", rarity: "rare", price: 100, effect: "seer", hint: "zeigt im Kampf, was der Gegner würfelt" },
+  { key: "bannring", slot: "amulet", icon: "🧿", name: "Bannring", rarity: "epic", price: 200, effect: "ward", hint: "schützt vor Gegner-Zaubern" },
 ];
 
 export type AdvPotion = {
@@ -76,12 +76,12 @@ export type AdvPotion = {
 };
 
 export const ADV_POTIONS: AdvPotion[] = [
-  { key: "heiltrank", icon: "🧪", name: "Heiltrank", price: 15, use: "now", hint: "+1 ❤️ (sofort)" },
-  { key: "kraftrank", icon: "💪", name: "Kraftrank", price: 25, use: "fight", heroPct: 15, hint: "+15 % Score für einen Kampf" },
-  { key: "nebeltrank", icon: "🌀", name: "Nebeltrank", price: 25, use: "fight", enemyPct: 15, hint: "Gegner −15 % für einen Kampf" },
-  { key: "glueckstrank", icon: "🎲", name: "Glückstrank", price: 20, use: "fight", reroll: true, hint: "Flipper im Kampf neu auslosen (vor dem ersten Score)" },
-  { key: "fluchttrank", icon: "🏃", name: "Fluchttrank", price: 30, use: "flee", hint: "aus einem Ort ohne Rückzug fliehen" },
-  { key: "weihwasser", icon: "💧", name: "Weihwasser", price: 30, use: "fight", vs: { element: "undead", pct: 20 }, hint: "gegen 💀 Untote: Gegner −20 % (sonst ohne Wirkung)" },
+  { key: "heiltrank", icon: "🧪", name: "Heiltrank", price: 30, use: "now", hint: "+1 ❤️ (sofort)" },
+  { key: "kraftrank", icon: "💪", name: "Kraftrank", price: 50, use: "fight", heroPct: 15, hint: "+15 % Score für einen Kampf" },
+  { key: "nebeltrank", icon: "🌀", name: "Nebeltrank", price: 50, use: "fight", enemyPct: 15, hint: "Gegner −15 % für einen Kampf" },
+  { key: "glueckstrank", icon: "🎲", name: "Glückstrank", price: 40, use: "fight", reroll: true, hint: "Flipper im Kampf neu auslosen (vor dem ersten Score)" },
+  { key: "fluchttrank", icon: "🏃", name: "Fluchttrank", price: 50, use: "flee", hint: "aus einem Ort ohne Rückzug fliehen" },
+  { key: "weihwasser", icon: "💧", name: "Weihwasser", price: 50, use: "fight", vs: { element: "undead", pct: 20 }, hint: "gegen 💀 Untote: Gegner −20 % (sonst ohne Wirkung)" },
 ];
 
 export const POTION_SLOTS = 3;
@@ -204,10 +204,10 @@ export type HeroSpell = {
 export const HERO_SPELL_SLOTS = 3;
 
 export const HERO_SPELLS: HeroSpell[] = [
-  { key: "blitz", icon: "⚡", name: "Blitzschlag", price: 60, use: "fight", heroPct: 20, hint: "+20 % Score in einem Kampf" },
-  { key: "ballsperre", icon: "🛑", name: "Ballsperre", price: 60, use: "fight", enemyPct: 15, hint: "Gegner −15 % in einem Kampf" },
-  { key: "zeitschleife", icon: "⏳", name: "Zeitschleife", price: 100, use: "afterLoss", oncePerMap: true, hint: "verlorenen Kampf sofort wiederholen, ohne ❤️-Verlust (1× je Karte)" },
-  { key: "licht", icon: "🕯️", name: "Lichtzauber", price: 40, use: "now", hint: "lichtet den Nebel rund um deinen Ort – du siehst, was dort wartet" },
+  { key: "blitz", icon: "⚡", name: "Blitzschlag", price: 100, use: "fight", heroPct: 20, hint: "+20 % Score in einem Kampf" },
+  { key: "ballsperre", icon: "🛑", name: "Ballsperre", price: 100, use: "fight", enemyPct: 15, hint: "Gegner −15 % in einem Kampf" },
+  { key: "zeitschleife", icon: "⏳", name: "Zeitschleife", price: 180, use: "afterLoss", oncePerMap: true, hint: "verlorenen Kampf sofort wiederholen, ohne ❤️-Verlust (1× je Karte)" },
+  { key: "licht", icon: "🕯️", name: "Lichtzauber", price: 60, use: "now", hint: "lichtet den Nebel rund um deinen Ort – du siehst, was dort wartet" },
 ];
 
 export function heroSpellDef(key: string | null | undefined): HeroSpell | null {

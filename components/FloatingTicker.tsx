@@ -213,7 +213,17 @@ function MobileTickerDock({ code, onWindow, canHide = false }: { code: string; o
 // 🔀 breite Bildschirme (iPad quer, PC): Fenster ODER Leiste unten – Wahl merkt sich das Gerät
 const MODE_KEY = "pb_tickerMode";
 
-export default function FloatingTicker({ code, canHide = false }: { code: string; /** 🙈 Admin darf Meldungen ausblenden */ canHide?: boolean }) {
+export default function FloatingTicker({
+  code,
+  canHide = false,
+  title,
+}: {
+  code: string;
+  /** 🙈 Admin darf Meldungen ausblenden */
+  canHide?: boolean;
+  /** Überschrift statt "📣 Live-Ticker" (z. B. 🗺️ Kartenname im Abenteuer) */
+  title?: string;
+}) {
   const narrow = useNarrow();
   const [mode, setMode] = useState<"window" | "dock">("window");
   useEffect(() => {
@@ -236,11 +246,11 @@ export default function FloatingTicker({ code, canHide = false }: { code: string
   return mode === "dock" ? (
     <MobileTickerDock code={code} onWindow={() => choose("window")} canHide={canHide} />
   ) : (
-    <FloatingTickerWindow code={code} onDock={() => choose("dock")} canHide={canHide} />
+    <FloatingTickerWindow code={code} onDock={() => choose("dock")} canHide={canHide} title={title} />
   );
 }
 
-function FloatingTickerWindow({ code, onDock, canHide = false }: { code: string; onDock?: () => void; canHide?: boolean }) {
+function FloatingTickerWindow({ code, onDock, canHide = false, title }: { code: string; onDock?: () => void; canHide?: boolean; title?: string }) {
   const [box, setBox] = useState<Box | null>(null);
   const boxRef = useRef<Box | null>(null);
   boxRef.current = box;
@@ -400,7 +410,7 @@ function FloatingTickerWindow({ code, onDock, canHide = false }: { code: string;
         className="flex cursor-move touch-none select-none items-center justify-between gap-2 border-b bg-neutral-50 px-3 py-2"
         title="Zum Verschieben ziehen"
       >
-        <span className="text-sm font-semibold">📣 Live-Ticker</span>
+        <span className="min-w-0 truncate text-sm font-semibold">{title || "📣 Live-Ticker"}</span>
         <span className="flex items-center gap-1">
           {onDock ? (
             <button
