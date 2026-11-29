@@ -32,6 +32,8 @@ import {
   enemiesOf,
   trappedHere,
   hasPortal,
+  partyNeedsHearts,
+  targetOriginText,
   currentEnemy,
   heroTitle,
   levelForXp,
@@ -283,6 +285,20 @@ export default function AdventurePanel({
   const gate0 = sel ? canEnter(sel, w) : { ok: false, reason: null };
   const gate = gate0.ok && guard ? { ok: false, reason: `🚧 ${guard.icon} ${guard.name} versperrt den Weg – erst besiegen oder zurückgehen` } : gate0;
   const enemy = sel ? currentEnemy(sel, w) : null;
+  // ⚠️ übermächtiger Boss am gewählten Ort (Boss-Zuschlag über dem des Endbosses / ab 40 %) – Nutzer 2026-11-29
+  const selBossPct = sel && enemy ? Math.max(0, ...enemiesOf(sel, w).slice(enemy.index).map((e) => Math.round(e.bossPct ?? 0))) : 0;
+  const overpowered = selBossPct >= 40;
+  const moveTo = (id: string) => {
+    if (sel && !isHere && overpowered) {
+      const msg =
+        `⚠️ ${sel.name}: übermächtiger Gegner (👑 Boss-Zuschlag +${selBossPct} %).` +
+        (sel.noRetreat ? "\n\n🚪 Kein Rückzug – wer reingeht, kommt nur mit Sieg (oder 🏃 Fluchttrank) wieder raus. Jede Niederlage kostet ❤️, bei 0 ❤️ ist Game Over." : "") +
+        `\n\n💾 Tipp: vorher speichern – bei Game Over geht es am letzten Speicherpunkt weiter (zuletzt: ${placeById(map, st.saved.place)?.name ?? "?"}).` +
+        "\n\nWirklich hingehen?";
+      if (!confirm(msg)) return;
+    }
+    act("move", id).then((ok) => ok && setSelected(null));
+  };
   const xp = run.hero?.xp ?? 0;
   const level = levelForXp(xp);
   const lo = xpForLevel(level);
@@ -318,6 +334,13 @@ export default function AdventurePanel({
         <div className="text-xl tracking-tight" title={`${w.hearts} von ${w.maxHearts} Herzen`}>
           {Array.from({ length: w.maxHearts }, (_, i) => (i < w.hearts ? "❤️" : "🖤")).join("")}
         </div>
+        {/* 👥 Gruppe: Herzen der Mitspieler (fällt einer auf 0 → Game Over für alle) */}
+        {w.party.map((m) => (
+          <div key={m.heroId} className="flex items-center gap-1.5 rounded-full bg-indigo-50 px-2 py-0.5" title={`${m.name}: ${m.hearts} von ${m.maxHearts} Herzen`}>
+            <span className="text-sm font-semibold text-indigo-900">👥 {m.name}</span>
+            <span className="text-base tracking-tight">{Array.from({ length: m.maxHearts }, (_, i) => (i < m.hearts ? "❤️" : "🖤")).join("")}</span>
+          </div>
+        ))}
         <div className="text-lg font-bold tabular-nums text-amber-700">💰 {w.gold}</div>
         {w.quest ? (
           <div className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900" title={w.quest.text}>
@@ -416,7 +439,8 @@ export default function AdventurePanel({
           finalBoss={!!placeById(map, w.place)?.final && !w.travel}
           disabled={off}
           fightRunning={!!fight}
-          onAction={(a, k) => act(a === "light" ? "light" : a, k)}
+          leaderName={run.hero?.name ?? "Held"}
+          onAction={(a, k, forHero) => act(a === "light" ? "light" : a, k, false, forHero ? { forHero } : undefined)}
         />
       ) : null}
 
@@ -472,9 +496,16 @@ export default function AdventurePanel({
             {advStyleDef(fight.style).icon} {advStyleDef(fight.style).label}
           </span>
           {fight.challenge?.kind === "score" && fight.challenge.target ? (
-            <span className="rounded-full bg-fuchsia-100 px-2 py-0.5 text-xs font-bold text-fuchsia-900">
-              🎯 Ziel {Math.round(fight.challenge.target).toLocaleString("de-DE")}
-            </span>
+            // 🎯 Score-Ziel groß und gut sichtbar (Nutzer 2026-11-29)
+            <div className="w-full rounded-lg border-2 border-fuchsia-300 bg-white px-3 py-2">
+              <div className="text-2xl font-black tabular-nums text-fuchsia-900">
+                🎯 Dein Ziel: {Math.round(fight.challenge.target).toLocaleString("de-DE")}
+              </div>
+              <div className="text-xs text-neutral-600">
+                {targetOriginText(fight.challenge.avg, fight.challenge.pct, fight.machineName)} · du spielst allein, ohne Gegner – schaffst du das Ziel, hast
+                du gewonnen
+              </div>
+            </div>
           ) : null}
           {fight.challenge?.stake ? <span className="text-xs text-amber-800">💰 Einsatz {fight.challenge.stake}</span> : null}
           {fight.task ? (
@@ -600,7 +631,7 @@ export default function AdventurePanel({
                   <button
                     type="button"
                     disabled={off || !gate.ok}
-                    onClick={() => act("move", sel.id).then((ok) => ok && setSelected(null))}
+                    onClick={() => moveTo(sel.id)}
                     className="rounded-xl bg-indigo-600 px-3 py-2 text-sm font-bold text-white shadow hover:bg-indigo-700 disabled:opacity-40"
                   >
                     ➡️ Hinziehen
@@ -624,6 +655,12 @@ export default function AdventurePanel({
               {sel.rooms ? (
                 <div className="text-xs font-semibold text-stone-700">
                   🏰 Ortskarte mit {sel.rooms.list.length} Räumen{w.cleared.includes(sel.id) ? " – ✅ geschafft" : ""}
+                </div>
+              ) : null}
+              {overpowered ? (
+                <div className="rounded-lg border-2 border-red-400 bg-red-50 px-2 py-1 text-sm font-bold text-red-800">
+                  ⚠️ Übermächtig: 👑 Boss-Zuschlag +{selBossPct} %
+                  <div className="text-xs font-normal text-red-700">Gedacht für später, wenn dein Held stärker ist – wer zu früh kommt, verliert fast sicher.</div>
                 </div>
               ) : null}
               {sel.noRetreat ? (
@@ -761,7 +798,7 @@ export default function AdventurePanel({
                 {isHere && sel.healHearts > 0 && !fight ? (
                   <button
                     type="button"
-                    disabled={off || w.hearts >= w.maxHearts || w.gold < sel.healCost}
+                    disabled={off || !partyNeedsHearts(w) || w.gold < sel.healCost}
                     onClick={() => act("heal")}
                     className="rounded-xl bg-rose-100 px-3 py-2 text-sm font-semibold text-rose-800 hover:bg-rose-200 disabled:opacity-40"
                   >
@@ -772,7 +809,7 @@ export default function AdventurePanel({
                   <button
                     type="button"
                     disabled={off || !gate.ok}
-                    onClick={() => act("move", sel.id).then((ok) => ok && setSelected(null))}
+                    onClick={() => moveTo(sel.id)}
                     className="rounded-xl bg-indigo-600 px-3 py-2 text-sm font-bold text-white shadow hover:bg-indigo-700 disabled:opacity-40"
                   >
                     ➡️ Hinziehen

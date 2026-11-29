@@ -27,6 +27,7 @@ export default function AdventureHeroCard({
   finalBoss = false,
   disabled,
   fightRunning,
+  leaderName = "dich",
   onAction,
 }: {
   world: AdvWorld;
@@ -38,7 +39,9 @@ export default function AdventureHeroCard({
   finalBoss?: boolean;
   disabled?: boolean;
   fightRunning?: boolean;
-  onAction: (action: "drink" | "prep" | "cast" | "light", key: string) => void;
+  /** 👥 Name des eigenen Helden (Heiltrank-Knöpfe in der Gruppe) */
+  leaderName?: string;
+  onAction: (action: "drink" | "prep" | "cast" | "light", key: string, forHero?: string) => void;
 }) {
   const slots: AdvGearSlot[] = ["weapon", "armor", "amulet"];
   const ward = gearDef(world.equip.amulet)?.effect === "ward";
@@ -96,14 +99,28 @@ export default function AdventureHeroCard({
               {p.use === "flee" ? (
                 <span className="text-[11px] text-neutral-500">wirkt an Orten ohne Rückzug (🏃 Fliehen)</span>
               ) : p.use === "now" ? (
-                <button
-                  type="button"
-                  disabled={disabled || world.hearts >= world.maxHearts}
-                  onClick={() => onAction("drink", k)}
-                  className="rounded-lg bg-rose-100 px-2 py-0.5 text-xs font-semibold text-rose-800 disabled:opacity-40"
-                >
-                  trinken
-                </button>
+                <>
+                  <button
+                    type="button"
+                    disabled={disabled || world.hearts >= world.maxHearts}
+                    onClick={() => onAction("drink", k)}
+                    className="rounded-lg bg-rose-100 px-2 py-0.5 text-xs font-semibold text-rose-800 disabled:opacity-40"
+                  >
+                    {world.party.length ? `für ${leaderName}` : "trinken"}
+                  </button>
+                  {/* 👥 Gruppe: dem Mitspieler geben */}
+                  {world.party.map((m) => (
+                    <button
+                      key={m.heroId}
+                      type="button"
+                      disabled={disabled || m.hearts >= m.maxHearts}
+                      onClick={() => onAction("drink", k, m.heroId)}
+                      className="rounded-lg bg-rose-100 px-2 py-0.5 text-xs font-semibold text-rose-800 disabled:opacity-40"
+                    >
+                      für {m.name}
+                    </button>
+                  ))}
+                </>
               ) : (
                 <button
                   type="button"

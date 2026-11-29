@@ -72,6 +72,8 @@ export type AdvRun = {
   map: AdvMapRow;
   state: AdvState;
   hero: AdvHeroRow;
+  /** 👥 Mitspieler (ohne Anführer) */
+  companions: AdvHeroRow[];
   tournaments: AdvTournamentRow[];
 };
 
@@ -94,6 +96,17 @@ export async function loadRunById(sb: Sb, runId: string): Promise<{ run: AdvRun 
     .maybeSingle();
   if (hErr || !h) return { run: null, error: `Held fehlt: ${hErr?.message ?? "?"}`, status: 500 };
   const skills = await loadHeroSkills(sb, String((h as { id: string }).id));
+  // 👥 Mitspieler der Gruppe
+  const partyIds = (Array.isArray((row.state as { partyHeroIds?: unknown } | null)?.partyHeroIds)
+    ? ((row.state as { partyHeroIds: unknown[] }).partyHeroIds as unknown[]).map(String)
+    : []
+  ).filter((id) => id !== String(row.hero_id));
+  let companions: AdvHeroRow[] = [];
+  if (partyIds.length) {
+    const { data: cs } = await sb.from("adventure_heroes").select("id, profile_id, name, xp, hardcore, created_at").in("id", partyIds);
+    const byId = new Map(((cs ?? []) as AdvHeroRow[]).map((c) => [String(c.id), c]));
+    companions = partyIds.map((id) => byId.get(id)).filter((c): c is AdvHeroRow => !!c);
+  }
   const { data: ts, error: tErr } = await sb
     .from("tournaments")
     .select("id, code, format, play_minutes, status")
@@ -109,6 +122,7 @@ export async function loadRunById(sb: Sb, runId: string): Promise<{ run: AdvRun 
       map: m.map,
       state: { ...parseState(row.state, m.map.data), heroSkills: skills },
       hero: { ...(h as AdvHeroRow), skills },
+      companions,
       tournaments: (ts ?? []) as AdvTournamentRow[],
     },
     error: null,
@@ -153,7 +167,7 @@ function sameStyle(t: AdvTournamentRow, style: AdvStyle, minutes: number | null)
 /** Turnier dieser Spielweise im Abenteuer (vorhanden oder neu angelegt: Flipper der Location + Held als Spieler) */
 export async function ensureStyleTournament(
   sb: Sb,
-  run: Pick<AdvRun, "id" | "locationId" | "map" | "hero" | "tournaments">,
+  run: Pick<AdvRun, "id" | "locationId" | "map" | "hero" | "tournaments"> & { companions?: AdvHeroRow[] },
   style: AdvStyle,
   minutes: number | null
 ): Promise<{ t: AdvTournamentRow | null; error: string | null }> {
@@ -165,7 +179,7 @@ export async function ensureStyleTournament(
     .from("tournaments")
     .insert({
       code: randomCode(6),
-      name: `🗺️ ${run.map.name} · ${run.hero.name} · ${def.icon} ${def.label}${style === "rotation" && minutes ? ` ${minutes} min` : ""}`,
+      name: `🗺️ ${run.map.name} · ${[run.hero.name, ...(run.companions ?? []).map((c) => c.name)].join(" & ")} · ${def.icon} ${def.label}${style === "rotation" && minutes ? ` ${minutes} min` : ""}`,
       admin_pin_hash: sha256("0000"),
       category: "🗺️ Abenteuer",
       match_size: 2,
@@ -195,11 +209,13 @@ export async function ensureStyleTournament(
     .insert(ms.map((x) => ({ tournament_id: tr.id, name: x.name, active: x.active, icon_emoji: x.icon_emoji ?? null })));
   if (mErr) return { t: null, error: `Flipper kopieren fehlgeschlagen: ${mErr.message}` };
 
-  // Held als Spieler (Name des Spielerprofils, damit Statistik/Profil passen)
-  const { data: prof } = await sb.from("profiles").select("name").eq("id", run.hero.profile_id).maybeSingle();
+  // Held(en) als Spieler (Name des Spielerprofils, damit Statistik/Profil passen) – 👥 Gruppe: alle Helden
+  const heroes = [run.hero, ...(run.companions ?? [])];
+  const { data: profs } = await sb.from("profiles").select("id, name").in("id", heroes.map((x) => x.profile_id));
+  const nameOf = new Map(((profs ?? []) as { id: string; name: string | null }[]).map((x) => [String(x.id), x.name]));
   const { error: plErr } = await sb
     .from("players")
-    .insert({ tournament_id: tr.id, name: String((prof as { name?: string } | null)?.name ?? run.hero.name), profile_id: run.hero.profile_id });
+    .insert(heroes.map((x) => ({ tournament_id: tr.id, name: String(nameOf.get(String(x.profile_id)) ?? x.name), profile_id: x.profile_id })));
   if (plErr) return { t: null, error: `Spieler hinzufügen fehlgeschlagen: ${plErr.message}` };
 
   run.tournaments.push(tr);

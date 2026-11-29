@@ -7869,8 +7869,9 @@ try {
   const rows = mps.filter((x) => x.player_id);
 
   // müssen alle scores haben
-  // ⏱️ Timeplay allein: auch 1 Spieler bekommt seinen Platz (sonst bleibt das Match offen)
-  const allHaveScores = (rows.length >= 2 || (rows.length === 1 && isTimeplayFormat)) && rows.every((x) => typeof getScore(x) === "number");
+  // 🏋️ Solo-Match (nur 1 Spieler: Timeplay allein, Abenteuer-Score-Ziel …): auch er bekommt Platz 1, damit Match
+  // und Runde abgeschlossen werden (zählt in der Statistik als Training). Elimination hat eigene Regeln.
+  const allHaveScores = (rows.length >= 2 || (rows.length === 1 && !isEliminationFormat)) && rows.every((x) => typeof getScore(x) === "number");
   //alert(`rows.length >= 2=${rows.length}, rows.every((x) => typeof getScore(x) === "number")=${rows.every((x) => typeof getScore(x) === "number")}`);
   //alert(`allHaveScores=${allHaveScores}`);
   if (!allHaveScores) return;

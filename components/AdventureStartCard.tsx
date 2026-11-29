@@ -21,6 +21,9 @@ type RunInfo = {
   maxHearts: number | null;
   gold: number | null;
   finished: boolean;
+  /** 👥 Namen der Mitspieler; asMate = ich bin Mitspieler (nicht Anführer) */
+  party?: string[];
+  asMate?: boolean;
 };
 type MapInfo = { id: string; name: string; chapter: number; active: boolean };
 
@@ -71,6 +74,27 @@ export default function AdventureStartCard({
   const [mapId, setMapId] = useState("");
   const [locationId, setLocationId] = useState(defaultLocationId ?? "");
   const [difficulty, setDifficulty] = useState<AdvDifficulty>("normal");
+  // 👥 Gruppe (Schritt 13a): ein Mitspieler mit eigenem Helden (vorerst höchstens 1)
+  const [mateProfileId, setMateProfileId] = useState("");
+  const [mateHero, setMateHero] = useState<Hero | null>(null);
+  const [mateLoading, setMateLoading] = useState(false);
+  useEffect(() => {
+    setMateHero(null);
+    if (!mateProfileId) return;
+    let alive = true;
+    setMateLoading(true);
+    fetch(`/api/adventure/hero?profileId=${encodeURIComponent(mateProfileId)}&ts=${Date.now()}`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((j) => alive && setMateHero(j?.ok ? j.hero ?? null : null))
+      .catch(() => alive && setMateHero(null))
+      .finally(() => alive && setMateLoading(false));
+    return () => {
+      alive = false;
+    };
+  }, [mateProfileId]);
+  useEffect(() => {
+    if (mateProfileId && mateProfileId === profileId) setMateProfileId("");
+  }, [profileId, mateProfileId]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -144,7 +168,7 @@ export default function AdventureStartCard({
       const r = await fetch("/api/adventure/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ heroId: hero.id, mapId, locationId, difficulty }),
+        body: JSON.stringify({ heroId: hero.id, mapId, locationId, difficulty, companionHeroIds: mateHero ? [mateHero.id] : [] }),
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j?.ok) setErr(j?.error ?? "Abenteuer konnte nicht gestartet werden");
@@ -226,6 +250,11 @@ export default function AdventureStartCard({
                     {runs.slice(0, 5).map((r) => (
                       <div key={r.runId} className="flex items-center gap-2 text-xs">
                         <span className="font-semibold">{r.mapName}</span>
+                        {r.party?.length || r.asMate ? (
+                          <span className="rounded-full bg-indigo-100 px-1.5 text-[11px] text-indigo-800">
+                            👥 {r.asMate ? "als Mitspieler" : `mit ${r.party?.join(", ")}`}
+                          </span>
+                        ) : null}
                         <span className="text-neutral-500">
                           {r.finished || r.status === "finished" ? "🎉 geschafft" : `❤️ ${r.hearts ?? "?"}/${r.maxHearts ?? "?"} · 💰 ${r.gold ?? 0}`}
                         </span>
@@ -282,6 +311,34 @@ export default function AdventureStartCard({
                       ))}
                     </div>
                   </div>
+                  {/* 👥 Mitspieler (optional) */}
+                  <div className="space-y-1 rounded-xl border border-indigo-100 bg-white p-2">
+                    <label className="block text-sm">
+                      <span className="text-xs text-neutral-500">👥 Mitspieler (optional – zu zweit, jeder mit eigenem Helden)</span>
+                      <select className="mt-1 h-10 w-full rounded-lg border px-2" value={mateProfileId} onChange={(e) => setMateProfileId(e.target.value)}>
+                        <option value="">– allein spielen –</option>
+                        {humans
+                          .filter((p) => p.id !== profileId)
+                          .map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                    {mateProfileId && mateLoading ? <div className="text-xs text-neutral-500">Lade Held …</div> : null}
+                    {mateProfileId && !mateLoading && !mateHero ? (
+                      <div className="text-xs text-amber-700">
+                        Hat noch keinen Helden – oben als Spieler wählen und einen Helden anlegen, dann hier dazunehmen.
+                      </div>
+                    ) : null}
+                    {mateHero ? (
+                      <div className="text-xs text-indigo-800">
+                        🦸 {mateHero.name} · Stufe {levelForXp(mateHero.xp ?? 0)} {heroTitle(levelForXp(mateHero.xp ?? 0))} – eigene ❤️, Gold/Tasche gemeinsam.
+                        Fällt einer auf 0 ❤️, ist für beide Game Over.
+                      </div>
+                    ) : null}
+                  </div>
                   <label className="block text-sm">
                     <span className="text-xs text-neutral-500">Location (Flipper + Bot-Scores)</span>
                     <select className="mt-1 h-10 w-full rounded-lg border px-2" value={locationId} onChange={(e) => setLocationId(e.target.value)}>
@@ -298,11 +355,11 @@ export default function AdventureStartCard({
 
               <button
                 type="button"
-                disabled={busy || !mapId || (!openRun && !locationId)}
+                disabled={busy || !mapId || (!openRun && !locationId) || (!openRun && !!mateProfileId && !mateHero)}
                 onClick={start}
                 className="w-full rounded-xl bg-indigo-600 py-3 text-base font-bold text-white shadow hover:bg-indigo-700 disabled:opacity-40"
               >
-                {openRun ? "▶ Abenteuer weiterspielen" : "🗺️ Abenteuer starten"}
+                {openRun ? "▶ Abenteuer weiterspielen" : mateHero ? `👥 Abenteuer zu zweit starten` : "🗺️ Abenteuer starten"}
               </button>
             </>
           ) : null}

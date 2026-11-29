@@ -29,12 +29,28 @@ export async function GET(req: Request) {
       .order("created_at", { ascending: false })
       .limit(20);
     if (error) return fail(`Abenteuer laden fehlgeschlagen (supabase_adventure_runs.sql ausgeführt?): ${error.message}`, 500);
-    const list = (rs ?? []) as {
+    // 👥 Abenteuer, in denen dieser Held Mitspieler ist
+    const { data: rsMate } = await sb
+      .from("adventure_runs")
+      .select("id, map_id, status, created_at, state, adventure_maps(name)")
+      .contains("state", { partyHeroIds: [h.hero.id] })
+      .neq("hero_id", h.hero.id)
+      .order("created_at", { ascending: false })
+      .limit(20);
+    const all = [...(rs ?? []), ...(rsMate ?? [])].sort((a, b) =>
+      String((b as { created_at?: string }).created_at ?? "").localeCompare(String((a as { created_at?: string }).created_at ?? ""))
+    );
+    const list = all as {
       id: string;
       map_id: string | null;
       status: string | null;
       created_at: string | null;
-      state: { world?: { place?: string; hearts?: number; maxHearts?: number; gold?: number }; finished?: boolean; fight?: { code?: string } | null } | null;
+      state: {
+        world?: { place?: string; hearts?: number; maxHearts?: number; gold?: number; party?: { heroId?: string; name?: string; hearts?: number; maxHearts?: number }[] };
+        finished?: boolean;
+        fight?: { code?: string } | null;
+        partyHeroIds?: string[];
+      } | null;
       adventure_maps: { name?: string } | { name?: string }[] | null;
     }[];
     // Turnier zum Öffnen je Abenteuer: das des laufenden Kampfs, sonst das zuletzt angelegte
@@ -58,6 +74,9 @@ export async function GET(req: Request) {
         maxHearts: r.state?.world?.maxHearts ?? null,
         gold: r.state?.world?.gold ?? null,
         finished: r.state?.finished === true || r.status === "finished",
+        // 👥 Gruppe: Namen der anderen Helden + bin ich Mitspieler?
+        party: (r.state?.world?.party ?? []).map((m) => String(m.name ?? "Held")),
+        asMate: (r.state?.partyHeroIds ?? [])[0] !== undefined && (r.state?.partyHeroIds ?? [])[0] !== h.hero!.id,
       };
     });
     const skills = await loadHeroSkills(sb, h.hero.id);

@@ -338,7 +338,13 @@ export type AdvWorld = {
   /** 📋 angenommener Auftrag + heute schon genommene */
   quest: AdvQuest | null;
   questsTaken: string[];
+  /** 👥 Gruppe (Schritt 13): die MITSPIELER (ohne den Anführer, dessen Herzen sind hearts/maxHearts).
+   *  Herzen je Held; Gold, Tasche, Ausrüstung gehören allen. Fällt einer auf 0 → Game Over für alle. */
+  party: AdvPartyMember[];
 };
+
+/** 👥 Mitspieler in der Gruppe (Herzen je Held) */
+export type AdvPartyMember = { heroId: string; name: string; hearts: number; maxHearts: number };
 
 export type AdvFight = {
   /** Turnier, in dem der Kampf läuft (je Spielweise eins) */
@@ -372,7 +378,15 @@ export type AdvFight = {
   /** 🏰 Kampf in diesem Raum der Ortskarte */
   roomId?: string | null;
   /** 🎸 Herausforderung: Art, Score-Ziel, Einsatz */
-  challenge?: { placeId: string; kind: "score" | "task" | "duel"; target: number | null; stake: number } | null;
+  challenge?: {
+    placeId: string;
+    kind: "score" | "task" | "duel";
+    target: number | null;
+    stake: number;
+    /** 🎯 Score-Ziel: woher das Ziel kommt (dein Ø + Aufschlag, oder fester Wert) */
+    avg?: number | null;
+    pct?: number | null;
+  } | null;
   /** 🏷️ Tags des Kampf-Flippers (für 📋 Aufträge) */
   machineTags?: string[];
   /** ⏱️ Time-Attack: Aufgabe + Zeitlimit (Sekunden; limitSec = mit Boni) */
@@ -395,6 +409,8 @@ export type AdvCalc = {
   bossPct?: number;
   /** ⏱️ Time-Attack: Zeit gegen Limit */
   time?: { timeMs: number | null; baseLimitSec: number; limitSec: number; task: string } | null;
+  /** 🎯 Score-Ziel (Herausforderung): "Gegner" ist hier das Ziel – Erklärung, wie es entstanden ist */
+  target?: { avg: number | null; pct: number | null } | null;
   won: boolean;
   notes: string[];
 };
@@ -430,6 +446,8 @@ export type AdvState = {
   difficulty: AdvDifficulty;
   /** ⭐ Fähigkeiten des Helden (vom Server aus adventure_heroes.skills übernommen – nicht Teil des Spielstands) */
   heroSkills?: string[];
+  /** 👥 alle Helden der Gruppe (Anführer zuerst) – zum Finden des Abenteuers je Held */
+  partyHeroIds?: string[];
 };
 
 /** Spielstand ohne Verlauf (für den Verlauf selbst) */
@@ -477,6 +495,7 @@ function cloneWorld(w: AdvWorld): AdvWorld {
     challengeVisit: { ...(w.challengeVisit ?? {}) },
     quest: w.quest ? { ...w.quest } : null,
     questsTaken: [...(w.questsTaken ?? [])],
+    party: (w.party ?? []).map((m) => ({ ...m })),
     rooms: Object.fromEntries(
       Object.entries(w.rooms ?? {}).map(([k, v]) => [k, { ...v, visited: [...v.visited], done: [...v.done], keys: [...v.keys], defeated: { ...v.defeated } }])
     ),
@@ -521,6 +540,7 @@ export function initialState(map: AdvMapData, now = new Date(), difficulty: AdvD
     challengeVisit: {},
     quest: null,
     questsTaken: [],
+    party: [],
   };
   return withLog(
     {
@@ -582,6 +602,16 @@ export function parseState(raw: unknown, map: AdvMapData): AdvState {
     challengeVisit: w?.challengeVisit && typeof w.challengeVisit === "object" ? { ...w.challengeVisit } : {},
     quest: w?.quest ?? null,
     questsTaken: Array.isArray(w?.questsTaken) ? w!.questsTaken.map(String) : [],
+    party: Array.isArray(w?.party)
+      ? w!.party
+          .filter((m) => m && typeof m.heroId === "string")
+          .map((m) => ({
+            heroId: String(m.heroId),
+            name: String(m.name ?? "Held"),
+            hearts: Number(m.hearts ?? START_HEARTS),
+            maxHearts: Number(m.maxHearts ?? START_HEARTS),
+          }))
+      : [],
   });
   const world = fixWorld(s.world);
   return {
@@ -602,7 +632,32 @@ export function parseState(raw: unknown, map: AdvMapData): AdvState {
     lastFightLost: s.lastFightLost === true,
     difficulty: s.difficulty === "easy" || s.difficulty === "hard" ? s.difficulty : "normal",
     heroSkills: Array.isArray(s.heroSkills) ? s.heroSkills.map(String) : [],
+    partyHeroIds: Array.isArray(s.partyHeroIds) ? s.partyHeroIds.map(String) : undefined,
   };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 👥 Gruppe (Schritt 13a)
+
+/** Gruppe beim Start eintragen: Mitspieler mit vollen Herzen (wie der Anführer) */
+export function withParty(st: AdvState, leaderHeroId: string, members: { heroId: string; name: string }[]): AdvState {
+  const party: AdvPartyMember[] = members.map((m) => ({ heroId: m.heroId, name: m.name, hearts: st.world.maxHearts, maxHearts: st.world.maxHearts }));
+  return {
+    ...st,
+    world: { ...cloneWorld(st.world), party: party.map((m) => ({ ...m })) },
+    saved: { ...cloneWorld(st.saved), party: party.map((m) => ({ ...m })) },
+    partyHeroIds: [leaderHeroId, ...members.map((m) => m.heroId)],
+  };
+}
+
+/** 👥 alle Herzen voll (Gruppe) – z. B. nach Game Over */
+function fullHearts(w: AdvWorld): AdvWorld {
+  return { ...w, hearts: w.maxHearts, party: (w.party ?? []).map((m) => ({ ...m, hearts: m.maxHearts })) };
+}
+
+/** 👥 hat irgendwer in der Gruppe noch nicht alle Herzen? */
+export function partyNeedsHearts(w: AdvWorld): boolean {
+  return w.hearts < w.maxHearts || (w.party ?? []).some((m) => m.hearts < m.maxHearts);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -908,6 +963,18 @@ function arrive(map: AdvMapData, st: AdvState, world: AdvWorld, place: AdvPlace,
 // ─────────────────────────────────────────────────────────────────────────────
 // 🛤️ Weg-Ereignisse (Schritt 10a)
 
+/** 🧭 Abkürzung: wohin führt der geheime Pfad? Der noch versteckte Ort, der dem Ziel am nächsten liegt (null = keiner).
+ *  canGo = man darf dort hin (verschlossene Orte nur ansehen, nicht betreten). */
+export function shortcutPlace(map: AdvMapData, world: AdvWorld, targetId: string): { place: AdvPlace; canGo: boolean; reason: string | null } | null {
+  const target = placeById(map, targetId);
+  if (!target) return null;
+  const hidden = map.places.filter((pl) => visibility(map, world, pl.id) === "hidden");
+  const near = hidden.sort((a, b) => Math.hypot(a.x - target.x, a.y - target.y) - Math.hypot(b.x - target.x, b.y - target.y))[0];
+  if (!near) return null;
+  const gate = canEnter(near, world);
+  return { place: near, canGo: gate.ok, reason: gate.reason };
+}
+
 /** Ereignis klären (ohne Kampf): Wegzoll zahlen, Schatz nehmen, Falle, Glücksrad, Händler, Abkürzung → weiter zum Ziel.
  *  "buy:<key>" kauft beim wandernden Händler (bleibt stehen), "ok" zieht weiter. "fight" erledigt die Route. */
 export function eventChoice(map: AdvMapData, st: AdvState, choice: string, now = new Date(), rnd: () => number = Math.random): AdvResult {
@@ -992,12 +1059,19 @@ export function eventChoice(map: AdvMapData, st: AdvState, choice: string, now =
       }
     } else msg = "Am Glücksrad vorbeigegangen.";
   } else if (ev.kind === "shortcut") {
-    // versteckten Ort aufdecken: der nächste noch unsichtbare Ort zum Ziel
-    const hidden = map.places.filter((pl) => visibility(map, world, pl.id) === "hidden");
-    const near = hidden.sort((a, b) => Math.hypot(a.x - target.x, a.y - target.y) - Math.hypot(b.x - target.x, b.y - target.y))[0];
-    if (near) {
-      world.revealed.push(near.id);
-      msg = `Abkürzung entdeckt: ${near.name} ist jetzt auf der Karte zu sehen.`;
+    // 🧭 versteckten Ort aufdecken (der nächste noch unsichtbare Ort zum Ziel) – "follow": direkt dorthin gehen
+    // (einmalig, als Einbahnstraße; verschlossene Orte nur ansehen – Nutzer 2026-11-29)
+    const sc = shortcutPlace(map, world, target.id);
+    if (choice === "follow") {
+      if (!sc) return { ok: false, error: "Der Pfad führt nirgendwohin." };
+      if (!sc.canGo) return { ok: false, error: sc.reason ?? "Dort kommst du (noch) nicht hinein." };
+      world.revealed.push(sc.place.id);
+      const logged = withLog({ ...st, world }, "🧭", `Abkürzung genommen: über einen geheimen Pfad nach ${sc.place.name}.`, now);
+      return { ok: true, state: arrive(map, logged, cloneWorld(logged.world), sc.place, now, rnd) };
+    }
+    if (sc) {
+      world.revealed.push(sc.place.id);
+      msg = `Abkürzung entdeckt: ${sc.place.name} ist jetzt auf der Karte zu sehen.`;
     } else msg = "Ein schöner Pfad – aber hier gibt es nichts Neues mehr.";
   }
   const logged = withLog({ ...st, world }, icon, msg, now);
@@ -1010,11 +1084,13 @@ export function heal(map: AdvMapData, st: AdvState, now = new Date()): AdvResult
   const place = placeById(map, st.world.place);
   if (!place || place.healHearts <= 0) return { ok: false, error: "Hier kann man nicht heilen." };
   const extra = (st.heroSkills ?? []).includes("zaeh") ? 1 : 0;
-  if (st.world.hearts >= st.world.maxHearts && !(st.world.cursed && place.healHearts >= 99)) return { ok: false, error: "Du hast schon alle Herzen." };
+  if (!partyNeedsHearts(st.world) && !(st.world.cursed && place.healHearts >= 99)) return { ok: false, error: "Du hast schon alle Herzen." };
   if (st.world.gold < place.healCost) return { ok: false, error: `Zu wenig Gold (${place.healCost} nötig).` };
   const world = cloneWorld(st.world);
   world.gold -= place.healCost;
   world.hearts = Math.min(world.maxHearts, world.hearts + place.healHearts + extra);
+  // 👥 Gruppe: alle rasten mit (die Fähigkeit "Zäh" gilt nur für den eigenen Helden)
+  for (const m of world.party) m.hearts = Math.min(m.maxHearts, m.hearts + place.healHearts);
   const cleansed = world.cursed && place.healHearts >= 99;
   if (cleansed) world.cursed = false;
   let next = withLog(
@@ -1157,7 +1233,20 @@ export function resolveFight(
     } else if (f0.challenge.kind === "score") {
       const target = f0.challenge.target ?? 0;
       won = r.heroScore != null && r.heroScore >= target;
-      calc = { enemyName: f0.enemyName, heroScore: r.heroScore ?? 0, heroPct: 0, heroAdj: r.heroScore ?? 0, heroParts: [], enemyScore: target, enemyPct: 0, enemyAdj: target, enemyParts: [], won, notes: ["🎯 Score-Ziel (echter Score, ohne Boni)"] };
+      calc = {
+        enemyName: f0.enemyName,
+        heroScore: r.heroScore ?? 0,
+        heroPct: 0,
+        heroAdj: r.heroScore ?? 0,
+        heroParts: [],
+        enemyScore: target,
+        enemyPct: 0,
+        enemyAdj: target,
+        enemyParts: [],
+        target: { avg: f0.challenge.avg ?? null, pct: f0.challenge.pct ?? null },
+        won,
+        notes: ["🎯 Score-Ziel (echter Score, ohne Boni)"],
+      };
     } else if (r.heroScore != null && r.enemyScore != null) {
       const mods = fightMods(st.world, f0.potions ?? [], f0.spell ?? null, !!f0.spellBlocked, f0.spellsCast ?? [], st.heroSkills ?? [], null);
       const heroAdj = r.heroScore * (1 + mods.heroPct / 100);
@@ -1337,6 +1426,10 @@ function resolveFightInner(
         if (place.rewardItem === "herzkristall") {
           world.maxHearts += 1;
           world.hearts += 1;
+          for (const m of world.party) {
+            m.maxHearts += 1;
+            m.hearts += 1;
+          }
         }
         if (it && !gearDef(place.rewardItem)) extras.push(`${it.icon} ${it.name}`);
         // 🛡️ Ausrüstung als feste Belohnung (z. B. Ritterrüstung, Sternenklinge): anlegen, wenn besser
@@ -1414,7 +1507,7 @@ function resolveFightInner(
   // 💀 Game Over (Nutzer 2026-11-29): genau zurück zum Stand am letzten Speicherpunkt (Gold, Gegenstände, Orte …),
   // nur die Herzen sind wieder voll. Erfahrung/Stufe/Fähigkeiten hängen am Helden und bleiben.
   const saved = cloneWorld(st.saved);
-  world = { ...saved, hearts: saved.maxHearts };
+  world = fullHearts(saved);
   const savePlace = placeById(map, saved.place);
   next = withLog({ ...next, world, saved: cloneWorld(world) }, "💀", `Game Over gegen ${f.enemyName}. Zurück in ${savePlace?.name ?? "?"}.`, now);
   return { ok: true, state: next, xp: 0, finishedNow: false };
@@ -1692,11 +1785,22 @@ export function buyRelic(map: AdvMapData, st: AdvState, now = new Date()): AdvRe
 }
 
 /** 🧪 Heiltrank sofort trinken */
-export function drinkNow(st: AdvState, key: string, now = new Date()): AdvResult {
+export function drinkNow(st: AdvState, key: string, now = new Date(), forHeroId: string | null = null): AdvResult {
   const pot = potionDef(key);
   if (!pot || pot.use !== "now") return { ok: false, error: "Diesen Trank legt man für den Kampf bereit." };
   const i = st.world.potions.indexOf(key);
   if (i < 0) return { ok: false, error: "Hast du nicht in der Tasche." };
+  // 👥 einem Mitspieler geben
+  const mate = forHeroId ? st.world.party.find((m) => m.heroId === forHeroId) : null;
+  if (forHeroId && !mate) return { ok: false, error: "Diesen Mitspieler gibt es in der Gruppe nicht." };
+  if (mate) {
+    if (mate.hearts >= mate.maxHearts) return { ok: false, error: `${mate.name} hat schon alle Herzen.` };
+    const world = cloneWorld(st.world);
+    world.potions.splice(i, 1);
+    const m = world.party.find((x) => x.heroId === mate.heroId) as AdvPartyMember;
+    m.hearts = Math.min(m.maxHearts, m.hearts + 1);
+    return { ok: true, state: withLog({ ...st, world }, "🧪", `Heiltrank für ${m.name}: ${m.hearts}/${m.maxHearts} ❤️.`, now) };
+  }
   if (st.world.hearts >= st.world.maxHearts) return { ok: false, error: "Du hast schon alle Herzen." };
   const world = cloneWorld(st.world);
   world.potions.splice(i, 1);
@@ -1780,7 +1884,7 @@ function resolvePathFight(
   }
   // 💀 Game Over: genau zurück zum Stand am letzten Speicherpunkt
   const saved = cloneWorld(st.saved);
-  const back: AdvWorld = { ...saved, hearts: saved.maxHearts, travel: null };
+  const back: AdvWorld = { ...fullHearts(saved), travel: null };
   const savePlace = placeById(map, saved.place);
   next = withLog({ ...next, world: back, saved: cloneWorld(back) }, "💀", `Game Over unterwegs gegen ${foe.name}. Zurück in ${savePlace?.name ?? "?"}.`, now);
   return { ok: true, state: next, xp: 0, finishedNow: false };
@@ -1982,6 +2086,10 @@ function resolveRoomFight(
         if (place.rewardItem === "herzkristall") {
           world.maxHearts += 1;
           world.hearts += 1;
+          for (const m of world.party) {
+            m.maxHearts += 1;
+            m.hearts += 1;
+          }
         }
         if (it && !gearDef(place.rewardItem)) extras.push(`${it.icon} ${it.name}`);
         if (gearDef(place.rewardItem)) extras.push(takeFind(world, place.rewardItem));
@@ -2028,7 +2136,7 @@ function resolveRoomFight(
   }
   // 💀 Game Over: genau zurück zum Stand am letzten Speicherpunkt
   const saved = cloneWorld(st.saved);
-  const back: AdvWorld = { ...saved, hearts: saved.maxHearts, travel: null, insideAt: null };
+  const back: AdvWorld = { ...fullHearts(saved), travel: null, insideAt: null };
   const savePlace = placeById(map, saved.place);
   next = withLog({ ...next, world: back, saved: cloneWorld(back) }, "💀", `Game Over in ${place.name}. Zurück in ${savePlace?.name ?? "?"}.`, now);
   return { ok: true, state: next, xp: 0, finishedNow: false };
@@ -2112,12 +2220,26 @@ export function challengeOpen(place: AdvPlace, world: AdvWorld): boolean {
 }
 
 /** Herausforderung angenommen: Einsatz abziehen, Kampf als Herausforderung markieren (Route legt das Match an) */
-export function attachChallenge(st: AdvState, placeId: string, kind: AdvChallenge["kind"], target: number | null, stake: number): AdvState {
+export function attachChallenge(
+  st: AdvState,
+  placeId: string,
+  kind: AdvChallenge["kind"],
+  target: number | null,
+  stake: number,
+  origin: { avg: number | null; pct: number | null } | null = null
+): AdvState {
   if (!st.fight) return st;
   const world = cloneWorld(st.world);
   const s = Math.min(world.gold, Math.max(0, stake));
   world.gold -= s;
-  return { ...st, world, fight: { ...st.fight, challenge: { placeId, kind, target, stake: s } } };
+  return { ...st, world, fight: { ...st.fight, challenge: { placeId, kind, target, stake: s, avg: origin?.avg ?? null, pct: origin?.pct ?? null } } };
+}
+
+/** 🎯 Erklärung des Score-Ziels (Kampf-Kasten + Rechnung) */
+export function targetOriginText(avg: number | null | undefined, pct: number | null | undefined, machineName?: string | null): string {
+  const fmt = (n: number) => Math.round(n).toLocaleString("de-DE");
+  if (avg) return `dein Ø${machineName ? ` an ${machineName}` : ""} ${fmt(avg)} + ${pct ?? 0} %`;
+  return `fester Wert – du hast${machineName ? ` an ${machineName}` : " hier"} noch zu wenige Scores (ab 3 zählt dein Ø)`;
 }
 
 function resolveChallenge(
@@ -2486,7 +2608,7 @@ export const KUGELTAL: { name: string; chapter: number; data: AdvMapData } = {
       P({ id: "gruft", style: "rotation", playMinutes: 10, x: 165, y: 180, icon: "💀", name: "Vergessene Gruft", type: "boss",
         rewardGold: 200, rewardXp: 120, rewardItem: "herzkristall", wishTags: ["horror", "klassiker"], noRetreat: true,
         enemies: [{ name: "Lichkönig", icon: "💀", kind: "champion", elo: 2500, spell: "curse", spellChance: 50, element: "undead", bossPct: 50 }],
-        text: "Von Anfang an offen, aber übermächtig. Wer zu früh hineingeht, verliert fast sicher ein Herz." }),
+        text: "Von Anfang an offen, aber übermächtig – und ohne Rückzug. Vorher speichern! Bei Game Over geht es am letzten Speicherpunkt weiter." }),
       // 🌫️ Nebenpfad (optional, wird immer härter, am Ende eine Überraschung) – Nutzer 2026-11-28
       P({ id: "moorrand", x: 430, y: 175, icon: "🌿", name: "Moorrand", type: "fight", rewardGold: 20, rewardXp: 25, wishTags: ["natur", "wasser"],
         together: true,

@@ -21,7 +21,18 @@ const WALK_MAX_MS = 6000;
 export type WalkStop = { at: number; ms: number; icon: string; label: string };
 
 /** Laufen auf dem Weg from → to, von Stelle tStart bis tEnd (0..1) – unterwegs-Halt: bis "at", danach ab "at" weiter */
-type Walk = { from: string; to: string; t0: number; dur: number; prev: AdvWorld; stop: WalkStop | null; tStart: number; tEnd: number };
+type Walk = {
+  from: string;
+  to: string;
+  t0: number;
+  dur: number;
+  prev: AdvWorld;
+  stop: WalkStop | null;
+  tStart: number;
+  tEnd: number;
+  /** 🧭 Abkürzung: Start mitten auf dem Weg, dann auf einem unsichtbaren Pfad direkt zum Ziel */
+  start?: { x: number; y: number } | null;
+};
 
 function curve(a: { x: number; y: number }, b: { x: number; y: number }) {
   return { mx: (a.x + b.x) / 2 + (a.y - b.y) * 0.12, my: (a.y + b.y) / 2 + (b.x - a.x) * 0.12 };
@@ -90,24 +101,29 @@ export default function AdventureMapView({
     const prev = prevRef.current;
     prevRef.current = world;
     if (!world || !prev) return;
-    let seg: { from: string; to: string; tStart: number; tEnd: number } | null = null;
+    let seg: { from: string; to: string; tStart: number; tEnd: number; start?: { x: number; y: number } | null } | null = null;
     if (!prev.travel && world.travel && world.travel.from === prev.place) {
       // 🛤️ los, aber unterwegs passiert etwas: nur bis zur Stelle des Ereignisses laufen
       seg = { from: world.travel.from, to: world.travel.to, tStart: 0, tEnd: TRAVEL_AT };
     } else if (prev.travel && !world.travel && world.place === prev.travel.to) {
       // Ereignis geklärt: von der Stelle weiter bis zum Ziel
       seg = { from: prev.travel.from, to: prev.travel.to, tStart: TRAVEL_AT, tEnd: 1 };
+    } else if (prev.travel && !world.travel && world.place !== prev.travel.to && prev.travel.event?.kind === "shortcut") {
+      // 🧭 Abkürzung genommen: von der Stelle auf dem Weg über einen unsichtbaren Pfad zum versteckten Ort
+      const pa = byId.get(prev.travel.from);
+      const pb = byId.get(prev.travel.to);
+      if (pa && pb) seg = { from: prev.travel.from, to: world.place, tStart: 0, tEnd: 1, start: pointOn(pa, pb, TRAVEL_AT) };
     } else if (!prev.travel && !world.travel && prev.place !== world.place && neighbors(map, prev.place).includes(world.place)) {
       seg = { from: prev.place, to: world.place, tStart: 0, tEnd: 1 };
     }
     if (!seg) return; // z. B. Game Over → Sprung zum Speicherpunkt
-    const a = byId.get(seg.from);
+    const a = seg.start ?? byId.get(seg.from);
     const b = byId.get(seg.to);
     if (!a || !b) return;
     const dist = Math.hypot(b.x - a.x, b.y - a.y) * 1.08 * (seg.tEnd - seg.tStart);
     const dur = Math.max(WALK_MIN_MS * (seg.tEnd - seg.tStart), Math.min(WALK_MAX_MS, (dist / WALK_SPEED) * 1000));
     const t0 = performance.now();
-    setWalk({ ...seg, t0, dur, prev, stop: seg.tStart === 0 && seg.tEnd === 1 ? stopRef.current : null });
+    setWalk({ ...seg, t0, dur, prev, stop: !seg.start && seg.tStart === 0 && seg.tEnd === 1 ? stopRef.current : null });
     setNow(t0);
     onWalkChange?.(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -165,7 +181,7 @@ export default function AdventureMapView({
   // → sonst wirkt er unterwegs viel weiter vorne, als er ist
   const liftAt = (tt: number) => 46 - 38 * Math.sin(Math.PI * Math.max(0, Math.min(1, tt)));
   if (walk) {
-    const a = byId.get(walk.from);
+    const a = walk.start ?? byId.get(walk.from);
     const b = byId.get(walk.to);
     if (a && b) {
       const el = Math.max(0, now - walk.t0);
@@ -182,7 +198,9 @@ export default function AdventureMapView({
       t = Math.max(0, Math.min(1, t));
       const tt = walk.tStart + (walk.tEnd - walk.tStart) * t;
       const p = pointOn(a, b, tt);
-      walker = { x: p.x, y: p.y, bob: stopped ? 0 : Math.abs(Math.sin(el / 180)) * 4, lift: liftAt(tt), stopped };
+      // 🧭 Abkürzung: startet auf dem Weg (niedrig) und steht am Ende über dem Ort
+      const lift = walk.start ? liftAt(TRAVEL_AT) + (46 - liftAt(TRAVEL_AT)) * tt : liftAt(tt);
+      walker = { x: p.x, y: p.y, bob: stopped ? 0 : Math.abs(Math.sin(el / 180)) * 4, lift, stopped };
     }
   } else if (shown?.travel) {
     // 🛤️ steht unterwegs (Ereignis offen) – Schild darüber

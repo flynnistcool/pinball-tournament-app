@@ -7,7 +7,7 @@ import { advItem, boardOffers, challengeModeText, challengeOpen, type AdvMapData
 import { gearDef, heroSpellDef, potionDef } from "@/lib/adventureItems";
 
 const KIND_TEXT = {
-  score: "🎯 Score-Ziel: an einem passenden Flipper einen Score über dem Ziel spielen (dein Ø hier + Aufschlag). Boni zählen hier nicht – nur dein echter Score.",
+  score: "🎯 Score-Ziel: du spielst allein an einem passenden Flipper. Ziel = dein Ø an diesem Flipper + Aufschlag (bei zu wenigen Scores ein fester Wert) – die genaue Zahl siehst du nach dem Annehmen. Boni zählen hier nicht – nur dein echter Score.",
   task: "📋 Aufgabe: eine Timeplay-Aufgabe am Flipper in der Zeit schaffen.",
   duel: "⚔️ Duell gegen die Figur.",
 };
@@ -40,6 +40,11 @@ export function ChallengeCard({
       </div>
       {c.offer ? <div className="text-sm italic text-fuchsia-950">„{c.offer}“</div> : null}
       <div className="text-xs text-neutral-700">{KIND_TEXT[c.kind]}</div>
+      {c.kind === "score" ? (
+        <div className="text-xs font-semibold text-fuchsia-900">
+          🎯 Ziel: dein Ø am ausgelosten Flipper + {c.scorePct} % · ohne Ø: {Math.round(c.fallbackScore).toLocaleString("de-DE")}
+        </div>
+      ) : null}
       <div className="text-xs font-semibold text-fuchsia-900">{challengeModeText(place)}</div>
       {rewards.length ? <div className="text-xs text-amber-800">Belohnung: {rewards.join(" · ")}</div> : null}
       {!open ? (

@@ -2,7 +2,7 @@
 
 // 🛤️ Weg-Ereignis (Abenteuer Schritt 10a): der Held steht mitten auf dem Weg – was passiert, was kann man tun.
 
-import { placeById, type AdvMapData, type AdvWorld } from "@/lib/adventure";
+import { placeById, shortcutPlace, type AdvMapData, type AdvWorld } from "@/lib/adventure";
 import { ADV_BOT_KINDS } from "@/lib/adventure";
 import { EVENT_INFO, MERCHANT_DISCOUNT } from "@/lib/adventureEvents";
 import { POTION_SLOTS, RARITY_ICON, gearDef, itemPrice, potionDef, priceFor } from "@/lib/adventureItems";
@@ -132,12 +132,40 @@ export default function AdventureEventCard({
           </div>
         </>
       ) : (
-        <>
-          <div className="text-sm text-neutral-700">Ein versteckter Pfad … von hier sieht man etwas, das bisher im Dunkeln lag.</div>
-          <button type="button" disabled={disabled} onClick={() => onChoice("ok")} className={btn + " bg-indigo-600 text-white"}>
-            🧭 Ansehen und weiter
-          </button>
-        </>
+        (() => {
+          // 🧭 echte Abkürzung: dem Pfad folgen (direkt zum versteckten Ort) oder nur ansehen und weiter
+          const sc = shortcutPlace(map, world, t.to);
+          return (
+            <>
+              <div className="text-sm text-neutral-700">
+                {sc
+                  ? "Ein versteckter, überwucherter Pfad zweigt ab – wohin er führt, siehst du erst, wenn du ihm folgst."
+                  : "Ein schöner Pfad – aber hier gibt es nichts Neues mehr."}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {sc ? (
+                  <button
+                    type="button"
+                    disabled={disabled || !sc.canGo}
+                    onClick={() => onChoice("follow")}
+                    className={btn + " bg-emerald-600 text-white"}
+                    title={sc.canGo ? "Direkt zum versteckten Ort – nur dieses eine Mal" : sc.reason ?? ""}
+                  >
+                    🧭 Dem Pfad folgen
+                  </button>
+                ) : null}
+                <button type="button" disabled={disabled} onClick={() => onChoice("ok")} className={btn + " bg-indigo-600 text-white"}>
+                  {sc ? `👀 Nur umschauen, weiter nach ${to?.name ?? "?"}` : `➡️ Weiter nach ${to?.name ?? "?"}`}
+                </button>
+              </div>
+              {sc && !sc.canGo ? (
+                <div className="text-xs text-amber-800">Der Pfad endet an einem verschlossenen Tor ({sc.reason}) – du kannst nur hinüberschauen.</div>
+              ) : sc ? (
+                <div className="text-[11px] text-neutral-500">Nur dieses eine Mal – zurück geht es über die normalen Wege.</div>
+              ) : null}
+            </>
+          );
+        })()
       )}
     </div>
   );

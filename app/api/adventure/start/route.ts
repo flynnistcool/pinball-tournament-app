@@ -4,10 +4,11 @@
 // kommt der Code seines Turniers zurück (weiterspielen statt neu).
 // POST { heroId, mapId, locationId, difficulty? } -> { ok: true, code, resumed } | { ok: false, error }
 // difficulty: "easy" | "normal" | "hard" (🎚️ gilt fürs ganze Abenteuer)
+// companionHeroIds?: string[] – 👥 Gruppe (Schritt 13a): Mitspieler-Helden (vorerst höchstens 1)
 
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
-import { initialState } from "@/lib/adventure";
+import { initialState, withParty } from "@/lib/adventure";
 import { ensureStyleTournament, loadMap, loadRunById } from "@/lib/adventureServer";
 import { adventureFeedItems, postAdventureFeed } from "@/lib/adventureFeed";
 
@@ -39,6 +40,18 @@ export async function POST(req: Request) {
       .limit(1);
     if (oErr) return fail(`Abenteuer laden fehlgeschlagen (supabase_adventure_runs.sql ausgeführt?): ${oErr.message}`, 500);
     let runId = open?.length ? String((open[0] as { id: string }).id) : null;
+    if (!runId) {
+      // 👥 als Mitspieler in einer Gruppe auf dieser Karte unterwegs? → dort weiterspielen
+      const { data: mate } = await sb
+        .from("adventure_runs")
+        .select("id")
+        .contains("state", { partyHeroIds: [heroId] })
+        .eq("map_id", mapId)
+        .eq("status", "active")
+        .order("created_at", { ascending: false })
+        .limit(1);
+      if (mate?.length) runId = String((mate[0] as { id: string }).id);
+    }
     const resumed = !!runId;
 
     if (!runId) {
@@ -48,13 +61,26 @@ export async function POST(req: Request) {
       if (!m.map.active) return fail("Diese Karte ist (noch) nicht freigegeben", 400);
       const { data: hero } = await sb.from("adventure_heroes").select("id").eq("id", heroId).maybeSingle();
       if (!hero) return fail("Held nicht gefunden", 404);
+      // 👥 Mitspieler (vorerst höchstens 1, nicht der Anführer selbst)
+      const mateIds = Array.from(
+        new Set((Array.isArray(body?.companionHeroIds) ? body.companionHeroIds : []).map((x: unknown) => String(x ?? "").trim()).filter(Boolean))
+      ).filter((id) => id !== heroId) as string[];
+      if (mateIds.length > 1) return fail("Vorerst geht die Gruppe nur zu zweit", 400);
+      let mates: { heroId: string; name: string }[] = [];
+      if (mateIds.length) {
+        const { data: hs, error: hErr } = await sb.from("adventure_heroes").select("id, name").in("id", mateIds);
+        if (hErr) return fail(hErr.message, 500);
+        mates = ((hs ?? []) as { id: string; name: string }[]).map((x) => ({ heroId: String(x.id), name: String(x.name) }));
+        if (mates.length !== mateIds.length) return fail("Mitspieler-Held nicht gefunden", 404);
+      }
+      const base = initialState(m.map.data, new Date(), body?.difficulty === "easy" || body?.difficulty === "hard" ? body.difficulty : "normal");
       const { data: ins, error: iErr } = await sb
         .from("adventure_runs")
         .insert({
           map_id: mapId,
           hero_id: heroId,
           location_id: locationId,
-          state: initialState(m.map.data, new Date(), body?.difficulty === "easy" || body?.difficulty === "hard" ? body.difficulty : "normal"),
+          state: withParty(base, heroId, mates),
         })
         .select("id")
         .single();

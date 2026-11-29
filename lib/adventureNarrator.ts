@@ -218,6 +218,14 @@ const RULES: Rule[] = [
     v: [(h) => `${h} schüttelt den Kopf und geht am Glücksrad vorbei. Sicher ist sicher.`],
   },
   {
+    re: /^Abkürzung genommen: über einen geheimen Pfad nach (.+)\.$/,
+    title: "Der geheime Pfad",
+    v: [
+      (h, m) => `${h} folgt dem überwucherten Pfad – Dornen, Wurzeln, ein Bach … und plötzlich steht ${h} in ${m[1]}.`,
+      (h, m) => `Mutig biegt ${h} ab. Der schmale Weg windet sich durchs Dickicht und endet in ${m[1]}.`,
+    ],
+  },
+  {
     re: /^Abkürzung entdeckt: (.+) ist jetzt auf der Karte zu sehen\.$/,
     title: "Neuer Ausblick",
     v: [

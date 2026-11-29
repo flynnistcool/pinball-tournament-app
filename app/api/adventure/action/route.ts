@@ -146,7 +146,7 @@ export async function POST(req: Request) {
       if (!res.ok) return fail(res.error, 400);
       next = recordStep(run.state, res.state, "buy");
     } else if (action === "drink") {
-      const res = drinkNow(run.state, String(body?.target ?? ""));
+      const res = drinkNow(run.state, String(body?.target ?? ""), new Date(), body?.forHero ? String(body.forHero) : null);
       if (!res.ok) return fail(res.error, 400);
       next = recordStep(run.state, res.state, "potion");
     } else if (action === "prep") {
@@ -782,7 +782,7 @@ async function createChallenge(sb: Sb, run: AdvRun, bet: boolean): Promise<Res> 
   const fmt = (n: number) => Math.round(n).toLocaleString("de-DE");
   return {
     ok: true,
-    state: attachChallenge(res.state, place.id, "score", target, stake),
+    state: attachChallenge(res.state, place.id, "score", target, stake, { avg: avg ?? null, pct: avg ? c.scorePct : null }),
     message: `🎯 Ziel: ${fmt(target)}${avg ? ` (dein Ø hier ${fmt(avg)} + ${c.scorePct} %)` : " (noch kein Ø an diesem Flipper)"}`,
   };
 }
