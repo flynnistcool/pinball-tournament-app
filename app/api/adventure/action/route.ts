@@ -507,10 +507,10 @@ async function createFight(sb: Sb, run: AdvRun, onPath = false, group = true): P
         .select("id")
         .single();
       if (mmErr || !mm) return { ok: false, error: `Match für ${c.name} anlegen fehlgeschlagen: ${mmErr?.message ?? "?"}`, status: 500 };
-      const ord = [cp.id, ...botPlayers.map((b) => b.id)]
-        .map((id) => ({ id, r: Math.random() }))
-        .sort((a, b) => a.r - b.r)
-        .map((x) => x.id);
+      // 👥 gleicher Startplatz wie der erste Held (sonst muss einer warten) – die Gegner in derselben Reihenfolge
+      const heroSlot = order.indexOf(me.id);
+      const botOrder = order.filter((id) => id !== me.id);
+      const ord = [...botOrder.slice(0, heroSlot), cp.id, ...botOrder.slice(heroSlot)];
       const { error: mpErr2 } = await sb
         .from("match_players")
         .insert(ord.map((pid, i) => ({ match_id: (mm as { id: string }).id, player_id: pid, position: null, start_position: i + 1 })));
