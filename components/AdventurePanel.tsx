@@ -8,7 +8,7 @@
 // Logik: lib/adventure.ts · Server: /api/adventure/run + /api/adventure/action
 
 import { useEffect, useRef, useState } from "react";
-import AdventureMapView from "@/components/AdventureMapView";
+import AdventureMapView, { HERO_FIGURES } from "@/components/AdventureMapView";
 import FloatingWindow from "@/components/FloatingWindow";
 import AdventureHeroCard from "@/components/AdventureHeroCard";
 import AdventureShop from "@/components/AdventureShop";
@@ -331,7 +331,7 @@ export default function AdventurePanel({
       {/* Status */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         {/* 🦸 alle Helden gleichwertig nebeneinander (👥 Gruppe: fällt einer auf 0 ❤️ → Game Over für alle) */}
-        {partyHeroes.map((h) => {
+        {partyHeroes.map((h, hIdx) => {
           const lv = levelForXp(h.xp);
           const a = xpForLevel(lv);
           const b = lv >= MAX_LEVEL ? a : xpForLevel(lv + 1);
@@ -340,7 +340,7 @@ export default function AdventurePanel({
             <div key={h.id} className={"min-w-0 " + (partyHeroes.length > 1 ? "rounded-xl bg-indigo-50/70 px-2 py-1" : "flex flex-wrap items-center gap-x-4")}>
               <div>
                 <div className="text-lg font-bold">
-                  🦸 {h.name} <span className="text-sm font-semibold text-indigo-700">· Stufe {lv} {heroTitle(lv)}</span>
+                  {HERO_FIGURES[hIdx] ?? "🦸"} {h.name} <span className="text-sm font-semibold text-indigo-700">· Stufe {lv} {heroTitle(lv)}</span>
                 </div>
                 <div className="mt-0.5 flex items-center gap-2 text-[11px] text-neutral-500">
                   <div className="h-1.5 w-28 rounded-full bg-neutral-200">
@@ -653,7 +653,7 @@ export default function AdventurePanel({
 
       <div className="grid gap-3" style={insidePlace ? { display: "none" } : undefined}>
         <div className="space-y-1">
-          <AdventureMapView map={map} world={finished ? { ...w, revealed: map.places.map((p) => p.id) } : w} selectedId={selId} onSelect={setSelected} onWalkChange={setWalking} />
+          <AdventureMapView heroCount={1 + w.party.length} map={map} world={finished ? { ...w, revealed: map.places.map((p) => p.id) } : w} selectedId={selId} onSelect={setSelected} onWalkChange={setWalking} />
           <div className="text-[11px] text-neutral-500">
             👆 Orte mit <span className="font-semibold text-amber-600">gelb gestricheltem Ring</span> erreichst du direkt: antippen, dann rechts ➡️ Hinziehen.
           </div>

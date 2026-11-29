@@ -20,6 +20,25 @@ const WALK_MAX_MS = 6000;
 
 export type WalkStop = { at: number; ms: number; icon: string; label: string };
 
+/** 👥 Figuren der Helden (je Held eine; allein nur 🦸) */
+export const HERO_FIGURES = ["🦸", "🧙", "🧝", "🥷"] as const;
+
+/** Heldenfiguren nebeneinander (Gruppe) – Mitte = Position des Helden */
+function HeroFigures({ count, size = 30 }: { count: number; size?: number }) {
+  const n = Math.max(1, Math.min(HERO_FIGURES.length, count));
+  const fs = n > 1 ? Math.round(size * 0.85) : size;
+  const gap = fs * 0.85;
+  return (
+    <>
+      {Array.from({ length: n }, (_, i) => (
+        <text key={i} x={(i - (n - 1) / 2) * gap} textAnchor="middle" fontSize={fs}>
+          {HERO_FIGURES[i]}
+        </text>
+      ))}
+    </>
+  );
+}
+
 /** Laufen auf dem Weg from → to, von Stelle tStart bis tEnd (0..1) – unterwegs-Halt: bis "at", danach ab "at" weiter */
 type Walk = {
   from: string;
@@ -57,6 +76,7 @@ export default function AdventureMapView({
   walkStop = null,
   onWalkChange,
   className,
+  heroCount = 1,
   terrainEdit = false,
   selectedTerrain = null,
   onSelectTerrain,
@@ -75,6 +95,8 @@ export default function AdventureMapView({
   /** true während der Held läuft (Panel sperrt so lange die Knöpfe) */
   onWalkChange?: (walking: boolean) => void;
   className?: string;
+  /** 👥 so viele Heldenfiguren laufen gemeinsam (Gruppe) */
+  heroCount?: number;
   /** 🏞️ Admin: Landschaft bearbeiten (Griffe zeigen, ziehen) */
   terrainEdit?: boolean;
   selectedTerrain?: string | null;
@@ -344,10 +366,10 @@ export default function AdventureMapView({
               ) : null}
               {here ? (
                 <g transform="translate(0 -46)">
-                  <text textAnchor="middle" fontSize={30}>
-                    🦸
+                  <g>
+                    <HeroFigures count={heroCount} />
                     <animateTransform attributeName="transform" type="translate" values="0 0; 0 -6; 0 0" dur="1.4s" repeatCount="indefinite" />
-                  </text>
+                  </g>
                 </g>
               ) : null}
               {edit && map.start === p.id ? (
@@ -377,9 +399,7 @@ export default function AdventureMapView({
       {walker ? (
         // an den Orten gleiche Höhe + Größe wie der stehende Held (translate 0 -46, Schrift 30) → kein Sprung am Anfang/Ende
         <g transform={`translate(${walker.x} ${walker.y - walker.lift - walker.bob})`} style={{ pointerEvents: "none" }}>
-          <text textAnchor="middle" fontSize={30}>
-            🦸
-          </text>
+          <HeroFigures count={heroCount} />
           {walker.stopped ? (
             <g transform="translate(0 -40)">
               {(() => {

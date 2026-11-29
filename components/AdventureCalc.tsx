@@ -56,23 +56,44 @@ export default function AdventureCalc({ calc }: { calc: AdvCalc }) {
     );
   };
   if (calc.group?.length) {
-    // 👥 Gruppenkampf: je Held eine Zeile (angepasste Scores), Team-Wertung
-    const bonus = calc.heroPct ? ` (${calc.heroPct > 0 ? "+" : ""}${calc.heroPct} % Boni)` : "";
+    // 👥 Gruppenkampf: je Held seine Rechnung (eigene Boni) und die Gegner-Rechnung Schritt für Schritt
+    const step = (pct: number, label: string, cls: string) => (
+      <span className={cls}>
+        {" "}
+        {pctTxt(pct)} {label}
+      </span>
+    );
     return (
       <div className={"rounded-xl border px-3 py-2 text-sm " + (calc.won ? "border-emerald-200 bg-emerald-50" : "border-red-200 bg-red-50")}>
         <div className="mb-0.5 text-xs font-semibold text-neutral-600">👥 Gruppenkampf gegen {calc.enemyName}</div>
         {calc.group.map((g, i) => (
-          <div key={i}>
-            <b>{g.name}</b>: {fmt(g.heroScore)}
-            {bonus ? <span className="text-emerald-700">{bonus}</span> : null} = <b>{fmt(g.heroAdj)}</b>
-            <span className="text-neutral-500"> gegen {fmt(g.enemyAdj)}</span> {g.won ? "✅" : "❌"}
-            {calc.teamMode === "avg" && g.enemyAdj > 0 ? <span className="text-xs text-neutral-500"> ({Math.round((g.heroAdj / g.enemyAdj) * 100)} %)</span> : null}
+          <div key={i} className="mb-1">
+            <div>
+              <b>{g.name}</b>: {fmt(g.heroScore)}
+              {(g.heroParts ?? []).map((x, j) => (
+                <span key={j}>{step(x.pct, x.label, x.pct >= 0 ? "text-emerald-700" : "text-red-600")}</span>
+              ))}{" "}
+              = <b>{fmt(g.heroAdj)}</b> {g.won ? "✅" : "❌"}
+              {calc.teamMode === "avg" && g.enemyAdj > 0 ? <span className="text-xs text-neutral-500"> ({Math.round((g.heroAdj / g.enemyAdj) * 100)} %)</span> : null}
+            </div>
+            <div className="pl-4 text-neutral-600">
+              {calc.groupTarget ? (
+                <>
+                  🎯 Ziel <b>{fmt(g.enemyAdj)}</b>
+                </>
+              ) : (
+                <>
+                  gegen {fmt(g.enemyScore)}
+                  {calc.enemyParts.map((x, j) => (
+                    <span key={j}>{step(x.pct, x.label, "text-red-600")}</span>
+                  ))}
+                  {calc.bossPct ? step(calc.bossPct, "👑 Boss", "text-red-700") : null}
+                  {calc.groupPct ? step(calc.groupPct, "👥 Gruppe", "text-indigo-700") : null} = <b>{fmt(g.enemyAdj)}</b>
+                </>
+              )}
+            </div>
           </div>
         ))}
-        <div className="text-xs text-neutral-600">
-          Gegner: echter Score{calc.enemyPct ? ` ${calc.enemyPct > 0 ? "+" : ""}${calc.enemyPct} %` : ""}
-          {calc.bossPct ? ` · 👑 Boss +${calc.bossPct} %` : ""} · 👥 Gruppe +{calc.groupPct ?? 0} %
-        </div>
         <div className="font-bold">{calc.won ? "🏆 Sieg im Abenteuer" : "💔 Niederlage im Abenteuer"}</div>
         {calc.notes.length ? <div className="text-xs text-neutral-600">{calc.notes.join(" · ")}</div> : null}
         <div className="text-[11px] text-neutral-500">Statistik und Turnier zählen nur die echten Scores.</div>

@@ -5,7 +5,7 @@
 // (wer an welchem Flipper, Ziel/Limit) und die Rechnung des letzten Kampfs. Gesteuert wird alles am iPad.
 
 import { useEffect, useState } from "react";
-import AdventureMapView from "@/components/AdventureMapView";
+import AdventureMapView, { HERO_FIGURES } from "@/components/AdventureMapView";
 import AdventureCalc from "@/components/AdventureCalc";
 import AdventureHeroCard from "@/components/AdventureHeroCard";
 import { heroTitle, levelForXp, MAX_LEVEL, xpForLevel, type AdvCalc, type AdvFight, type AdvMapData, type AdvWorld } from "@/lib/adventure";
@@ -98,14 +98,16 @@ function FightLine({ d, dark }: { d: PubData; dark?: boolean }) {
   );
 }
 
-function HeroCardSmall({ h, dark, big }: { h: HeroRow; dark?: boolean; big?: boolean }) {
+function HeroCardSmall({ h, dark, big, figure = "🦸" }: { h: HeroRow; dark?: boolean; big?: boolean; figure?: string }) {
   const level = levelForXp(h.xp);
   const lo = xpForLevel(level);
   const hi = level >= MAX_LEVEL ? lo : xpForLevel(level + 1);
   const pct = hi > lo ? Math.min(100, Math.round(((h.xp - lo) / (hi - lo)) * 100)) : 100;
   return (
     <div className={"rounded-2xl px-4 py-3 " + (dark ? "bg-white/[0.06] ring-1 ring-white/10" : "border border-indigo-100 bg-white")}>
-      <div className={big ? "text-3xl font-black" : "text-lg font-bold"}>🦸 {h.name}</div>
+      <div className={big ? "text-3xl font-black" : "text-lg font-bold"}>
+        {figure} {h.name}
+      </div>
       <div className={(dark ? "text-indigo-200" : "text-indigo-700") + (big ? " text-lg" : " text-sm") + " font-semibold"}>
         Stufe {level} {heroTitle(level)}
       </div>
@@ -132,12 +134,12 @@ export function AdventureTv({ code }: { code: string }) {
           🗺️ {d.map.name} <span className="text-xl font-semibold text-white/50">· Kapitel {d.map.chapter}</span>
           {d.state.finished ? <span className="ml-3 text-2xl text-amber-300">🏁 geschafft</span> : d.state.bossBeaten ? <span className="ml-3 text-2xl text-amber-300">🐉 Endboss besiegt</span> : null}
         </div>
-        <AdventureMapView map={d.map.data} world={w} selectedId={null} />
+        <AdventureMapView map={d.map.data} world={w} selectedId={null} heroCount={rows.length} />
         <FightLine d={d} dark />
       </div>
       <div className="space-y-3">
-        {rows.map((h) => (
-          <HeroCardSmall key={h.id} h={h} dark big={rows.length === 1} />
+        {rows.map((h, i) => (
+          <HeroCardSmall key={h.id} h={h} dark big={rows.length === 1} figure={HERO_FIGURES[i] ?? "🦸"} />
         ))}
         <div className="flex items-center gap-6 rounded-2xl bg-white/[0.06] px-4 py-3 text-white ring-1 ring-white/10">
           <span className="text-3xl font-black tabular-nums text-amber-300">💰 {w.gold}</span>
@@ -180,7 +182,7 @@ export function AdventurePhone({ code, meProfileId }: { code: string; meProfileI
           ))}
         </div>
       ) : null}
-      <HeroCardSmall h={mine} big />
+      <HeroCardSmall h={mine} big figure={HERO_FIGURES[Math.max(0, rows.indexOf(mine))] ?? "🦸"} />
       <div className="flex items-center gap-4 rounded-2xl border bg-white px-4 py-2">
         <span className="text-xl font-black tabular-nums text-amber-700">💰 {w.gold}</span>
         <span className="text-sm text-neutral-600">🏆 {w.wins} Siege</span>
@@ -188,7 +190,7 @@ export function AdventurePhone({ code, meProfileId }: { code: string; meProfileI
       </div>
       <FightLine d={d} />
       {d.state.lastCalc && !d.state.fight ? <AdventureCalc calc={d.state.lastCalc} /> : null}
-      <AdventureMapView map={d.map.data} world={w} selectedId={null} />
+      <AdventureMapView map={d.map.data} world={w} selectedId={null} heroCount={rows.length} />
       <details className="rounded-2xl border bg-white">
         <summary className="cursor-pointer px-4 py-2 text-sm font-semibold">🎒 Tasche, Ausrüstung, Zauber</summary>
         <div className="p-2">

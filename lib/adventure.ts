@@ -429,7 +429,9 @@ export type AdvCalc = {
   /** ⏱️ Time-Attack: Zeit gegen Limit */
   time?: { timeMs: number | null; baseLimitSec: number; limitSec: number; task: string } | null;
   /** 👥 Gruppenkampf: Ergebnis je Held (Anführer zuerst), Gruppen-Zuschlag der Gegner, Wertung */
-  group?: { name: string; heroScore: number; heroAdj: number; enemyScore: number; enemyAdj: number; won: boolean }[] | null;
+  group?: { name: string; heroScore: number; heroAdj: number; enemyScore: number; enemyAdj: number; won: boolean; heroPct?: number; heroParts?: AdvCalcPart[] }[] | null;
+  /** 👥🎯 Gruppe beim Score-Ziel: "gegen" ist das eigene Ziel */
+  groupTarget?: boolean;
   groupPct?: number;
   teamMode?: "any" | "avg";
   /** 👥 Gruppen-Time-Attack: je Held Aufgabe, Zeit und Limit */
@@ -1355,7 +1357,7 @@ export function resolveGroupFight(
     const own = modsFor(r.heroId); // ⭐ eigene Fähigkeiten je Held, Ausrüstung/Tränke/Zauber gemeinsam
     const heroAdj = (r.heroScore as number) * (1 + own.heroPct / 100);
     const enemyAdj = (r.enemyScore as number) * (1 + mods.enemyPct / 100) * (1 + mods.bossPct / 100) * (1 + groupPctOf(map) / 100);
-    return { ...r, heroScore: r.heroScore as number, enemyScore: r.enemyScore as number, heroAdj, enemyAdj, won: heroAdj > enemyAdj };
+    return { ...r, heroScore: r.heroScore as number, enemyScore: r.enemyScore as number, heroAdj, enemyAdj, won: heroAdj > enemyAdj, heroPct: own.heroPct, heroParts: own.hero };
   });
   const boss = !f.pathEnemy && (place?.type === "boss" || !!place?.final || (foe?.bossPct ?? 0) > 0);
   const avgRatio = rows.reduce((t, r) => t + (r.enemyAdj > 0 ? r.heroAdj / r.enemyAdj : 1), 0) / rows.length;
@@ -1365,7 +1367,7 @@ export function resolveGroupFight(
   const base = resolveFight(map, st, { won: teamWon, heroScore: null, enemyScore: null }, now, rnd);
   if (!base.ok) return base;
   let next = base.state;
-  const notes: string[] = [`👥 Gruppe: Gegner +${groupPctOf(map)} %`, boss ? `👑 Boss: Team-Ø ${Math.round(avgRatio * 100)} % (ab 100 % besiegt)` : "einer gewinnt reicht"];
+  const notes: string[] = [boss ? `👑 Boss: Team-Ø ${Math.round(avgRatio * 100)} % (ab 100 % besiegt)` : "👥 einer gewinnt reicht"];
   const calc: AdvCalc = {
     enemyName: f.enemyName,
     heroScore: rows[0].heroScore,
@@ -1377,7 +1379,16 @@ export function resolveGroupFight(
     enemyAdj: rows[0].enemyAdj,
     enemyParts: mods.enemy,
     bossPct: mods.bossPct,
-    group: rows.map((r) => ({ name: r.name, heroScore: r.heroScore, heroAdj: r.heroAdj, enemyScore: r.enemyScore, enemyAdj: r.enemyAdj, won: r.won })),
+    group: rows.map((r) => ({
+      name: r.name,
+      heroScore: r.heroScore,
+      heroAdj: r.heroAdj,
+      enemyScore: r.enemyScore,
+      enemyAdj: r.enemyAdj,
+      won: r.won,
+      heroPct: r.heroPct,
+      heroParts: r.heroParts,
+    })),
     groupPct: groupPctOf(map),
     teamMode: boss ? "avg" : "any",
     won: teamWon,
@@ -1517,6 +1528,7 @@ export function resolveGroupScoreChallenge(
     enemyParts: [],
     group: rows.map((r) => ({ name: r.name, heroScore: r.score, heroAdj: r.score, enemyScore: r.target, enemyAdj: r.target, won: r.won })),
     groupPct: 0,
+    groupTarget: true,
     teamMode: "any",
     won,
     notes: ["🎯 Score-Ziel je Held (echter Score, ohne Boni) – einer schafft es reicht"],

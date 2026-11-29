@@ -30,6 +30,8 @@ import { finalRankingFromResults, loadMatchDisplay, personalRecords } from "@/li
 import { personalKey } from "@/lib/recordWatch";
 import { loadStatsExclusions } from "@/lib/statsExclusions";
 import { effectiveMinutes } from "@/lib/playMinutes";
+import { adventureDisplay } from "@/lib/adventureDisplay";
+import { loadRunByCode } from "@/lib/adventureServer";
 import {
   displayText,
   displayPinList,
@@ -231,6 +233,49 @@ export async function GET(req: Request) {
           .map((m: { id: string }) => String(m.id))
       );
       inTournament = mine.size > 0;
+
+      // 🗺️ Abenteuer: eigene Anzeige (Kampf an diesem Flipper bzw. Überblick: Ort, Gold, Helden, Gegner) – lib/adventureDisplay.ts
+      if (inTournament) {
+        const { data: advRow, error: advErr } = await sb.from("tournaments").select("adventure_run_id").eq("id", t.id).maybeSingle();
+        if (!advErr && (advRow as { adventure_run_id?: string | null } | null)?.adventure_run_id) {
+          const ar = await loadRunByCode(sb, String(t.code));
+          if (ar.run) {
+            const run = ar.run;
+            const w = run.state.world;
+            const heroes = [
+              { name: run.hero.name, xp: Number(run.hero.xp ?? 0), hearts: w.hearts, maxHearts: w.maxHearts },
+              ...w.party.map((m) => ({
+                name: m.name,
+                xp: Number(run.companions.find((c) => String(c.id) === String(m.heroId))?.xp ?? 0),
+                hearts: m.hearts,
+                maxHearts: m.maxHearts,
+              })),
+            ];
+            const outA = adventureDisplay({ flipper, map: run.map.data, mapName: run.map.name, state: run.state, heroes });
+            return NextResponse.json(
+              {
+                ok: true,
+                ...outA,
+                poll: POLL_SEC,
+                tournament: String(t.code),
+                timer: displayTimerInfo(null, 0),
+                active: null,
+                scores: [],
+                best: null,
+                events: [],
+                matchId: null,
+                slides: [],
+                blocks: [],
+                ranking: [],
+                tournamentName: null,
+                deleted: deletedCodes,
+                icon: null,
+              },
+              { headers: NO_STORE }
+            );
+          }
+        }
+      }
 
       // 🎯 Matchplay / Swiss / Round Robin: eigener Weg (lib/displayMatchServer.ts) – Round the Pinball unten
       if (MATCH_DISPLAY_FORMATS.has(String(t.format ?? "")) && inTournament) {
