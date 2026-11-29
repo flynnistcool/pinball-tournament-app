@@ -42,6 +42,8 @@ import {
   placeById,
   resolveFight,
   resolveGroupFight,
+  resolveGroupTimeFight,
+  GROUP_ENEMY_PCT,
   startFight,
   recordStep,
   snapshotOf,
@@ -544,6 +546,33 @@ async function resolve(sb: Sb, run: AdvRun, gaveUp = false): Promise<Res> {
     time_ms?: number | string | null;
     players: { profile_id?: string | null } | { profile_id?: string | null }[] | null;
   }[];
+  // 👥⏱️ Gruppen-Time-Attack: alle Zeiten (Anführer + Mitspieler)
+  if (f.task && f.mates?.length) {
+    const ids = [f.matchId, ...f.mates.map((m) => m.matchId)];
+    const { data: all, error: aErr } = await sb.from("match_players").select("match_id, time_ms, players(profile_id)").in("match_id", ids);
+    if (aErr) return { ok: false, error: aErr.message, status: 500 };
+    const allRows = (all ?? []) as { match_id: string; time_ms: number | string | null; players: { profile_id?: string | null } | { profile_id?: string | null }[] | null }[];
+    const timeFor = (matchId: string, profileId: string): number | null => {
+      const x = allRows.find((r) => {
+        const p = Array.isArray(r.players) ? r.players[0] : r.players;
+        return String(r.match_id) === String(matchId) && String(p?.profile_id ?? "") === String(profileId);
+      });
+      return x?.time_ms != null && x.time_ms !== "" ? Number(x.time_ms) : null;
+    };
+    const results = [
+      { heroId: null, name: run.hero.name, timeMs: timeFor(f.matchId, String(run.hero.profile_id)) },
+      ...f.mates.map((m) => ({ heroId: m.heroId, name: m.name, timeMs: timeFor(m.matchId, m.profileId) })),
+    ];
+    const res = resolveGroupTimeFight(run.map.data, run.state, results, gaveUp);
+    if (!res.ok) return { ok: false, error: res.error, status: 409 };
+    if (res.xp) {
+      await addHeroXp(sb, run.hero.id, res.xp);
+      for (const m of f.mates) await addHeroXp(sb, m.heroId, res.xp);
+    }
+    for (const id of ids) await closeSoloMatch(sb, id);
+    const last = res.state.log[res.state.log.length - 1];
+    return { ok: true, state: res.state, message: last ? `${last.icon} ${last.text}` : undefined, xp: res.xp };
+  }
   // ⏱️ Time-Attack: nur der Held im Match – seine Zeit gegen das Limit
   if (f.task) {
     const heroP = String(run.hero.profile_id);
@@ -731,14 +760,15 @@ async function createTimeFight(sb: Sb, run: AdvRun, onPath: boolean, place: AdvP
   const task = mTasks[Math.floor(Math.random() * mTasks.length)];
 
   // 📏 gelernt: ab 5 echten Zeiten zu dieser Aufgabe → Ø + 20 %
-  let avgMs: number | null = null;
-  const { data: tm } = await sb.from("matches").select("id").eq("task_id", task.id).limit(500);
-  const tmIds = ((tm ?? []) as { id: string }[]).map((x) => String(x.id));
-  if (tmIds.length) {
+  const learnedAvg = async (taskId: string): Promise<number | null> => {
+    const { data: tm } = await sb.from("matches").select("id").eq("task_id", taskId).limit(500);
+    const tmIds = ((tm ?? []) as { id: string }[]).map((x) => String(x.id));
+    if (!tmIds.length) return null;
     const { data: times } = await sb.from("match_players").select("time_ms").in("match_id", tmIds.slice(0, 200)).not("time_ms", "is", null);
     const vals = ((times ?? []) as { time_ms: number | string }[]).map((x) => Number(x.time_ms)).filter((x) => Number.isFinite(x) && x > 0);
-    if (vals.length >= 5) avgMs = vals.reduce((a, b) => a + b, 0) / vals.length;
-  }
+    return vals.length >= 5 ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+  };
+  const avgMs = await learnedAvg(String(task.id));
   const base = baseTimeLimit(String(task.difficulty ?? "medium"), avgMs, onPath ? 100 : place.timeTight, st.difficulty);
 
   const { data: rounds } = await sb.from("rounds").select("number").eq("tournament_id", tid);
@@ -760,7 +790,52 @@ async function createTimeFight(sb: Sb, run: AdvRun, onPath: boolean, place: AdvP
     .insert({ match_id: (match as { id: string }).id, player_id: me.id, position: null, start_position: 1 });
   if (mpErr) return { ok: false, error: `Spieler ins Match setzen fehlgeschlagen: ${mpErr.message}`, status: 500 };
 
+  // 👥 Gruppe (13c): jeder Mitspieler eigener Flipper + eigene Aufgabe + eigenes Limit, in derselben Runde
+  const mates: AdvFightMate[] = [];
+  if (!challengeNpc && run.companions.length) {
+    const used = new Set<string>([String(pick.machine.id)]);
+    for (const c of run.companions) {
+      let cp = (players ?? []).find((p: { profile_id: string | null }) => String(p.profile_id) === String(c.profile_id)) as { id: string } | undefined;
+      if (!cp) {
+        const { data: np, error: npErr } = await sb.from("players").insert({ tournament_id: tid, name: c.name, profile_id: c.profile_id }).select("id").single();
+        if (npErr || !np) return { ok: false, error: `Mitspieler hinzufügen fehlgeschlagen: ${npErr?.message ?? "?"}`, status: 500 };
+        cp = np as { id: string };
+      }
+      const free = candidates.filter((x) => !used.has(x.id));
+      const pk = free.length ? pickMachine(free, place, null) : pick;
+      const mach = pk.machine ?? pick.machine;
+      used.add(String(mach.id));
+      const cTasks = tasksByName.get(String(mach.name ?? "").trim().toLowerCase()) ?? mTasks;
+      const cTask = cTasks[Math.floor(Math.random() * cTasks.length)];
+      const cBase = baseTimeLimit(String(cTask.difficulty ?? "medium"), await learnedAvg(String(cTask.id)), onPath ? 100 : place.timeTight, st.difficulty);
+      const { data: mm, error: mmErr } = await sb
+        .from("matches")
+        .insert({ round_id: (round as { id: string }).id, machine_id: mach.id, status: "open", game_number: 1, task_id: cTask.id })
+        .select("id")
+        .single();
+      if (mmErr || !mm) return { ok: false, error: `Match für ${c.name} anlegen fehlgeschlagen: ${mmErr?.message ?? "?"}`, status: 500 };
+      const { error: mpErr2 } = await sb.from("match_players").insert({ match_id: (mm as { id: string }).id, player_id: cp.id, position: null, start_position: 1 });
+      if (mpErr2) return { ok: false, error: `${c.name} ins Match setzen fehlgeschlagen: ${mpErr2.message}`, status: 500 };
+      mates.push({
+        heroId: String(c.id),
+        name: c.name,
+        profileId: String(c.profile_id),
+        matchId: String((mm as { id: string }).id),
+        machineName: mach.name,
+        task: {
+          id: String(cTask.id),
+          title: String(cTask.title ?? "Aufgabe"),
+          difficulty: String(cTask.difficulty ?? "medium"),
+          baseLimitSec: cBase.sec,
+          limitSec: cBase.sec,
+          learned: cBase.learned,
+        },
+      });
+    }
+  }
+
   const fightInfo = {
+    ...(mates.length ? { mates } : {}),
     code: ens.t.code,
     style: "timeplay" as const,
     matchId: String((match as { id: string }).id),
@@ -790,6 +865,12 @@ async function createTimeFight(sb: Sb, run: AdvRun, onPath: boolean, place: AdvP
     const foe = f.pathEnemy ?? (enemiesOf(place, res.state.world)[f.enemyIndex] ?? null);
     const mods = fightMods(res.state.world, f.potions ?? [], f.spell ?? null, !!f.spellBlocked, f.spellsCast ?? [], st.heroSkills ?? [], foe, !f.pathEnemy && !f.roomId && !!place.final);
     f.task.limitSec = boostedTimeLimit(base.sec, mods);
+    // 👥 Gruppe: alle Limits um den Gruppen-Zuschlag knapper, Mitspieler mit denselben Boni
+    if (f.mates?.length) {
+      const g = 1 + GROUP_ENEMY_PCT / 100;
+      f.task.limitSec = Math.max(20, Math.round(f.task.limitSec / g));
+      for (const m of f.mates) if (m.task) m.task.limitSec = Math.max(20, Math.round(boostedTimeLimit(m.task.baseLimitSec, mods) / g));
+    }
   }
   return { ok: true, state: res.state };
 }

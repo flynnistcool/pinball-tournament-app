@@ -504,16 +504,22 @@ export default function AdventurePanel({
                 <span key={m.heroId}>
                   {" "}
                   · <b>{m.name}</b> an {m.machineName ?? "?"}
+                  {m.task ? (
+                    <span>
+                      {" "}
+                      (📋 {m.task.title} · ⏳ {Math.floor(m.task.limitSec / 60)}:{String(m.task.limitSec % 60).padStart(2, "0")})
+                    </span>
+                  ) : null}
                 </span>
               ))}
               <span className="text-neutral-500">
                 {" "}
-                – Gegner +{GROUP_ENEMY_PCT} % in der Gruppe ·{" "}
+                – {fight.task ? `Limits −${GROUP_ENEMY_PCT} %` : `Gegner +${GROUP_ENEMY_PCT} %`} in der Gruppe ·{" "}
                 {(() => {
                   const pl = placeById(map, fight.placeId);
                   const foeNow = pl && !fight.pathEnemy ? enemiesOf(pl, w)[fight.enemyIndex] : null;
                   const isBoss = !fight.pathEnemy && (pl?.type === "boss" || !!pl?.final || (foeNow?.bossPct ?? 0) > 0);
-                  return isBoss ? "👑 Boss: Team-Durchschnitt zählt" : "einer gewinnt reicht";
+                  return isBoss ? "👑 Boss: Team-Durchschnitt zählt" : fight.task ? "einer schafft es reicht" : "einer gewinnt reicht";
                 })()}{" "}
                 · wer verliert, verliert 1 eigenes ❤️
               </span>

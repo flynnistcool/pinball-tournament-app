@@ -10,6 +10,21 @@ const pctTxt = (p: number) => `${p > 0 ? "+" : "−"} ${Math.abs(p)} %`;
 const mmss = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, "0")}`;
 
 export default function AdventureCalc({ calc }: { calc: AdvCalc }) {
+  if (calc.groupTime?.length) {
+    // 👥⏱️ Gruppen-Time-Attack: je Held Aufgabe, Zeit, Limit
+    return (
+      <div className={"rounded-xl border px-3 py-2 text-sm " + (calc.won ? "border-emerald-200 bg-emerald-50" : "border-red-200 bg-red-50")}>
+        <div className="mb-0.5 text-xs font-semibold text-neutral-600">👥 ⏱️ Gruppen-Time-Attack ({calc.enemyName})</div>
+        {calc.groupTime.map((g, i) => (
+          <div key={i}>
+            <b>{g.name}</b>: 📋 {g.task} – Zeit <b>{g.timeMs != null ? mmss(g.timeMs / 1000) : "–"}</b> · Limit {mmss(g.limitSec)} {g.won ? "✅" : "❌"}
+          </div>
+        ))}
+        <div className="font-bold">{calc.won ? "🏆 Geschafft – Sieg im Abenteuer" : "💔 Nicht geschafft – Niederlage"}</div>
+        {calc.notes.length ? <div className="text-xs text-neutral-600">{calc.notes.join(" · ")}</div> : null}
+      </div>
+    );
+  }
   if (calc.time) {
     const t = calc.time;
     return (

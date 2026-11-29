@@ -218,6 +218,14 @@ const RULES: Rule[] = [
     v: [(h) => `${h} schüttelt den Kopf und geht am Glücksrad vorbei. Sicher ist sicher.`],
   },
   {
+    re: /^Gruppenkampf: (.+)$/,
+    title: "Seite an Seite",
+    v: [
+      (_h, m) => `Zwei Flipper, ein Gegner – die Gruppe kämpft gleichzeitig: ${m[1]}.`,
+      (_h, m) => `Schulter an Schulter stellt sich die Gruppe dem Kampf: ${m[1]}.`,
+    ],
+  },
+  {
     re: /^Abkürzung genommen: über einen geheimen Pfad nach (.+)\.$/,
     title: "Der geheime Pfad",
     v: [
