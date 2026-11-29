@@ -2,6 +2,9 @@
 // - 🤖 KI-Bots (profiles.is_bot)
 // - 🚫 Platzhalter-/Testprofile (profiles.exclude_from_stats)
 // - 🚫 einzelne, als falsch markierte Scores (match_players.stats_ignored) – siehe isIgnoredScoreRow
+// - 🏋️ Matches/Turniere mit höchstens 1 Menschen (mit Bots ODER ganz allein, z. B. Timeplay allein,
+//   Abenteuer-Score-Ziel) = "Training": zählen nicht als Sieg/Niederlage/Platzierung (Nutzer 2026-11-29).
+//   Scores/Zeiten bleiben für Rekorde und Vergleichswerte.
 // Im laufenden Turnier (Leaderboard, Match-Ansicht) sind Bots ganz normal sichtbar –
 // diese Hilfen sind nur für Rekorde, Ranglisten, Spielerstatistiken usw. über Turniere hinweg.
 
@@ -73,11 +76,11 @@ export function humanTournamentResults<
   for (const list of Array.from(byT.values())) {
     const isBot = (r: T) => ex.botProfileIds.has(String(profileOfPlayer(String(r.player_id)) ?? ""));
     const humans = list.filter((r) => !isExcludedProfile(ex, profileOfPlayer(String(r.player_id))));
+    if (humans.length <= 1) continue; // 🏋️ Training (mit Bots oder ganz allein)
     if (!list.some(isBot)) {
       out.push(...humans);
       continue;
     }
-    if (humans.length <= 1) continue; // 🤖 Training
     for (const r of humans) {
       const own = r.final_rank;
       if (typeof own !== "number") {
@@ -114,12 +117,13 @@ export function humanMatchRows<
   for (const list of Array.from(byM.values())) {
     const hasBot = list.some((r) => ex.botProfileIds.has(String(profileOfPlayer(String(r.player_id)) ?? "")));
     const humans = list.filter((r) => !isExcludedProfile(ex, profileOfPlayer(String(r.player_id))));
-    if (!hasBot) {
-      for (const r of humans) out.push(clean(r));
+    if (humans.length <= 1) {
+      // 🏋️ Training (mit Bots oder ganz allein): Score zählt, Platz nicht
+      for (const r of humans) out.push({ ...clean(r), position: null });
       continue;
     }
-    if (humans.length <= 1) {
-      for (const r of humans) out.push({ ...clean(r), position: null });
+    if (!hasBot) {
+      for (const r of humans) out.push(clean(r));
       continue;
     }
     for (const r of humans) {
@@ -203,6 +207,27 @@ export async function loadHumanMatchContext(
     }
   }
 
+  // 🏋️ Solo-Matches OHNE Bot (Timeplay allein, Abenteuer-Score-Ziel/Time-Attack): nur 1 Mensch → Platz zählt nicht
+  if (matchIds.length) {
+    const rest = Array.from(new Set(matchIds.map(String))).filter((id) => !humanPositionsInBotMatches.has(id));
+    if (rest.length) {
+      const all = await fetchAllIn<{ match_id: string; player_id: string }>(rest, (chunk) =>
+        sb.from("match_players").select("match_id, player_id").in("match_id", chunk).order("match_id").order("player_id")
+      );
+      const humansOf = new Map<string, string[]>();
+      for (const r of all.data) {
+        if (excludedPlayerIds.has(String(r.player_id))) continue;
+        const k = String(r.match_id);
+        const list = humansOf.get(k);
+        if (list) list.push(String(r.player_id));
+        else humansOf.set(k, [String(r.player_id)]);
+      }
+      for (const [mId, humans] of Array.from(humansOf.entries())) {
+        if (humans.length === 1) humanPositionsInBotMatches.set(mId, new Map([[humans[0], null]]));
+      }
+    }
+  }
+
   return {
     isExcludedPlayer: (pid) => excludedPlayerIds.has(String(pid)),
     position: (mid, pid, original) => {
@@ -225,13 +250,9 @@ export async function loadHumanResultsContext(
   tournamentIds: readonly string[]
 ): Promise<{ rank: (tournamentId: string, playerId: string, original: number | null | undefined) => number | null }> {
   const adjusted = new Map<string, Map<string, number | null>>();
-  const botProfiles = Array.from(ex.botProfileIds);
-  if (botProfiles.length && tournamentIds.length) {
-    const wanted = new Set(tournamentIds.map(String));
-    const bp = await fetchAllIn<{ id: string; tournament_id: string }>(botProfiles, (chunk) =>
-      sb.from("players").select("id, tournament_id").in("profile_id", chunk).order("id")
-    );
-    const botTournamentIds = Array.from(new Set(bp.data.map((p) => String(p.tournament_id)).filter((id) => wanted.has(id))));
+  // 🏋️ alle Turniere prüfen (nicht nur die mit Bots): mit Bots → Platz unter Menschen, nur 1 Mensch → Training
+  if (tournamentIds.length) {
+    const botTournamentIds = Array.from(new Set(tournamentIds.map(String)));
     if (botTournamentIds.length) {
       const all = await fetchAllIn<{ tournament_id: string; player_id: string; final_rank: number | null }>(
         botTournamentIds,

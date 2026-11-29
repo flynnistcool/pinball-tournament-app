@@ -361,12 +361,13 @@ export async function POST(req: Request) {
       if (placeholderPlayerIds.has(String(r.player_id))) r.tournament_points = 0; // 🚫 Platzhalter: keine TP
     }
 
-    if (botPlayerIds.size > 0 || placeholderPlayerIds.size > 0) {
-      const humans = resultRows.filter(
-        (r) => !botPlayerIds.has(String(r.player_id)) && !placeholderPlayerIds.has(String(r.player_id))
-      ); // schon nach points sortiert
-      if (humans.length <= 1 && botPlayerIds.size > 0) {
-        for (const r of humans) r.tournament_points = 0; // 🤖 Training
+    const humansAll = resultRows.filter(
+      (r) => !botPlayerIds.has(String(r.player_id)) && !placeholderPlayerIds.has(String(r.player_id))
+    );
+    if (botPlayerIds.size > 0 || placeholderPlayerIds.size > 0 || humansAll.length <= 1) {
+      const humans = humansAll; // schon nach points sortiert
+      if (humans.length <= 1) {
+        for (const r of humans) r.tournament_points = 0; // 🏋️ Training (mit Bots oder ganz allein)
       } else {
         const nHumans = humans.length;
         let k = 0;
