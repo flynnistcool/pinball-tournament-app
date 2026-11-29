@@ -40,6 +40,7 @@ import PhoneScoreBalance from "@/components/PhoneScoreBalance";
 import ArcadeTower, { arcadeViewOf } from "@/components/ArcadeTower";
 import ArcadeOverlay, { ArcadeBar, useArcadeMoment } from "@/components/ArcadeOverlay";
 import { arcadeModeDef } from "@/lib/arcade";
+import { AdventurePhone } from "@/components/AdventurePublicView";
 
 const POLL_MS = 6000;
 /** nach dem Speichern so lange Pause (Admin-Seite aktualisiert alle 12 s) */
@@ -196,6 +197,11 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
 
       {loadError ? (
         <div className="mb-3 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">{loadError}</div>
+      ) : null}
+
+      {/* 🗺️ Abenteuer: mein Held, Karte, Tasche, Kampf – nur anschauen (gesteuert am iPad) */}
+      {(data.tournament as { adventure?: boolean } | null | undefined)?.adventure && tab === "match" ? (
+        <AdventurePhone code={code} meProfileId={data.players.find((p) => String(p.id) === String(me.playerId))?.profile_id ?? null} />
       ) : null}
 
       {/* 🕹️ Arcade: Stand + Turm zum Aufklappen + Overlay */}

@@ -25,6 +25,7 @@ import { PointsSystemTvChips } from "@/components/PointsSystemInfo";
 import KeepAwake from "@/components/KeepAwake";
 import PlayerCardsTv from "@/components/PlayerCardsTv";
 import ArcadeTower, { arcadeViewOf as tvArcadeViewOf } from "@/components/ArcadeTower";
+import { AdventureTv } from "@/components/AdventurePublicView";
 import ArcadeOverlay, { useArcadeMoment } from "@/components/ArcadeOverlay";
 import { arcadeModeDef as tvArcadeModeDef } from "@/lib/arcade";
 import ScoreBalanceTv from "@/components/ScoreBalanceTv";
@@ -1705,6 +1706,9 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
           >
           {!data && !error ? (
             <div className="py-24 text-center text-2xl text-white/50">Lade Turnier …</div>
+          ) : (data as any)?.tournament?.adventure ? (
+            // 🗺️ Abenteuer: Karte, Helden der Gruppe, Kampf (nur anschauen – gesteuert am iPad)
+            <AdventureTv code={code} />
           ) : activeTab === "players" ? (
             <PlayerCardsTv code={code} />
           ) : activeTab === "balance" ? (
