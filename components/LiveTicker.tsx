@@ -611,7 +611,18 @@ export default function LiveTicker({
                       </span>
                     </span>
                   ) : (
-                    <span className={tv ? "block text-sm text-white/70" : "block text-[11px] leading-snug text-neutral-600"}>
+                    <span
+                      className={
+                        x.kind === "adventure"
+                          ? // 📖 Abenteuer-Erzähler: ganzer Text, etwas größer und ruhiger zu lesen
+                            tv
+                            ? "block text-base italic leading-snug text-white/85"
+                            : "block text-[13px] italic leading-snug text-neutral-700"
+                          : tv
+                          ? "block text-sm text-white/70"
+                          : "block text-[11px] leading-snug text-neutral-600"
+                      }
+                    >
                       {x.kind === "roundDone" ? (
                         <RoundDoneBody body={x.body} tv={tv} />
                       ) : (x.kind === "matchShort" || x.kind === "waveShort") && shortLines(x).length ? (

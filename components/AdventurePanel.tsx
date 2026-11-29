@@ -15,6 +15,7 @@ import AdventureCalc from "@/components/AdventureCalc";
 import AdventureEventCard from "@/components/AdventureEventCard";
 import AdventureRooms from "@/components/AdventureRooms";
 import { ChallengeCard, QuestBoard } from "@/components/AdventureChallenge";
+import { narrate } from "@/lib/adventureNarrator";
 import { difficultyDef } from "@/lib/adventureEvents";
 import BotPreviewLine from "@/components/BotPreviewLine";
 import { elementDef, gearDef, heroSpellDef, potionDef, skillChoices, skillDef, spellDef } from "@/lib/adventureItems";
@@ -39,6 +40,8 @@ import {
   type AdvState,
 } from "@/lib/adventure";
 import { arcadeDuelWon } from "@/lib/arcade";
+import { adventureUndoOn } from "@/lib/notifications";
+import { useNotificationSettings } from "@/components/useNotificationSettings";
 
 type Hero = { id: string; name: string; xp: number; profile_id: string; skills?: string[] };
 type TInfo = { code: string; format: string | null; play_minutes: number | null; status: string | null };
@@ -79,6 +82,7 @@ export default function AdventurePanel({
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const undoOn = adventureUndoOn(useNotificationSettings()); // 🧪 Testmodus: ⏪ Zurück zeigen
   const rootRef = useRef<HTMLDivElement | null>(null);
   // 🚶 Held läuft gerade (Animation auf der Karte) → Knöpfe kurz sperren
   const [walking, setWalking] = useState(false);
@@ -727,14 +731,31 @@ export default function AdventurePanel({
 
       {/* Tagebuch + Abend beenden */}
       <div className="flex flex-wrap items-start gap-3">
-        <div className="min-w-0 flex-1 space-y-0.5 text-xs text-neutral-600">
-          {st.log.slice(-5).reverse().map((l, i) => (
-            <div key={i} className={i === 0 ? "font-semibold text-neutral-800" : ""}>
-              {l.icon} {l.text}
-            </div>
-          ))}
-        </div>
-        {!finished ? (
+        {/* 📖 Die Geschichte erzählt der Ticker – hier zum Nachlesen in Ruhe (breit), zugeklappt */}
+        <details className="min-w-0 flex-1 rounded-xl border border-amber-200 bg-amber-50/60">
+          <summary className="cursor-pointer select-none px-3 py-2 text-sm font-semibold text-amber-900">
+            📖 Ganze Geschichte nachlesen <span className="font-normal text-amber-700">({st.log.length} Einträge)</span>
+          </summary>
+          <div className="max-h-[28rem] space-y-2 overflow-y-auto px-3 pb-3">
+            {st.log
+              .slice()
+              .reverse()
+              .map((l, i) => {
+                const n = narrate(l, run.hero?.name ?? "");
+                return (
+                  <div key={`${l.at}-${i}`} className={"flex gap-2 " + (n.big ? "rounded-lg bg-white/80 p-1.5" : "")}>
+                    <span className="text-base leading-6">{l.icon}</span>
+                    <span className="min-w-0 flex-1">
+                      {n.title ? <span className="block text-xs font-semibold text-neutral-800">{n.title}</span> : null}
+                      <span className="block font-serif text-[15px] italic leading-snug text-neutral-800">{n.story}</span>
+                    </span>
+                  </div>
+                );
+              })}
+          </div>
+        </details>
+        {/* 🧪 nur im Testmodus (Admin → Abenteuer): Schrittzähler + ⏪ Zurück */}
+        {!finished && undoOn ? (
           <div className="flex items-center gap-1">
             <span
               className="rounded-lg bg-neutral-100 px-2 py-2 text-xs font-semibold tabular-nums text-neutral-600"

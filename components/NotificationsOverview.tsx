@@ -9,6 +9,7 @@ import {
   BADGES,
   PLAYER_DISPLAYS,
   ARCADE_DISPLAYS,
+  ADVENTURE_DISPLAYS,
   DEVICE_LABEL,
   SERVER_FEED_ID,
   NOTIFICATIONS,
@@ -547,6 +548,12 @@ export default function NotificationsOverview() {
           title: "🕹️ Arcade",
           desc: "Einstellungen für Arcade-Läufe – hier nur an/aus je Gerät.",
           list: ARCADE_DISPLAYS,
+        },
+        {
+          key: "adventure",
+          title: "🗺️ Abenteuer",
+          desc: "Einstellungen für das Abenteuer – hier nur an/aus (gilt für alle Geräte).",
+          list: ADVENTURE_DISPLAYS,
         },
       ].map((sec) => (
         <div key={sec.key} className="rounded-xl border">

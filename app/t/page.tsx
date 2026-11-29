@@ -12400,6 +12400,7 @@ async function registerFinalWin(playerId: string, winnerName: string, tvWin: Win
     if (eloBasis === eloBasisRef.current) return;
     eloBasisRef.current = eloBasis;
     if (!eloBasis) return; // keine fertigen Runden -> nichts zu rechnen
+    if (data?.tournament?.adventure_run_id) return; // 🗺️ Abenteuer: nur gegen Bots → keine Elo, nichts zu rechnen
 
     // Kurz warten, bis alle Plätze gespeichert sind -> dann EINMAL rechnen
     if (eloRecalcTimerRef.current) clearTimeout(eloRecalcTimerRef.current);
@@ -15404,7 +15405,15 @@ const tasksById = useMemo(() => {
   {/* Aktionen: links Ablauf, rechts Gefahrenzone */}
   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-neutral-100 bg-neutral-50/60 px-4 py-3">
     <div className="flex flex-wrap items-center gap-3">
-      {!isFinished ? (
+      {/* 🗺️ Abenteuer: kein "Turnier beenden" – es endet automatisch mit dem Kapitel (alle Turniere zusammen) */}
+      {!isFinished && data?.tournament?.adventure_run_id ? (
+        <span
+          className="cursor-help whitespace-nowrap rounded-lg bg-neutral-100 px-2.5 py-2 text-xs text-neutral-600"
+          title="Das Abenteuer endet automatisch, wenn das Kapitel geschafft ist – dann werden alle seine Turniere abgeschlossen."
+        >
+          🗺️ endet automatisch mit dem Kapitel
+        </span>
+      ) : !isFinished ? (
         <Button
           variant="secondary"
           onClick={finishTournament}
@@ -15451,7 +15460,7 @@ const tasksById = useMemo(() => {
       </div>
     </div>
 
-    <div className="flex flex-col items-end gap-1">
+    <div className="ml-auto flex flex-col items-end gap-1">
       <Button
         variant="secondary"
         onClick={deleteTournament}
@@ -15459,10 +15468,12 @@ const tasksById = useMemo(() => {
         className="!px-3 !py-2 !text-sm bg-red-50 text-red-700 hover:bg-red-100 disabled:opacity-50 disabled:cursor-not-allowed"
         title={!isAdmin ? "Nur Admins dürfen Turniere löschen" : ""}
       >
-        🗑️ Turnier löschen
+        {data?.tournament?.adventure_run_id ? "🗑️ Abenteuer löschen" : "🗑️ Turnier löschen"}
       </Button>
       <div className={"max-w-xs text-right text-[11px] " + (isFinished ? "text-neutral-500" : "text-amber-700")}>
-        {isFinished
+        {data?.tournament?.adventure_run_id
+          ? "Löscht alle Turniere des Abenteuers samt Scores. Elo bleibt unverändert."
+          : isFinished
           ? "Beendet: Elo-Werte bleiben beim Löschen unverändert."
           : "Noch nicht beendet: Beim Löschen wird die Elo auf den Stand vor diesem Turnier zurückgesetzt."}
       </div>
@@ -15606,6 +15617,8 @@ const tasksById = useMemo(() => {
         </CardBody>
       </Card>
 
+      {/* 🗺️ Abenteuer: keine "Runde starten"-Karte – Kämpfe startet die Karte, Elo gibt es gegen Bots nicht */}
+      {!pbAdventure ? (
       <Card>
         <CardHeader>
           <div className="text-xl font-semibold">Runde starten</div>
@@ -15839,6 +15852,7 @@ const tasksById = useMemo(() => {
 
 
       </Card>
+      ) : null}
 
 {/* 🎬 Arcade-Overlay */}
 {pbArcade && pbArcadeDef && arcadeMoment ? (
@@ -16561,6 +16575,8 @@ const tasksById = useMemo(() => {
   <div className="px-3 sm:px-4">
     <div className="bg-[rgb(250,250,250)] p-3 sm:p-4 flex gap-2 rounded-t-2xl shadow-[0_-6px_20px_rgba(0,0,0,0.12)]">
 
+        {/* 🗺️ Abenteuer: kein "Neue Runde" – Kämpfe startet die Karte */}
+        {!pbAdventure ? (
         <Button
           disabled={
             busy || hasOpenPositions || locked || superFinalRunning || hasActiveRound ||
@@ -16578,6 +16594,7 @@ const tasksById = useMemo(() => {
         >
           {pbArcade ? "▶ Nächste Stufe" : "🎲 Neue Runde"}
         </Button>
+        ) : null}
 
 <div className="flex items-center gap-2 px-3 py-1 rounded-lg bg-zinc-900 border border-zinc-700">
   <span className="text-xs sm:text-sm text-gray-400">ELO</span>

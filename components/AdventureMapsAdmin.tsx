@@ -4,6 +4,7 @@
 // Belohnung, Voraussetzung, Speichern/Heilen, Wunsch-Flipper/Tags), Wege mit Gefahr (🟢/🟡/🔴).
 // Gespeichert wird die ganze Karte (POST /api/adventure/maps). Laufende Abenteuer nutzen sofort den neuen Stand.
 
+import AdventureTestModeToggle from "@/components/AdventureTestModeToggle";
 import { useEffect, useMemo, useState } from "react";
 import AdventureMapView from "@/components/AdventureMapView";
 import {
@@ -186,6 +187,8 @@ export default function AdventureMapsAdmin() {
 
   return (
     <div className="space-y-3">
+      {/* 🧪 Testmodus: ⏪ Zurück im Abenteuer an/aus */}
+      <AdventureTestModeToggle />
       {/* Kartenwahl */}
       <div className="flex flex-wrap items-center gap-2">
         {maps.map((m, i) => (

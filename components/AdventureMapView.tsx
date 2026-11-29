@@ -26,6 +26,9 @@ function curve(a: { x: number; y: number }, b: { x: number; y: number }) {
   return { mx: (a.x + b.x) / 2 + (a.y - b.y) * 0.12, my: (a.y + b.y) / 2 + (b.x - a.x) * 0.12 };
 }
 
+// 🛤️ Weg-Ereignis: Held hält immer auf halber Strecke (auch bei älteren Spielständen mit anderer gespeicherter Stelle)
+const TRAVEL_AT = 0.5;
+
 function pointOn(a: { x: number; y: number }, b: { x: number; y: number }, t: number) {
   const { mx, my } = curve(a, b);
   const u = 1 - t;
@@ -79,10 +82,10 @@ export default function AdventureMapView({
     let seg: { from: string; to: string; tStart: number; tEnd: number } | null = null;
     if (!prev.travel && world.travel && world.travel.from === prev.place) {
       // 🛤️ los, aber unterwegs passiert etwas: nur bis zur Stelle des Ereignisses laufen
-      seg = { from: world.travel.from, to: world.travel.to, tStart: 0, tEnd: world.travel.at };
+      seg = { from: world.travel.from, to: world.travel.to, tStart: 0, tEnd: TRAVEL_AT };
     } else if (prev.travel && !world.travel && world.place === prev.travel.to) {
       // Ereignis geklärt: von der Stelle weiter bis zum Ziel
-      seg = { from: prev.travel.from, to: prev.travel.to, tStart: prev.travel.at, tEnd: 1 };
+      seg = { from: prev.travel.from, to: prev.travel.to, tStart: TRAVEL_AT, tEnd: 1 };
     } else if (!prev.travel && !world.travel && prev.place !== world.place && neighbors(map, prev.place).includes(world.place)) {
       seg = { from: prev.place, to: world.place, tStart: 0, tEnd: 1 };
     }
@@ -175,9 +178,9 @@ export default function AdventureMapView({
     const a = byId.get(shown.travel.from);
     const b = byId.get(shown.travel.to);
     if (a && b) {
-      const p = pointOn(a, b, shown.travel.at);
+      const p = pointOn(a, b, TRAVEL_AT);
       const info = EVENT_INFO[shown.travel.event.kind];
-      walker = { x: p.x, y: p.y, bob: 0, lift: liftAt(shown.travel.at), stopped: { at: shown.travel.at, ms: 0, icon: info.icon, label: info.label } };
+      walker = { x: p.x, y: p.y, bob: 0, lift: liftAt(TRAVEL_AT), stopped: { at: TRAVEL_AT, ms: 0, icon: info.icon, label: info.label } };
     }
   }
 
@@ -324,7 +327,11 @@ export default function AdventureMapView({
           </text>
           {walker.stopped ? (
             <g transform="translate(0 -40)">
-              <rect x={-90} y={-24} width={180} height={34} rx={10} fill="#fde68a" stroke="#92400e" strokeWidth={2} />
+              {(() => {
+                // Breite nach Textlänge (Schrift 18 fett ≈ 11 px je Zeichen + Icon + Rand), mindestens 120
+                const w = Math.max(120, Array.from(walker.stopped.label).length * 11 + 56);
+                return <rect x={-w / 2} y={-24} width={w} height={34} rx={10} fill="#fde68a" stroke="#92400e" strokeWidth={2} />;
+              })()}
               <text textAnchor="middle" y={0} fontSize={18} fontWeight={700} fill="#78350f">
                 {walker.stopped.icon} {walker.stopped.label}
               </text>

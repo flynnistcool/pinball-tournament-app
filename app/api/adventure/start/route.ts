@@ -9,6 +9,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { initialState } from "@/lib/adventure";
 import { ensureStyleTournament, loadMap, loadRunById } from "@/lib/adventureServer";
+import { adventureFeedItems, postAdventureFeed } from "@/lib/adventureFeed";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -72,6 +73,19 @@ export async function POST(req: Request) {
       const e = await ensureStyleTournament(sb, run, "matchplay", null);
       if (!e.t) return fail(e.error ?? "Turnier anlegen fehlgeschlagen", 500);
       code = e.t.code;
+    }
+    // 📖 Erzähler: der erste Eintrag ("Das Abenteuer beginnt …") gleich in den Ticker – erst jetzt gibt es ein Turnier
+    if (!resumed) {
+      await postAdventureFeed(
+        sb,
+        run.id,
+        adventureFeedItems(run.map.data, { ...run.state, log: [] }, run.state, {
+          runId: run.id,
+          heroName: run.hero.name,
+          levelBefore: 0,
+          levelAfter: 0,
+        })
+      );
     }
     return NextResponse.json({ ok: true, code, resumed });
   } catch (e: unknown) {

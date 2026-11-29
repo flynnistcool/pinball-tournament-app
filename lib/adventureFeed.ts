@@ -2,12 +2,13 @@
 // - Im Abenteuer spielt ein Mensch gegen Bots → die meisten Turnier-Meldungen (Shortnews, Überraschungssieg,
 //   knappes Match, Titelverteidiger, Runden, Turnierende, Premiere …) passen nicht und werden weggelassen.
 //   Erlaubt bleiben nur ADVENTURE_FEED_KINDS (geprüft beim Eintragen: /api/feed/add + /api/public/feed/sync).
-// - Abenteuer-Meldungen (Art "adventure") entstehen aus neuen Tagebuch-Einträgen einer Aktion
-//   und gehen in ALLE Turniere des Abenteuers (je Spielweise eins), damit der TV sie immer zeigt.
+// - Abenteuer-Meldungen (Art "adventure") = der 📖 Erzähler: JEDER neue Tagebuch-Eintrag einer Aktion, ausgeschmückt
+//   (lib/adventureNarrator.ts), in ALLE Turniere des Abenteuers (je Spielweise eins) – iPad, Handy und TV lesen mit.
 
 import type { supabaseAdmin } from "@/lib/supabaseServer";
 import type { FeedItemInput } from "@/lib/feed";
 import { placeById, type AdvMapData, type AdvState } from "@/lib/adventure";
+import { narrate, narrateLevelUp } from "@/lib/adventureNarrator";
 
 type Sb = ReturnType<typeof supabaseAdmin>;
 
@@ -38,7 +39,8 @@ function shortHash(s: string): string {
   return (h >>> 0).toString(36);
 }
 
-/** Welche neuen Tagebuch-Einträge gehören in den Ticker? (reine Funktion) */
+/** 📖 Neue Tagebuch-Einträge erzählt in den Ticker (Schritt 15: der Ticker ist der Erzähler – ALLE Einträge).
+ *  Erster Besuch eines Orts → Überschrift "🗺️ Neuer Ort: …"; Stufenaufstieg kommt dazu. (reine Funktion) */
 export function adventureFeedItems(
   map: AdvMapData,
   before: AdvState,
@@ -48,49 +50,35 @@ export function adventureFeedItems(
   const items: FeedItemInput[] = [];
   const hero = opts.heroName || "Held";
   const seen = new Set(before.log.map((e) => `${e.at}|${e.text}`));
+  const known = new Set(before.world.visited);
+  const newPlaceNames = new Set(
+    after.world.visited.filter((id) => !known.has(id)).map((id) => placeById(map, id)?.name ?? "").filter(Boolean)
+  );
   for (const e of after.log) {
     if (seen.has(`${e.at}|${e.text}`)) continue;
-    let title: string | null = null;
-    if (e.icon === "🏆") title = `${hero} siegt`;
-    else if (e.icon === "💔") title = `${hero} verliert`;
-    else if (e.icon === "💀" && /Game Over/.test(e.text)) title = `Game Over für ${hero}`;
-    else if (e.icon === "🎉") title = "Kapitel geschafft!";
-    else if (e.icon === "🎸" && /geschafft/.test(e.text)) title = "Herausforderung geschafft";
-    else if (e.icon === "📋" && /erfüllt|erledigt/.test(e.text)) title = "Auftrag erfüllt";
-    if (!title) continue;
+    const n = narrate(e, hero);
+    // 🗺️ Ankunft an einem neuen Ort → als Entdeckung überschreiben
+    const arrived = /^(?:Mit dem Fluchttrank entkommen – )?(.+) erreicht\.$/.exec(e.text)?.[1];
+    const title = arrived && newPlaceNames.has(arrived) ? `Neuer Ort: ${arrived}` : n.title || "Abenteuer";
     items.push({
       key: `adv:${opts.runId}:${e.at}:${shortHash(e.text)}`,
       kind: "adventure",
-      icon: e.icon,
+      icon: arrived && newPlaceNames.has(arrived) ? "🗺️" : e.icon,
       title,
-      body: e.text,
-      data: { player: hero },
-    });
-  }
-  // 🗺️ neu entdeckte Orte
-  const known = new Set(before.world.visited);
-  for (const id of after.world.visited) {
-    if (known.has(id)) continue;
-    const p = placeById(map, id);
-    if (!p) continue;
-    items.push({
-      key: `adv:${opts.runId}:ort:${id}`,
-      kind: "adventure",
-      icon: "🗺️",
-      title: "Neuer Ort entdeckt",
-      body: `${hero} entdeckt ${p.icon ? p.icon + " " : ""}${p.name}.`,
-      data: { player: hero },
+      body: n.story,
+      data: { player: hero, big: n.big || title.startsWith("Neuer Ort") },
     });
   }
   // ⭐ Stufenaufstieg
   if (opts.levelAfter > opts.levelBefore) {
+    const n = narrateLevelUp(hero, opts.levelAfter, `${opts.runId}:${opts.levelAfter}`);
     items.push({
       key: `adv:${opts.runId}:stufe:${opts.levelAfter}:${after.step}`,
       kind: "adventure",
       icon: "⭐",
-      title: "Stufenaufstieg",
-      body: `${hero} erreicht Stufe ${opts.levelAfter}!`,
-      data: { player: hero },
+      title: n.title,
+      body: n.story,
+      data: { player: hero, big: true },
     });
   }
   return items;

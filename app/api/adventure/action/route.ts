@@ -76,6 +76,7 @@ import { arcadeDuelWon } from "@/lib/arcade";
 import { ensureArcadeBots } from "@/lib/arcadeServer";
 import { addHeroXp, ensureStyleTournament, loadRunByCode, saveRun, type AdvRun } from "@/lib/adventureServer";
 import { adventureFeedItems, postAdventureFeed } from "@/lib/adventureFeed";
+import { NOTIFICATION_SETTINGS_KEY, adventureUndoOn, normalizeNotificationSettings } from "@/lib/notifications";
 import { skillChoices } from "@/lib/adventureItems";
 import { difficultyDef } from "@/lib/adventureEvents";
 import { normalizeMachineTags } from "@/lib/machineTags";
@@ -211,6 +212,11 @@ export async function POST(req: Request) {
       if (t === "claim" && run.state.world.quest) await addHeroXp(sb, run.hero.id, run.state.world.quest.rewardXp);
       next = recordStep(run.state, res.state, "event");
     } else if (action === "undo") {
+      // 🧪 nur im Testmodus (Admin → Abenteuer) – sonst kein Zurück (kein Mogeln)
+      const { data: setRow } = await sb.from("app_settings").select("value").eq("key", NOTIFICATION_SETTINGS_KEY).maybeSingle();
+      if (!adventureUndoOn(normalizeNotificationSettings((setRow as { value?: unknown } | null)?.value))) {
+        return fail("⏪ Zurück ist ausgeschaltet (Admin → Abenteuer → 🧪 Testmodus)", 403);
+      }
       const u = undoStep(run.state);
       if (!u.ok) return fail(u.error, 400);
       if (u.deleteMatch) {

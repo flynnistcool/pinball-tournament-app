@@ -518,9 +518,9 @@ export const NOTIFICATIONS: readonly NotificationDef[] = [
   {
     id: "adventure",
     icon: "🗺️",
-    title: "Abenteuer: Kampf, Boss, Ort, Stufe, Herausforderung, Auftrag",
+    title: "Abenteuer: 📖 Erzähler",
     when:
-      "Im Abenteuer: ⚔️ Sieg/Niederlage, 💀 Game Over, 🎉 Kapitel geschafft, 🗺️ neuer Ort entdeckt, ⭐ Stufenaufstieg, 🎸 Herausforderung geschafft, 📋 Auftrag erfüllt. Im Abenteuer erscheinen sonst nur Highscores, Score-Form und Bot-Sahnetage im Ticker.",
+      "Im Abenteuer erzählt der Ticker die ganze Geschichte – jeder Schritt, ausgeschmückt (Ankunft, Ereignisse unterwegs, Kämpfe, Siege, Niederlagen, 🗺️ neue Orte, ⭐ Stufenaufstieg, Herausforderungen, Aufträge …). Im Abenteuer erscheinen sonst nur Highscores, Score-Form und Bot-Sahnetage im Ticker.",
     devices: { ticker: TICKER },
   },
   {
@@ -635,8 +635,31 @@ export const ARCADE_DISPLAYS: readonly NotificationDef[] = [
   },
 ];
 
-/** Mitteilungen + dauerhafte Anzeigen + Spieler-Anzeigen + Arcade (für Standardwerte/Speichern) */
-const ALL_DEFS: readonly NotificationDef[] = [...NOTIFICATIONS, ...BADGES, ...PLAYER_DISPLAYS, ...ARCADE_DISPLAYS];
+// ─────────────────────────────────────────────────────────────────────────────
+// 🗺️ Abenteuer – Einstellungen (nur an/aus)
+
+/** 🧪 Testmodus: ⏪ Zurück-Knopf + Schrittzähler im Abenteuer (zum Testen neuer Karten; auch: Flipper kaputt → Kampf zurücknehmen).
+ *  Aus = Knopf weg UND der Server lehnt "Zurück" ab (kein Mogeln). Gilt für alle Geräte (gespeichert unter "admin"). */
+export const ADVENTURE_UNDO_ID = "adventure:undo";
+
+export const ADVENTURE_DISPLAYS: readonly NotificationDef[] = [
+  {
+    id: ADVENTURE_UNDO_ID,
+    icon: "🧪",
+    title: "Testmodus: ⏪ Zurück-Knopf im Abenteuer",
+    when:
+      "Zeigt im Abenteuer den ⏪-Knopf + Schrittzähler (Schritte zurücknehmen, laufenden Kampf abbrechen – die Runde wird gelöscht). Zum Testen neuer Karten oder wenn ein Flipper kaputtgeht. Aus = kein Zurück (auch der Server lehnt es ab).",
+    devices: { admin: BADGE("Knopf im Abenteuer") },
+  },
+];
+
+/** 🧪 Testmodus (⏪ Zurück) im Abenteuer eingeschaltet? */
+export function adventureUndoOn(settings: NotificationSettings | null | undefined): boolean {
+  return notifSetting(settings, ADVENTURE_UNDO_ID, "admin").enabled;
+}
+
+/** Mitteilungen + dauerhafte Anzeigen + Spieler-Anzeigen + Arcade + Abenteuer (für Standardwerte/Speichern) */
+const ALL_DEFS: readonly NotificationDef[] = [...NOTIFICATIONS, ...BADGES, ...PLAYER_DISPLAYS, ...ARCADE_DISPLAYS, ...ADVENTURE_DISPLAYS];
 
 export const DEVICE_LABEL: Record<NotifDevice, string> = { tv: "📺 TV", admin: "🖥️ Admin", phone: "📱 Handy", ticker: "📣 Ticker" };
 
