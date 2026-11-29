@@ -29,6 +29,7 @@ import {
   type AdvSpellKey,
 } from "@/lib/adventureItems";
 import { berlinDay } from "@/lib/arcade";
+import { KUGELTAL_TERRAIN, normalizeTerrain, type AdvTerrain } from "@/lib/adventureTerrain";
 import {
   EVENT_INFO,
   MERCHANT_DISCOUNT,
@@ -44,6 +45,7 @@ import {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Karte
+
 
 export type AdvBotKind = "fixed" | "pro" | "gambler" | "specialist" | "character" | "champion";
 
@@ -231,6 +233,8 @@ export type AdvMapData = {
   start: string;
   places: AdvPlace[];
   paths: AdvPath[];
+  /** 🏞️ Landschaft (nur Optik: Wald, Berge, Fluss …) – siehe lib/adventureTerrain.ts */
+  terrain?: AdvTerrain[];
 };
 
 export const MAP_W = 1000;
@@ -1407,18 +1411,12 @@ function resolveFightInner(
     );
     return { ok: true, state: next, xp: 0, finishedNow: false };
   }
-  // 💀 Game Over: zurück zum Speicherpunkt, die Hälfte des seitdem gesammelten Golds ist weg
+  // 💀 Game Over (Nutzer 2026-11-29): genau zurück zum Stand am letzten Speicherpunkt (Gold, Gegenstände, Orte …),
+  // nur die Herzen sind wieder voll. Erfahrung/Stufe/Fähigkeiten hängen am Helden und bleiben.
   const saved = cloneWorld(st.saved);
-  const earned = Math.max(0, world.gold - saved.gold);
-  const kept = Math.floor(earned / 2);
-  world = { ...saved, gold: saved.gold + kept, hearts: saved.maxHearts };
+  world = { ...saved, hearts: saved.maxHearts };
   const savePlace = placeById(map, saved.place);
-  next = withLog(
-    { ...next, world, saved: cloneWorld(world) },
-    "💀",
-    `Game Over gegen ${f.enemyName}. Zurück in ${savePlace?.name ?? "?"}${earned ? ` – ${earned - kept} Gold verloren` : ""}.`,
-    now
-  );
+  next = withLog({ ...next, world, saved: cloneWorld(world) }, "💀", `Game Over gegen ${f.enemyName}. Zurück in ${savePlace?.name ?? "?"}.`, now);
   return { ok: true, state: next, xp: 0, finishedNow: false };
 }
 
@@ -1780,11 +1778,9 @@ function resolvePathFight(
     if (!target) return { ok: true, state: next, xp: 0, finishedNow: false };
     return { ok: true, state: arrive(map, next, cloneWorld(next.world), target, now, rnd), xp: 0, finishedNow: false };
   }
-  // 💀 Game Over: zurück zum Speicherpunkt (halbes Gold seitdem weg)
+  // 💀 Game Over: genau zurück zum Stand am letzten Speicherpunkt
   const saved = cloneWorld(st.saved);
-  const earned = Math.max(0, world.gold - saved.gold);
-  const kept = Math.floor(earned / 2);
-  const back: AdvWorld = { ...saved, gold: saved.gold + kept, hearts: saved.maxHearts, travel: null };
+  const back: AdvWorld = { ...saved, hearts: saved.maxHearts, travel: null };
   const savePlace = placeById(map, saved.place);
   next = withLog({ ...next, world: back, saved: cloneWorld(back) }, "💀", `Game Over unterwegs gegen ${foe.name}. Zurück in ${savePlace?.name ?? "?"}.`, now);
   return { ok: true, state: next, xp: 0, finishedNow: false };
@@ -2030,10 +2026,9 @@ function resolveRoomFight(
     next = withLog({ ...next, world }, "💔", `Niederlage gegen ${f.enemyName}. Noch ${world.hearts} ❤️.${lossNotes.length ? ` ${lossNotes.join(" · ")}` : ""}`, now);
     return { ok: true, state: next, xp: 0, finishedNow: false };
   }
+  // 💀 Game Over: genau zurück zum Stand am letzten Speicherpunkt
   const saved = cloneWorld(st.saved);
-  const earned = Math.max(0, world.gold - saved.gold);
-  const kept = Math.floor(earned / 2);
-  const back: AdvWorld = { ...saved, gold: saved.gold + kept, hearts: saved.maxHearts, travel: null, insideAt: null };
+  const back: AdvWorld = { ...saved, hearts: saved.maxHearts, travel: null, insideAt: null };
   const savePlace = placeById(map, saved.place);
   next = withLog({ ...next, world: back, saved: cloneWorld(back) }, "💀", `Game Over in ${place.name}. Zurück in ${savePlace?.name ?? "?"}.`, now);
   return { ok: true, state: next, xp: 0, finishedNow: false };
@@ -2099,6 +2094,16 @@ function normalizeRooms(raw: unknown): AdvRooms | null {
 // 🎸 Herausforderungen + 📋 Anschlagbrett (Schritt 12)
 
 /** Herausforderung hier gerade spielbar? */
+/** 🎮 Was bei einer Herausforderung gespielt wird (Anzeige im Admin + im Abenteuer) */
+export function challengeModeText(place: AdvPlace): string {
+  const kind = place.challenge?.kind;
+  if (kind === "score") return "🎮 Gespielt wird: 1 normales Spiel (wie Matchplay) – du allein, ohne Zeitlimit, ohne Extraball";
+  if (kind === "task") return "🎮 Gespielt wird: Timeplay-Aufgabe am Flipper mit Zeitlimit";
+  if (place.style === "rotation") return `🎮 Gespielt wird: Round the Pinball, ${place.playMinutes ?? 10} min, mit Extraball (Spielweise des Orts)`;
+  if (place.style === "timeplay") return "🎮 Gespielt wird: Time-Attack-Aufgabe (Spielweise des Orts)";
+  return "🎮 Gespielt wird: Matchplay-Duell, ohne Extraball (Spielweise des Orts)";
+}
+
 export function challengeOpen(place: AdvPlace, world: AdvWorld): boolean {
   const c = place.challenge;
   if (!c) return false;
@@ -2362,7 +2367,7 @@ export function normalizeMap(raw: unknown): { ok: true; data: AdvMapData } | { o
     paths.push({ from: a, to: b, danger: q.danger === "safe" || q.danger === "danger" ? q.danger : "normal" });
   }
   const start = ids.has(str(r.start)) ? str(r.start) : places[0].id;
-  return { ok: true, data: { start, places, paths } };
+  return { ok: true, data: { start, places, paths, terrain: normalizeTerrain(r.terrain, MAP_W, MAP_H) } };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2524,5 +2529,6 @@ export const KUGELTAL: { name: string; chapter: number; data: AdvMapData } = {
       { from: "pass", to: "drache", danger: "danger" },
       { from: "schloss", to: "drache", danger: "danger" },
     ],
+    terrain: KUGELTAL_TERRAIN,
   },
 };

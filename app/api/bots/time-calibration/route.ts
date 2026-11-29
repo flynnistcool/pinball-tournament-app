@@ -12,6 +12,7 @@ import { fetchAllIn } from "@/lib/supabaseChunks";
 import { machineKey } from "@/lib/machineStats";
 import { effectiveMinutes } from "@/lib/playMinutes";
 import { isExcludedProfile, loadStatsExclusions } from "@/lib/statsExclusions";
+import { loadOpenAdventureScope } from "@/lib/adventureStatsScope";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -34,7 +35,14 @@ export async function GET() {
       .eq("format", "rotation")
       .eq("status", "finished");
     if (tErr) return NextResponse.json({ ok: false, error: tErr.message }, { status: 500 });
-    const tours = (ts ?? []) as { id: string; location_id: string | null; format: string; play_minutes: number | null }[];
+    // 🗺️ Abenteuer: fertig gespielte Round-the-Pinball-Kämpfe zählen sofort
+    const adv = await loadOpenAdventureScope(sb);
+    const tours = [
+      ...((ts ?? []) as { id: string; location_id: string | null; format: string; play_minutes: number | null }[]),
+      ...adv.tournaments
+        .filter((t) => t.format === "rotation")
+        .map((t) => ({ id: t.id, location_id: t.location_id, format: "rotation", play_minutes: t.play_minutes })),
+    ];
     const minutesOf = new Map(tours.map((t) => [String(t.id), effectiveMinutes(t.format, t.play_minutes)]));
     const locOf = new Map(tours.map((t) => [String(t.id), String(t.location_id ?? "")]));
     const empty = { ok: true, byMinutes: [], overall: null, otherTournaments: 0 };
@@ -79,6 +87,7 @@ export async function GET() {
     for (const r of mp.data) {
       const score = Number(r.score);
       if (!(score > 0) || r.stats_ignored === true) continue;
+      if (adv.skipMatchIds.has(String(r.match_id))) continue; // 🗺️ Kampf läuft noch
       const prof = profileOf.get(String(r.player_id));
       if (!prof || isExcludedProfile(ex, prof)) continue;
       const m = machineById.get(machineOfMatch.get(String(r.match_id)) ?? "");

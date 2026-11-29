@@ -2,6 +2,7 @@
 // eines Turniers. Genutzt von /api/public/machine-records, /api/public/player-wins und dem Server-Ticker
 // (/api/public/feed/sync) – so rechnen Geräte und Server garantiert mit denselben Daten.
 
+import { loadOpenAdventureScope } from "@/lib/adventureStatsScope";
 import { loadBotSettings } from "@/lib/botSettingsServer";
 import { effectiveMinutes, playMinutesOf, timeFactor } from "@/lib/playMinutes";
 import { supabaseAdmin } from "@/lib/supabaseServer";
@@ -118,8 +119,10 @@ export async function loadMachineRecords(
     .eq("status", "finished")
     .neq("id", t.id);
   if (oErr) throw new Error(`Turniere laden fehlgeschlagen: ${oErr.message}`);
+  // 🗺️ Abenteuer: fertig gespielte Kämpfe zählen sofort (Turnier bleibt bis Kapitelende offen)
+  const adv = await loadOpenAdventureScope(sb, { locationId: t.location_id });
   const beforeMs = opts?.before ? new Date(opts.before).getTime() : NaN;
-  const counted = (others ?? []).filter(
+  const counted = [...(others ?? []), ...adv.tournaments.filter((o) => String(o.id) !== String(t.id))].filter(
     (o: { format: string | null; created_at: string | null }) =>
       !NOT_COUNTED_FORMATS.has(String(o.format ?? "")) &&
       (!Number.isFinite(beforeMs) || (!!o.created_at && new Date(o.created_at).getTime() < beforeMs))
@@ -189,7 +192,10 @@ export async function loadMachineRecords(
   const ex = await loadStatsExclusions(sb);
   const profileOfPlayer = new Map(pRes.data.map((p) => [String(p.id), p.profile_id ? String(p.profile_id) : null]));
   const countedMps = mpRes.data.filter(
-    (r) => r.stats_ignored !== true && !isExcludedProfile(ex, profileOfPlayer.get(String(r.player_id)))
+    (r) =>
+      r.stats_ignored !== true &&
+      !adv.skipMatchIds.has(String(r.match_id)) &&
+      !isExcludedProfile(ex, profileOfPlayer.get(String(r.player_id)))
   );
 
   const prior = buildPriorRecords({

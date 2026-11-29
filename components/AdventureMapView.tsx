@@ -10,6 +10,7 @@
 import { useEffect, useRef, useState } from "react";
 import { MAP_H, MAP_W, canEnter, currentEnemy, enemiesOf, hasPortal, neighbors, visibility, type AdvMapData, type AdvWorld } from "@/lib/adventure";
 import { EVENT_INFO } from "@/lib/adventureEvents";
+import { TerrainHandles, TerrainShapes } from "@/components/AdventureTerrainLayer";
 
 const DANGER_COLOR = { safe: "#6ee7b7", normal: "#c8b98a", danger: "#f87171" } as const;
 /** Lauftempo in Kartenpunkten je Sekunde (Karte ist 1000 breit) */
@@ -45,6 +46,10 @@ export default function AdventureMapView({
   walkStop = null,
   onWalkChange,
   className,
+  terrainEdit = false,
+  selectedTerrain = null,
+  onSelectTerrain,
+  onMoveTerrain,
 }: {
   map: AdvMapData;
   /** Spielstand (null = Editor: alles sichtbar) */
@@ -59,6 +64,12 @@ export default function AdventureMapView({
   /** true während der Held läuft (Panel sperrt so lange die Knöpfe) */
   onWalkChange?: (walking: boolean) => void;
   className?: string;
+  /** 🏞️ Admin: Landschaft bearbeiten (Griffe zeigen, ziehen) */
+  terrainEdit?: boolean;
+  selectedTerrain?: string | null;
+  onSelectTerrain?: (id: string) => void;
+  /** idx = −1: Mittelpunkt, sonst Fluss-Punkt */
+  onMoveTerrain?: (id: string, idx: number, x: number, y: number) => void;
 }) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragRef = useRef<string | null>(null);
@@ -207,7 +218,12 @@ export default function AdventureMapView({
       onPointerMove={(e) => {
         if (!edit || !dragRef.current) return;
         const p = toMap(e);
-        if (p) onMove?.(dragRef.current, p.x, p.y);
+        if (!p) return;
+        if (dragRef.current.startsWith("t|")) {
+          // 🏞️ Gelände-Griff: "t|<id>|<idx>"
+          const [, tid, ti] = dragRef.current.split("|");
+          onMoveTerrain?.(tid, Number(ti), p.x, p.y);
+        } else onMove?.(dragRef.current, p.x, p.y);
       }}
       onPointerUp={() => {
         dragRef.current = null;
@@ -228,6 +244,8 @@ export default function AdventureMapView({
       {Array.from({ length: 40 }, (_, i) => (
         <circle key={i} cx={(i * 197) % MAP_W} cy={(i * 131) % MAP_H} r={i % 3 === 0 ? 1.6 : 1} fill="#ffffff" opacity={0.25} />
       ))}
+      {/* 🏞️ Landschaft (Wald, Berge, Fluss …) – immer sichtbar, unter Wegen und Orten */}
+      {map.terrain?.length ? <TerrainShapes terrain={map.terrain} /> : null}
 
       {/* Wege */}
       {map.paths.map((q) => {
@@ -323,6 +341,19 @@ export default function AdventureMapView({
           </g>
         );
       })}
+
+      {/* 🏞️ Admin: Griffe der Landschaft (über den Orten, nur im Landschafts-Modus) */}
+      {edit && terrainEdit && map.terrain?.length ? (
+        <TerrainHandles
+          terrain={map.terrain}
+          selectedId={selectedTerrain}
+          onGrab={(id, idx, e) => {
+            onSelectTerrain?.(id);
+            dragRef.current = `t|${id}|${idx}`;
+            (e.target as Element).setPointerCapture?.(e.pointerId);
+          }}
+        />
+      ) : null}
 
       {/* 🚶 laufender Held (über allem) */}
       {walker ? (

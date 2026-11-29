@@ -3,7 +3,7 @@
 // 🎸 Herausforderung (Figur mit Angebot) + 📋 Anschlagbrett – im Abenteuer am aktuellen Ort (Schritt 12).
 
 import { useState } from "react";
-import { advItem, boardOffers, challengeOpen, type AdvMapData, type AdvPlace, type AdvWorld } from "@/lib/adventure";
+import { advItem, boardOffers, challengeModeText, challengeOpen, type AdvMapData, type AdvPlace, type AdvWorld } from "@/lib/adventure";
 import { gearDef, heroSpellDef, potionDef } from "@/lib/adventureItems";
 
 const KIND_TEXT = {
@@ -40,6 +40,7 @@ export function ChallengeCard({
       </div>
       {c.offer ? <div className="text-sm italic text-fuchsia-950">„{c.offer}“</div> : null}
       <div className="text-xs text-neutral-700">{KIND_TEXT[c.kind]}</div>
+      <div className="text-xs font-semibold text-fuchsia-900">{challengeModeText(place)}</div>
       {rewards.length ? <div className="text-xs text-amber-800">Belohnung: {rewards.join(" · ")}</div> : null}
       {!open ? (
         <div className="text-xs font-semibold text-emerald-700">✅ {c.repeat === "once" ? "Schon geschafft." : "Bei diesem Besuch schon gespielt."}</div>

@@ -7824,12 +7824,53 @@ try {
   }
 
 
+  // ⏱️ Timeplay: sind alle Zeiten im Match da → Score 100/99/… nach Zeit + Plätze automatisch.
+  // Für Zeit-Eingabe UND Stoppuhr ("Übernehmen"). justSaved = gerade gespeicherte Zeit (die Liste aus der
+  // letzten Abfrage kennt sie evtl. noch nicht). Allein (1 Spieler) zählt auch.
+  async function autoPlaceByTimes(matchId: string, roundNumber: number, justPlayerId?: string | null, justMs?: number | null) {
+    const rows = (matchPlayers ?? []).filter((x: any) => String(x?.match_id) === String(matchId) && x?.player_id);
+    const timeOf = (x: any) =>
+      justPlayerId && String(x.player_id) === String(justPlayerId) && typeof justMs === "number" ? justMs : getTimeMs(x);
+    const allHaveTimes = (rows.length >= 2 || (rows.length === 1 && isTimeplayFormat)) && rows.every((x: any) => typeof timeOf(x) === "number");
+    if (!allHaveTimes) return;
+
+    // Gleichstand
+    const times = rows.map((x: any) => timeOf(x) as number);
+    if (new Set(times).size !== times.length) {
+      alert("Gleichstand der Zeiten");
+      return;
+    }
+
+    // kleinste Zeit = beste → Score 100/99/98 …
+    const sorted = rows
+      .map((x: any) => ({ player_id: x.player_id, time_ms: timeOf(x) as number }))
+      .sort((a: any, b: any) => a.time_ms - b.time_ms);
+    const scoreByPid: Record<string, number> = {};
+    for (let i = 0; i < sorted.length; i++) {
+      const pid = String(sorted[i].player_id);
+      const score = 100 - i;
+      scoreByPid[pid] = score;
+      setScoreOverride((prev) => ({ ...prev, [k(matchId, pid)]: String(score) }));
+      await setScore(matchId, pid, score);
+    }
+
+    // Plätze mit den neuen Scores
+    const patched = rows.map((x: any) => ({ ...x, score: scoreByPid[String(x.player_id)] ?? x.score }));
+    if (isEliminationFormat) {
+      const expected = getExpectedPlayersForEliminationRound(roundNumber);
+      if (expected && patched.length === expected) await autoAssignPositionsByScore(matchId, patched);
+    } else {
+      await autoAssignPositionsByScore(matchId, patched);
+    }
+  }
+
   async function autoAssignPositionsByScore(matchId: string, mps: any[]) {
   // nur Teilnehmer mit player_id
   const rows = mps.filter((x) => x.player_id);
 
   // müssen alle scores haben
-  const allHaveScores = rows.length >= 2 && rows.every((x) => typeof getScore(x) === "number");
+  // ⏱️ Timeplay allein: auch 1 Spieler bekommt seinen Platz (sonst bleibt das Match offen)
+  const allHaveScores = (rows.length >= 2 || (rows.length === 1 && isTimeplayFormat)) && rows.every((x) => typeof getScore(x) === "number");
   //alert(`rows.length >= 2=${rows.length}, rows.every((x) => typeof getScore(x) === "number")=${rows.every((x) => typeof getScore(x) === "number")}`);
   //alert(`allHaveScores=${allHaveScores}`);
   if (!allHaveScores) return;
@@ -9863,58 +9904,8 @@ return (
         // 1) Zeit speichern
         await setTime(mp.match_id, mp.player_id, ms);
 
-        // 2) Prüfen: sind alle Zeiten im Match gesetzt?
-        //    ⚠️ wie bei deinem Elimination-Fix: NICHT mps aus Closure vertrauen
-        const latestMps =
-          (matchPlayers ?? []).filter((x: any) => String(x?.match_id) === String(m?.id));
-
-        const rows = (latestMps ?? []).filter((x: any) => x?.player_id);
-        const allHaveTimes = rows.length >= 2 && rows.every((x: any) => typeof getTimeMs(x) === "number");
-        if (!allHaveTimes) return;
-
-        // 3) Tie-Check
-        const times = rows.map((x: any) => getTimeMs(x) as number);
-        const uniq = new Set(times);
-        if (uniq.size !== times.length) {
-          alert("Gleichstand der Zeiten");
-          return;
-        }
-
-        // 4) Sortieren: kleinste Zeit = best
-        const sorted = rows
-          .map((x: any) => ({ player_id: x.player_id, time_ms: getTimeMs(x) as number }))
-          .sort((a: any, b: any) => a.time_ms - b.time_ms);
-
-        // 5) Score-Mapping (100/99/98...) + speichern
-        const scoreByPid: Record<string, number> = {};
-        for (let i = 0; i < sorted.length; i++) {
-          const pid = String(sorted[i].player_id);
-          const score = 100 - i;
-          scoreByPid[pid] = score;
-
-          // optional: optimistic Override setzen, damit autoAssign sofort korrekt läuft
-          setScoreOverride((prev) => ({ ...prev, [k(mp.match_id, pid)]: String(score) }));
-
-          await setScore(mp.match_id, pid, score);
-        }
-
-        // 6) autoAssign: mit gepatchten Scores, damit es sofort korrekt arbeitet
-        const patchedLatestMps = rows.map((x: any) => ({
-          ...x,
-          score: scoreByPid[String(x.player_id)] ?? x.score,
-        }));
-
-        if (isEliminationFormat) {
-          // Timeplay wirst du normalerweise nicht als elimination fahren,
-          // aber falls doch, bleibt die Logik konsistent.
-          const expected = getExpectedPlayersForEliminationRound(Number(r?.number ?? 0));
-          const currentCount = patchedLatestMps.length;
-          if (expected && currentCount === expected) {
-            await autoAssignPositionsByScore(m.id, patchedLatestMps);
-          }
-        } else {
-          await autoAssignPositionsByScore(m.id, patchedLatestMps);
-        }
+        // 2) alle Zeiten da → Plätze automatisch (gemeinsam mit der Stoppuhr, siehe autoPlaceByTimes)
+        await autoPlaceByTimes(String(m?.id ?? mp.match_id), Number(r?.number ?? 0), String(mp.player_id), ms);
       }}
       onKeyDown={(e) => {
         if (e.key === "Enter") (e.target as HTMLInputElement).blur();
@@ -10263,6 +10254,11 @@ try {
 
     // 3) schließen
     setTpStopwatchOpen(false);
+
+    // 4) alle Zeiten da → Plätze automatisch (wie bei der Zeit-Eingabe)
+    const tm = (matches ?? []).find((x: any) => String(x.id) === String(tgt.matchId));
+    const tr = (rounds ?? []).find((x: any) => String(x.id) === String(tm?.round_id));
+    await autoPlaceByTimes(String(tgt.matchId), Number(tr?.number ?? 0), String(tgt.playerId), ms);
   }}
 />
 

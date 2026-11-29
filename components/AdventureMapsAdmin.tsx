@@ -7,12 +7,14 @@
 import AdventureTestModeToggle from "@/components/AdventureTestModeToggle";
 import { useEffect, useMemo, useState } from "react";
 import AdventureMapView from "@/components/AdventureMapView";
+import { KUGELTAL_TERRAIN, TERRAIN_KINDS, newTerrain, terrainKindDef } from "@/lib/adventureTerrain";
 import {
   ADV_BOT_KINDS,
   ADV_ITEMS,
   ADV_PLACE_TYPES,
   ADV_STYLES,
   advStyleDef as advStyleDefOf,
+  challengeModeText,
   KUGELTAL,
   MAP_H,
   MAP_W,
@@ -43,6 +45,9 @@ export default function AdventureMapsAdmin() {
   const [draft, setDraft] = useState<MapRow | null>(null);
   const [dirty, setDirty] = useState(false);
   const [sel, setSel] = useState<string | null>(null);
+  // 🏞️ Landschaft bearbeiten (Griffe auf der Karte) + angetipptes Gelände-Teil
+  const [terrainEdit, setTerrainEdit] = useState(false);
+  const [selT, setSelT] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [okMsg, setOkMsg] = useState<string | null>(null);
@@ -277,6 +282,19 @@ export default function AdventureMapsAdmin() {
                 }
               })
             }
+            terrainEdit={terrainEdit}
+            selectedTerrain={selT}
+            onSelectTerrain={setSelT}
+            onMoveTerrain={(id, i, x, y) =>
+              update((d) => {
+                const t = d.data.terrain?.find((q) => q.id === id);
+                if (!t) return;
+                if (i < 0) {
+                  t.x = x;
+                  t.y = y;
+                } else if (t.points[i]) t.points[i] = { x, y };
+              })
+            }
           />
           <div className="text-[11px] text-neutral-500">
             Orte antippen zum Bearbeiten, ziehen zum Verschieben. Wege: 🟢 sicher · 🟡 normal · 🔴 gefährlich (so oft passiert unterwegs etwas). Darunter: den angetippten Ort bearbeiten.
@@ -284,6 +302,129 @@ export default function AdventureMapsAdmin() {
           <button type="button" onClick={addPlace} className="rounded-lg border px-3 py-1.5 text-sm">
             ＋ Ort hinzufügen
           </button>
+
+          {/* 🏞️ Landschaft (nur Optik) */}
+          <div className="mt-2 space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="text-sm font-bold text-emerald-900">🏞️ Landschaft</div>
+              <label className="flex items-center gap-1 text-sm">
+                <input type="checkbox" checked={terrainEdit} onChange={(e) => setTerrainEdit(e.target.checked)} />
+                auf der Karte bearbeiten (Griffe ziehen)
+              </label>
+              <button
+                type="button"
+                className="text-xs font-semibold text-indigo-600 hover:underline"
+                onClick={() => {
+                  if ((draft.data.terrain?.length ?? 0) > 0 && !confirm("Landschaft durch die Kugeltal-Landschaft ersetzen? Orte und Wege bleiben unverändert.")) return;
+                  update((d) => void (d.data.terrain = clone(KUGELTAL_TERRAIN)));
+                  setSelT(null);
+                }}
+              >
+                ↺ Kugeltal-Landschaft übernehmen
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {TERRAIN_KINDS.map((k) => (
+                <button
+                  key={k.kind}
+                  type="button"
+                  className="rounded-full border bg-white px-3 py-1 text-sm"
+                  onClick={() => {
+                    const t = newTerrain(k.kind, draft.data.terrain ?? [], MAP_W, MAP_H);
+                    update((d) => void (d.data.terrain = [...(d.data.terrain ?? []), t]));
+                    setSelT(t.id);
+                    setTerrainEdit(true);
+                  }}
+                >
+                  ＋ {k.icon} {k.label}
+                </button>
+              ))}
+            </div>
+            {(draft.data.terrain ?? []).length ? (
+              <div className="space-y-1">
+                {(draft.data.terrain ?? []).map((t) => {
+                  const def = terrainKindDef(t.kind);
+                  return (
+                    <div
+                      key={t.id}
+                      className={"flex flex-wrap items-center gap-2 rounded-lg border px-2 py-1 text-sm " + (t.id === selT ? "border-amber-400 bg-amber-50" : "bg-white")}
+                      onClick={() => setSelT(t.id)}
+                    >
+                      <span className="w-24 font-semibold">
+                        {def.icon} {def.label}
+                      </span>
+                      <label className="flex items-center gap-1 text-xs text-neutral-600">
+                        {t.kind === "river" ? "Breite" : "Größe"}
+                        <input
+                          type="range"
+                          min={def.min}
+                          max={def.max}
+                          value={t.size}
+                          onChange={(e) =>
+                            update((d) => {
+                              const x = d.data.terrain?.find((q) => q.id === t.id);
+                              if (x) x.size = Number(e.target.value);
+                            })
+                          }
+                        />
+                      </label>
+                      {t.kind === "river" ? (
+                        <>
+                          <button
+                            type="button"
+                            className="rounded border px-2 text-xs"
+                            title="Punkt am Ende anhängen"
+                            onClick={() =>
+                              update((d) => {
+                                const x = d.data.terrain?.find((q) => q.id === t.id);
+                                if (!x || x.points.length >= 30) return;
+                                const a = x.points[x.points.length - 1];
+                                const b = x.points[x.points.length - 2] ?? { x: a.x - 60, y: a.y };
+                                x.points.push({ x: Math.max(0, Math.min(MAP_W, a.x + (a.x - b.x))), y: Math.max(0, Math.min(MAP_H, a.y + (a.y - b.y))) });
+                              })
+                            }
+                          >
+                            ＋ Punkt
+                          </button>
+                          <button
+                            type="button"
+                            className="rounded border px-2 text-xs"
+                            disabled={t.points.length <= 2}
+                            title="letzten Punkt entfernen"
+                            onClick={() =>
+                              update((d) => {
+                                const x = d.data.terrain?.find((q) => q.id === t.id);
+                                if (x && x.points.length > 2) x.points.pop();
+                              })
+                            }
+                          >
+                            − Punkt
+                          </button>
+                        </>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="ml-auto px-2 text-red-600"
+                        title="entfernen"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          update((d) => void (d.data.terrain = (d.data.terrain ?? []).filter((q) => q.id !== t.id)));
+                          if (selT === t.id) setSelT(null);
+                        }}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="text-xs text-neutral-500">Noch keine Landschaft – oben ein Teil hinzufügen oder die Kugeltal-Landschaft übernehmen.</div>
+            )}
+            <div className="text-[11px] text-neutral-500">
+              Nur Optik, liegt immer unter Orten und Wegen und ist im Spiel immer sichtbar. Beim Fluss die nummerierten Punkte ziehen. Erst „Karte speichern“ macht es dauerhaft.
+            </div>
+          </div>
         </div>
 
         {/* Ort bearbeiten */}
@@ -678,6 +819,7 @@ export default function AdventureMapsAdmin() {
                         </select>
                       </label>
                     </div>
+                    <div className="text-xs font-semibold text-fuchsia-800">{challengeModeText(place)}</div>
                     <label className={lbl}>
                       Angebot (was die Figur sagt)
                       <input className={inp} value={place.challenge.offer} onChange={(e) => updPlace((p) => void (p.challenge && (p.challenge.offer = e.target.value)))} />

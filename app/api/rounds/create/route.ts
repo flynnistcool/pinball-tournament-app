@@ -1170,6 +1170,9 @@ if (!machinesToValidate.length) {
       );
       groups = res.groups;
       if (res.lone) warnings.push(`Ein Spieler ohne Gruppe: ${res.lone.name ?? "?"} (setzt diese Runde aus)`);
+    } else if (format === "timeplay" && players.length === 1) {
+      // ⏱️ Timeplay allein (Nutzer 2026-11-29): nur 1 Spieler im Turnier → eigenes Match gegen die Uhr (ohne Elo)
+      groups = [[(players as PlayerRow[])[0]]];
     } else {
       const pool = shuffle(players as PlayerRow[]).slice();
       while (pool.length >= groupSize) groups.push(pool.splice(0, groupSize));

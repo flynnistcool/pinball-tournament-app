@@ -4,6 +4,7 @@
 // Gefiltert/gewichtet wird erst in lib/botScore.ts (dort steht dann auch, was aussortiert wurde).
 
 import { fetchAllIn } from "@/lib/supabaseChunks";
+import { loadOpenAdventureScope } from "@/lib/adventureStatsScope";
 import { machineKey } from "@/lib/machineStats";
 import { effectiveMinutes } from "@/lib/playMinutes";
 import type { BotRawSample } from "@/lib/botScore";
@@ -23,8 +24,10 @@ export async function loadBotSamples(
     .eq("location_id", opts.locationId)
     .eq("status", "finished");
   if (tErr) return { samples: [], error: `Turniere laden fehlgeschlagen: ${tErr.message}` };
+  // 🗺️ Abenteuer: fertig gespielte Kämpfe zählen sofort (Turnier bleibt bis Kapitelende offen)
+  const adv = await loadOpenAdventureScope(sb, { locationId: opts.locationId });
 
-  const tours = (ts ?? []).filter((t: { id: string }) => String(t.id) !== String(opts.excludeTournamentId ?? ""));
+  const tours = [...(ts ?? []), ...adv.tournaments].filter((t: { id: string }) => String(t.id) !== String(opts.excludeTournamentId ?? ""));
   const tById = new Map(tours.map((t: any) => [String(t.id), t]));
   const tIds = Array.from(tById.keys());
   if (!tIds.length) return { samples: [], error: null };
@@ -100,6 +103,7 @@ export async function loadBotSamples(
   for (const row of mp.data) {
     const score = Number(row.score);
     if (!Number.isFinite(score) || score <= 0) continue;
+    if (adv.skipMatchIds.has(String(row.match_id))) continue; // 🗺️ Kampf läuft noch
     const tid = tByMatch.get(String(row.match_id));
     const t: any = tid ? tById.get(tid) : null;
     if (!t) continue;

@@ -827,7 +827,7 @@ export default function AdventurePanel({
         })()}
       </div>
 
-      {/* Tagebuch + Abend beenden */}
+      {/* Tagebuch */}
       <div className="flex flex-wrap items-start gap-3">
         {/* 📖 Die Geschichte erzählt der Ticker – hier zum Nachlesen in Ruhe (breit), zugeklappt */}
         <details className="min-w-0 flex-1 rounded-xl border border-amber-200 bg-amber-50/60">
@@ -897,19 +897,7 @@ Die Kampf-Runde mit allen Scores wird gelöscht, Gold/Herzen/Erfahrung wie vorhe
             </button>
           </div>
         ) : null}
-        {!finished ? (
-          <button
-            type="button"
-            disabled={off || !!fight}
-            onClick={() => {
-              const sp = placeById(map, st.saved.place);
-              if (confirm(`🌙 Abend beenden?\n\nNächstes Mal geht es am Speicherpunkt ${sp?.name ?? "?"} weiter – alles seitdem (Gold, Orte) zählt nicht. Erfahrung bleibt.`)) act("endEvening");
-            }}
-            className="rounded-xl bg-neutral-800 px-3 py-2 text-sm font-semibold text-white hover:bg-neutral-900 disabled:opacity-40"
-          >
-            🌙 Abend beenden
-          </button>
-        ) : null}
+        {/* 🌙 "Abend beenden" entfernt (Nutzer 2026-11-29): der Stand bleibt einfach stehen, nur Game Over führt zum Speicherpunkt */}
       </div>
     </div>
   );
