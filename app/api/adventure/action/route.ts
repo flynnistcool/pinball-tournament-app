@@ -43,6 +43,7 @@ import {
   resolveFight,
   resolveGroupFight,
   resolveGroupTimeFight,
+  resolveGroupScoreChallenge,
   groupPctOf,
   startFight,
   recordStep,
@@ -85,7 +86,7 @@ import {
 } from "@/lib/adventure";
 import { arcadeDuelWon } from "@/lib/arcade";
 import { ensureArcadeBots } from "@/lib/arcadeServer";
-import { addHeroXp, ensureStyleTournament, loadRunByCode, saveRun, type AdvRun } from "@/lib/adventureServer";
+import { addHeroXp, ensureStyleTournament, loadRunByCode, saveRun, teamName, type AdvRun } from "@/lib/adventureServer";
 import { adventureFeedItems, postAdventureFeed } from "@/lib/adventureFeed";
 import { NOTIFICATION_SETTINGS_KEY, adventureUndoOn, normalizeNotificationSettings } from "@/lib/notifications";
 import { skillChoices } from "@/lib/adventureItems";
@@ -192,14 +193,17 @@ export async function POST(req: Request) {
       message = "⏳ Zeitschleife – der Kampf ist ungeschehen";
     } else if (action === "chooseSkill") {
       // ⭐ je Stufenaufstieg eine Fähigkeit (gilt für den Helden auf allen Karten)
-      const have = run.hero.skills ?? [];
-      const pending = levelForXp(run.hero.xp) - 1 - have.length;
+      // 👥 forHero = Mitspieler (sonst der Held, der gestartet hat)
+      const who = body?.forHero ? run.companions.find((c) => String(c.id) === String(body.forHero)) : run.hero;
+      if (!who) return fail("Diesen Helden gibt es in der Gruppe nicht", 400);
+      const have = who.skills ?? [];
+      const pending = levelForXp(who.xp) - 1 - have.length;
       if (pending <= 0) return fail("Gerade ist keine Fähigkeit zu wählen", 400);
       const target = String(body?.target ?? "");
-      if (!skillChoices(run.hero.id, have).includes(target as never)) return fail("Diese Fähigkeit steht nicht zur Wahl", 400);
-      const { error: skErr } = await sb.from("adventure_heroes").update({ skills: [...have, target] }).eq("id", run.hero.id);
+      if (!skillChoices(who.id, have).includes(target as never)) return fail("Diese Fähigkeit steht nicht zur Wahl", 400);
+      const { error: skErr } = await sb.from("adventure_heroes").update({ skills: [...have, target] }).eq("id", who.id);
       if (skErr) return fail(`Fähigkeit speichern fehlgeschlagen (supabase_adventure_skills.sql ausgeführt?): ${skErr.message}`, 500);
-      next = { ...run.state, heroSkills: [...have, target] };
+      next = run.companions.length ? run.state : { ...run.state, heroSkills: [...have, target] };
       message = "⭐ Neue Fähigkeit gelernt";
     } else if (action === "event") {
       const choice = String(body?.target ?? "");
@@ -249,7 +253,10 @@ export async function POST(req: Request) {
         const err = await deleteFightMatch(sb, u.deleteMatch.matchId);
         if (err) return fail(err, 500);
       }
-      if (u.xp) await addHeroXp(sb, run.hero.id, -u.xp);
+      if (u.xp) {
+        await addHeroXp(sb, run.hero.id, -u.xp);
+        for (const c of run.companions) await addHeroXp(sb, c.id, -u.xp); // 👥 in der Gruppe bekommen alle dieselbe Erfahrung
+      }
       next = parseState(u.state, map); // ältere Stände ergänzen (z. B. ohne Ausrüstung)
       message = `⏪ ${u.text}`;
     } else {
@@ -267,7 +274,7 @@ export async function POST(req: Request) {
         run.id,
         adventureFeedItems(map, run.state, next, {
           runId: run.id,
-          heroName: run.hero.name,
+          heroName: teamName(run),
           levelBefore: levelForXp(xpBefore),
           levelAfter: levelForXp(xpAfter),
         })
@@ -590,6 +597,33 @@ async function resolve(sb: Sb, run: AdvRun, gaveUp = false): Promise<Res> {
     return { ok: true, state: res.state, message: last ? `${last.icon} ${last.text}` : undefined, xp: res.xp };
   }
   if (gaveUp) return { ok: false, error: "Aufgeben gibt es nur bei Time-Attack", status: 400 };
+  // 👥🎯 Score-Ziel in der Gruppe: jeder gegen sein eigenes Ziel
+  if (f.challenge?.kind === "score" && f.mates?.length) {
+    const ids = [f.matchId, ...f.mates.map((m) => m.matchId)];
+    const { data: all, error: aErr } = await sb.from("match_players").select("match_id, score, players(profile_id)").in("match_id", ids);
+    if (aErr) return { ok: false, error: aErr.message, status: 500 };
+    const allRows = (all ?? []) as { match_id: string; score: number | string | null; players: { profile_id?: string | null } | { profile_id?: string | null }[] | null }[];
+    const scoreFor = (matchId: string, profileId: string): number | null => {
+      const x = allRows.find((r) => {
+        const p = Array.isArray(r.players) ? r.players[0] : r.players;
+        return String(r.match_id) === String(matchId) && String(p?.profile_id ?? "") === String(profileId);
+      });
+      return x?.score != null && x.score !== "" ? Number(x.score) : null;
+    };
+    const results = [
+      { heroId: null, name: run.hero.name, score: scoreFor(f.matchId, String(run.hero.profile_id)), target: f.challenge.target ?? 0 },
+      ...f.mates.map((m) => ({ heroId: m.heroId, name: m.name, score: scoreFor(m.matchId, m.profileId), target: m.target ?? 0 })),
+    ];
+    const res = resolveGroupScoreChallenge(run.map.data, run.state, results);
+    if (!res.ok) return { ok: false, error: res.error, status: 409 };
+    if (res.xp) {
+      await addHeroXp(sb, run.hero.id, res.xp);
+      for (const m of f.mates) await addHeroXp(sb, m.heroId, res.xp);
+    }
+    for (const id of ids) await closeSoloMatch(sb, id);
+    const last = res.state.log[res.state.log.length - 1];
+    return { ok: true, state: res.state, message: last ? `${last.icon} ${last.text}` : undefined, xp: res.xp };
+  }
   // 🎸 Score-Ziel: nur der Held im Match
   if (f.challenge?.kind === "score") {
     const heroP = String(run.hero.profile_id);
@@ -792,7 +826,7 @@ async function createTimeFight(sb: Sb, run: AdvRun, onPath: boolean, place: AdvP
 
   // 👥 Gruppe (13c): jeder Mitspieler eigener Flipper + eigene Aufgabe + eigenes Limit, in derselben Runde
   const mates: AdvFightMate[] = [];
-  if (!challengeNpc && run.companions.length) {
+  if (run.companions.length) {
     const used = new Set<string>([String(pick.machine.id)]);
     for (const c of run.companions) {
       let cp = (players ?? []).find((p: { profile_id: string | null }) => String(p.profile_id) === String(c.profile_id)) as { id: string } | undefined;
@@ -863,13 +897,18 @@ async function createTimeFight(sb: Sb, run: AdvRun, onPath: boolean, place: AdvP
   const f = res.state.fight;
   if (f?.task) {
     const foe = f.pathEnemy ?? (enemiesOf(place, res.state.world)[f.enemyIndex] ?? null);
-    const mods = fightMods(res.state.world, f.potions ?? [], f.spell ?? null, !!f.spellBlocked, f.spellsCast ?? [], st.heroSkills ?? [], foe, !f.pathEnemy && !f.roomId && !!place.final);
+    const modsFor = (skills: string[]) =>
+      fightMods(res.state.world, f.potions ?? [], f.spell ?? null, !!f.spellBlocked, f.spellsCast ?? [], skills, foe, !f.pathEnemy && !f.roomId && !!place.final);
+    const mods = modsFor(run.hero.skills ?? st.heroSkills ?? []);
     f.task.limitSec = boostedTimeLimit(base.sec, mods);
     // 👥 Gruppe: alle Limits um den Gruppen-Zuschlag knapper, Mitspieler mit denselben Boni
     if (f.mates?.length) {
       const g = 1 + groupPctOf(map) / 100;
       f.task.limitSec = Math.max(20, Math.round(f.task.limitSec / g));
-      for (const m of f.mates) if (m.task) m.task.limitSec = Math.max(20, Math.round(boostedTimeLimit(m.task.baseLimitSec, mods) / g));
+      for (const m of f.mates) {
+        const cs = run.companions.find((c) => String(c.id) === String(m.heroId))?.skills ?? [];
+        if (m.task) m.task.limitSec = Math.max(20, Math.round(boostedTimeLimit(m.task.baseLimitSec, modsFor(cs)) / g));
+      }
     }
   }
   return { ok: true, state: res.state };
@@ -888,7 +927,7 @@ async function createChallenge(sb: Sb, run: AdvRun, bet: boolean): Promise<Res> 
   if (stake > st.world.gold) return { ok: false, error: `Zu wenig Gold für den Einsatz (${stake})`, status: 400 };
 
   if (c.kind === "duel") {
-    const res = await createFight(sb, run, false, false);
+    const res = await createFight(sb, run, false, true);
     if (!res.ok) return res;
     return { ok: true, state: attachChallenge(res.state, place.id, "duel", null, stake) };
   }
@@ -940,6 +979,44 @@ async function createChallenge(sb: Sb, run: AdvRun, bet: boolean): Promise<Res> 
     .from("match_players")
     .insert({ match_id: (match as { id: string }).id, player_id: me.id, position: null, start_position: 1 });
   if (mpErr) return { ok: false, error: mpErr.message, status: 500 };
+  // 👥 Gruppe: jeder Held eigener Flipper + eigenes Ziel (eigener Ø + Aufschlag)
+  const mates: AdvFightMate[] = [];
+  if (run.companions.length) {
+    const used = new Set<string>([String(pick.machine.id)]);
+    const all = active.map((m) => ({ id: String(m.id), name: m.name, tags: tagsByName.get(String(m.name ?? "").trim().toLowerCase()) ?? [] }));
+    for (const cmp of run.companions) {
+      let cp = (players ?? []).find((p: { profile_id: string | null }) => String(p.profile_id) === String(cmp.profile_id)) as { id: string } | undefined;
+      if (!cp) {
+        const { data: np, error: npErr } = await sb.from("players").insert({ tournament_id: tid, name: cmp.name, profile_id: cmp.profile_id }).select("id").single();
+        if (npErr || !np) return { ok: false, error: `Mitspieler hinzufügen fehlgeschlagen: ${npErr?.message ?? "?"}`, status: 500 };
+        cp = np as { id: string };
+      }
+      const free = all.filter((x) => !used.has(x.id));
+      const pk = free.length ? pickMachine(free, place, null) : pick;
+      const mach = pk.machine ?? pick.machine;
+      used.add(String(mach.id));
+      const cAvg = await heroAvgAt(sb, String(cmp.profile_id), run.locationId, String(mach.name ?? ""));
+      const cTarget = cAvg ? Math.round(cAvg * (1 + c.scorePct / 100)) : c.fallbackScore;
+      const { data: mm, error: mmErr } = await sb
+        .from("matches")
+        .insert({ round_id: (round as { id: string }).id, machine_id: mach.id, status: "open", game_number: 1 })
+        .select("id")
+        .single();
+      if (mmErr || !mm) return { ok: false, error: `Match für ${cmp.name} anlegen fehlgeschlagen: ${mmErr?.message ?? "?"}`, status: 500 };
+      const { error: mpErr2 } = await sb.from("match_players").insert({ match_id: (mm as { id: string }).id, player_id: cp.id, position: null, start_position: 1 });
+      if (mpErr2) return { ok: false, error: mpErr2.message, status: 500 };
+      mates.push({
+        heroId: String(cmp.id),
+        name: cmp.name,
+        profileId: String(cmp.profile_id),
+        matchId: String((mm as { id: string }).id),
+        machineName: mach.name,
+        target: cTarget,
+        avg: cAvg ?? null,
+        pct: cAvg ? c.scorePct : null,
+      });
+    }
+  }
   const res = startChallengeFight(st, place.id, c.npc, {
     code: ens.t.code,
     style: "matchplay",
@@ -949,6 +1026,7 @@ async function createChallenge(sb: Sb, run: AdvRun, bet: boolean): Promise<Res> 
     fallback: pick.fallback,
     machineTags: pick.machine.tags,
     botPlayerId: null,
+    ...(mates.length ? { mates } : {}),
   });
   if (!res.ok) return { ok: false, error: res.error, status: 400 };
   const fmt = (n: number) => Math.round(n).toLocaleString("de-DE");

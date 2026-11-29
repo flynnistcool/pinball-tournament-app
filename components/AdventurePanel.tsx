@@ -59,6 +59,8 @@ type Run = {
   map: { id: string; name: string; chapter: number; data: AdvMapData };
   state: AdvState;
   hero: Hero | null;
+  /** 👥 die anderen Helden der Gruppe (gleichwertig) */
+  companions?: Hero[];
   tournaments: TInfo[];
 };
 
@@ -115,7 +117,7 @@ export default function AdventurePanel({
       if (!j?.ok) setErr(j?.error ?? "Abenteuer konnte nicht geladen werden");
       else {
         setErr(null);
-        setRun({ runId: j.runId, status: j.status, map: j.map, state: j.state, hero: j.hero, tournaments: j.tournaments ?? [] });
+        setRun({ runId: j.runId, status: j.status, map: j.map, state: j.state, hero: j.hero, companions: j.companions ?? [], tournaments: j.tournaments ?? [] });
       }
     } catch {
       setErr("Abenteuer konnte nicht geladen werden");
@@ -300,6 +302,14 @@ export default function AdventurePanel({
     }
     act("move", id).then((ok) => ok && setSelected(null));
   };
+  // 🦸 alle Helden (gleichwertig): der, der gestartet hat, + Gruppe
+  const partyHeroes = [
+    ...(run.hero ? [{ id: run.hero.id, name: run.hero.name, xp: run.hero.xp ?? 0, skills: run.hero.skills ?? [], hearts: w.hearts, maxHearts: w.maxHearts }] : []),
+    ...w.party.map((m) => {
+      const c = (run.companions ?? []).find((x) => String(x.id) === String(m.heroId));
+      return { id: m.heroId, name: m.name, xp: c?.xp ?? 0, skills: c?.skills ?? [], hearts: m.hearts, maxHearts: m.maxHearts };
+    }),
+  ];
   const xp = run.hero?.xp ?? 0;
   const level = levelForXp(xp);
   const lo = xpForLevel(level);
@@ -320,28 +330,33 @@ export default function AdventurePanel({
     <div ref={rootRef} className="space-y-3 rounded-2xl border border-indigo-200 bg-gradient-to-br from-indigo-50 via-white to-white p-3 shadow-sm">
       {/* Status */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div className="min-w-0">
-          <div className="text-lg font-bold">
-            🦸 {run.hero?.name ?? "Held"} <span className="text-sm font-semibold text-indigo-700">· Stufe {level} {heroTitle(level)}</span>
-          </div>
-          <div className="mt-0.5 flex items-center gap-2 text-[11px] text-neutral-500">
-            <div className="h-1.5 w-28 rounded-full bg-neutral-200">
-              <div className="h-1.5 rounded-full bg-amber-400" style={{ width: `${xpPct}%` }} />
+        {/* 🦸 alle Helden gleichwertig nebeneinander (👥 Gruppe: fällt einer auf 0 ❤️ → Game Over für alle) */}
+        {partyHeroes.map((h) => {
+          const lv = levelForXp(h.xp);
+          const a = xpForLevel(lv);
+          const b = lv >= MAX_LEVEL ? a : xpForLevel(lv + 1);
+          const pct = lv >= MAX_LEVEL ? 100 : Math.round(((h.xp - a) / Math.max(1, b - a)) * 100);
+          return (
+            <div key={h.id} className={"min-w-0 " + (partyHeroes.length > 1 ? "rounded-xl bg-indigo-50/70 px-2 py-1" : "flex flex-wrap items-center gap-x-4")}>
+              <div>
+                <div className="text-lg font-bold">
+                  🦸 {h.name} <span className="text-sm font-semibold text-indigo-700">· Stufe {lv} {heroTitle(lv)}</span>
+                </div>
+                <div className="mt-0.5 flex items-center gap-2 text-[11px] text-neutral-500">
+                  <div className="h-1.5 w-28 rounded-full bg-neutral-200">
+                    <div className="h-1.5 rounded-full bg-amber-400" style={{ width: `${pct}%` }} />
+                  </div>
+                  ⭐ {h.xp}
+                  {lv < MAX_LEVEL ? ` / ${b}` : ""}
+                </div>
+              </div>
+              <div className="text-xl tracking-tight" title={`${h.hearts} von ${h.maxHearts} Herzen`}>
+                {Array.from({ length: h.maxHearts }, (_, i) => (i < h.hearts ? "❤️" : "🖤")).join("")}
+              </div>
             </div>
-            ⭐ {xp}
-            {level < MAX_LEVEL ? ` / ${hi}` : ""} · in diesem Abenteuer +{st.xpGained}
-          </div>
-        </div>
-        <div className="text-xl tracking-tight" title={`${w.hearts} von ${w.maxHearts} Herzen`}>
-          {Array.from({ length: w.maxHearts }, (_, i) => (i < w.hearts ? "❤️" : "🖤")).join("")}
-        </div>
-        {/* 👥 Gruppe: Herzen der Mitspieler (fällt einer auf 0 → Game Over für alle) */}
-        {w.party.map((m) => (
-          <div key={m.heroId} className="flex items-center gap-1.5 rounded-full bg-indigo-50 px-2 py-0.5" title={`${m.name}: ${m.hearts} von ${m.maxHearts} Herzen`}>
-            <span className="text-sm font-semibold text-indigo-900">👥 {m.name}</span>
-            <span className="text-base tracking-tight">{Array.from({ length: m.maxHearts }, (_, i) => (i < m.hearts ? "❤️" : "🖤")).join("")}</span>
-          </div>
-        ))}
+          );
+        })}
+        <div className="text-[11px] text-neutral-500">in diesem Abenteuer +{st.xpGained} ⭐{partyHeroes.length > 1 ? " je Held" : ""}</div>
         <div className="text-lg font-bold tabular-nums text-amber-700">💰 {w.gold}</div>
         {w.quest ? (
           <div className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900" title={w.quest.text}>
@@ -401,21 +416,25 @@ export default function AdventurePanel({
 
       {toast ? <div className="rounded-xl bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow">{toast}</div> : null}
 
-      {/* ⭐ Stufenaufstieg: eine Fähigkeit aus zwei wählen (gilt auf allen Karten) */}
-      {run.hero && pendingSkills > 0 ? (
-        <div className="space-y-2 rounded-xl border-2 border-amber-300 bg-amber-50 p-3">
+      {/* ⭐ Stufenaufstieg: eine Fähigkeit aus zwei wählen (gilt auf allen Karten) – 👥 für jeden Helden */}
+      {partyHeroes.map((h, hi2) => {
+        const lv = levelForXp(h.xp);
+        const pend = Math.max(0, lv - 1 - h.skills.length);
+        if (!pend) return null;
+        return (
+        <div key={h.id} className="space-y-2 rounded-xl border-2 border-amber-300 bg-amber-50 p-3">
           <div className="font-bold text-amber-900">
-            ⭐ Stufe {level} erreicht! Wähle eine Fähigkeit{pendingSkills > 1 ? ` (noch ${pendingSkills})` : ""}:
+            ⭐ {partyHeroes.length > 1 ? `${h.name}: ` : ""}Stufe {lv} erreicht! Wähle eine Fähigkeit{pend > 1 ? ` (noch ${pend})` : ""}:
           </div>
           <div className="flex flex-wrap gap-2">
-            {skillChoices(run.hero.id, heroSkills).map((k) => {
+            {skillChoices(h.id, h.skills).map((k) => {
               const sk = skillDef(k);
               return sk ? (
                 <button
                   key={k}
                   type="button"
                   disabled={busy}
-                  onClick={() => act("chooseSkill", k)}
+                  onClick={() => act("chooseSkill", k, false, hi2 > 0 ? { forHero: h.id } : undefined)}
                   className="rounded-xl border border-amber-300 bg-white px-3 py-2 text-left text-sm shadow-sm hover:bg-amber-100 disabled:opacity-40"
                 >
                   <div className="font-bold">
@@ -427,7 +446,8 @@ export default function AdventurePanel({
             })}
           </div>
         </div>
-      ) : null}
+        );
+      })}
 
       {showHero ? (
         <AdventureHeroCard
@@ -510,6 +530,7 @@ export default function AdventurePanel({
                       (📋 {m.task.title} · ⏳ {Math.floor(m.task.limitSec / 60)}:{String(m.task.limitSec % 60).padStart(2, "0")})
                     </span>
                   ) : null}
+                  {m.target ? <span className="font-bold text-fuchsia-900"> (🎯 Ziel {Math.round(m.target).toLocaleString("de-DE")})</span> : null}
                 </span>
               ))}
               <span className="text-neutral-500">

@@ -24,6 +24,8 @@ type RunInfo = {
   /** 👥 Namen der Mitspieler; asMate = ich bin Mitspieler (nicht Anführer) */
   party?: string[];
   asMate?: boolean;
+  /** 👥 Anzahl Helden in der Gruppe */
+  groupSize?: number;
 };
 type MapInfo = { id: string; name: string; chapter: number; active: boolean };
 
@@ -250,9 +252,9 @@ export default function AdventureStartCard({
                     {runs.slice(0, 5).map((r) => (
                       <div key={r.runId} className="flex items-center gap-2 text-xs">
                         <span className="font-semibold">{r.mapName}</span>
-                        {r.party?.length || r.asMate ? (
+                        {r.party?.length || (r.groupSize ?? 0) > 1 ? (
                           <span className="rounded-full bg-indigo-100 px-1.5 text-[11px] text-indigo-800">
-                            👥 {r.asMate ? "als Mitspieler" : `mit ${r.party?.join(", ")}`}
+                            👥 {r.party?.length ? `mit ${r.party.join(", ")}` : "zu zweit"}
                           </span>
                         ) : null}
                         <span className="text-neutral-500">

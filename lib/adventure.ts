@@ -354,6 +354,10 @@ export type AdvFightMate = {
   machineName: string | null;
   /** ⏱️ Time-Attack: eigene Aufgabe + eigenes Limit (Sekunden, mit Boni und Gruppen-Zuschlag) */
   task?: { id: string; title: string; difficulty: string; baseLimitSec: number; limitSec: number; learned: boolean } | null;
+  /** 🎯 Score-Ziel (Herausforderung): eigenes Ziel + Herkunft */
+  target?: number | null;
+  avg?: number | null;
+  pct?: number | null;
 };
 
 /** 👥 Mitspieler in der Gruppe (Herzen je Held) */
@@ -469,7 +473,15 @@ export type AdvState = {
   heroSkills?: string[];
   /** 👥 alle Helden der Gruppe (Anführer zuerst) – zum Finden des Abenteuers je Held */
   partyHeroIds?: string[];
+  /** 👥 ⭐ Fähigkeiten je Held (vom Server, nicht gespeichert). heroSkills = alle zusammen (für Gemeinsames: Preise, Gold, Zauber) */
+  partySkills?: Record<string, string[]>;
 };
+
+/** ⭐ eigene Fähigkeiten eines Helden (heroId null = der Held, der das Abenteuer gestartet hat) */
+export function skillsOf(st: AdvState, heroId: string | null): string[] {
+  const id = heroId ?? st.partyHeroIds?.[0] ?? "";
+  return st.partySkills?.[id] ?? st.heroSkills ?? [];
+}
 
 /** Spielstand ohne Verlauf (für den Verlauf selbst) */
 export type AdvSnapshot = Omit<AdvState, "history" | "fightBase">;
@@ -686,7 +698,7 @@ export function partyNeedsHearts(w: AdvWorld): boolean {
 
 export function snapshotOf(st: AdvState): AdvSnapshot {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { history, fightBase, heroSkills, ...rest } = st;
+  const { history, fightBase, heroSkills, partySkills, ...rest } = st;
   return { ...rest, world: cloneWorld(st.world), saved: cloneWorld(st.saved), log: st.log.slice(-SNAP_LOG) };
 }
 
@@ -1104,14 +1116,14 @@ export function heal(map: AdvMapData, st: AdvState, now = new Date()): AdvResult
   if (st.fight) return { ok: false, error: "Erst den laufenden Kampf zu Ende spielen." };
   const place = placeById(map, st.world.place);
   if (!place || place.healHearts <= 0) return { ok: false, error: "Hier kann man nicht heilen." };
-  const extra = (st.heroSkills ?? []).includes("zaeh") ? 1 : 0;
+  const extra = skillsOf(st, null).includes("zaeh") ? 1 : 0;
   if (!partyNeedsHearts(st.world) && !(st.world.cursed && place.healHearts >= 99)) return { ok: false, error: "Du hast schon alle Herzen." };
   if (st.world.gold < place.healCost) return { ok: false, error: `Zu wenig Gold (${place.healCost} nötig).` };
   const world = cloneWorld(st.world);
   world.gold -= place.healCost;
   world.hearts = Math.min(world.maxHearts, world.hearts + place.healHearts + extra);
-  // 👥 Gruppe: alle rasten mit (die Fähigkeit "Zäh" gilt nur für den eigenen Helden)
-  for (const m of world.party) m.hearts = Math.min(m.maxHearts, m.hearts + place.healHearts);
+  // 👥 Gruppe: alle rasten mit ("Zäh" gilt je Held für sich)
+  for (const m of world.party) m.hearts = Math.min(m.maxHearts, m.hearts + place.healHearts + (skillsOf(st, m.heroId).includes("zaeh") ? 1 : 0));
   const cleansed = world.cursed && place.healHearts >= 99;
   if (cleansed) world.cursed = false;
   let next = withLog(
@@ -1336,9 +1348,12 @@ export function resolveGroupFight(
   if (results.some((r) => r.heroScore == null || r.enemyScore == null)) return { ok: false, error: "Der Kampf hat noch kein Ergebnis." };
   const place = placeById(map, f.placeId);
   const foe = f.pathEnemy ?? (place ? enemiesOf(place, st.world)[f.enemyIndex] ?? null : null);
-  const mods = fightMods(st.world, f.potions ?? [], f.spell ?? null, !!f.spellBlocked, f.spellsCast ?? [], st.heroSkills ?? [], foe, !!place?.final && !f.pathEnemy);
+  const modsFor = (heroId: string | null) =>
+    fightMods(st.world, f.potions ?? [], f.spell ?? null, !!f.spellBlocked, f.spellsCast ?? [], skillsOf(st, heroId), foe, !!place?.final && !f.pathEnemy);
+  const mods = modsFor(null);
   const rows = results.map((r) => {
-    const heroAdj = (r.heroScore as number) * (1 + mods.heroPct / 100);
+    const own = modsFor(r.heroId); // ⭐ eigene Fähigkeiten je Held, Ausrüstung/Tränke/Zauber gemeinsam
+    const heroAdj = (r.heroScore as number) * (1 + own.heroPct / 100);
     const enemyAdj = (r.enemyScore as number) * (1 + mods.enemyPct / 100) * (1 + mods.bossPct / 100) * (1 + groupPctOf(map) / 100);
     return { ...r, heroScore: r.heroScore as number, enemyScore: r.enemyScore as number, heroAdj, enemyAdj, won: heroAdj > enemyAdj };
   });
@@ -1369,7 +1384,7 @@ export function resolveGroupFight(
     notes,
   };
   const fmt = (n: number) => Math.round(n).toLocaleString("de-DE");
-  next = groupHearts(map, st, next, rows.map((r) => ({ heroId: r.heroId, name: r.name, won: r.won, label: fmt(r.heroScore) })), teamWon, f.enemyName, notes, now);
+  if (!f.challenge) next = groupHearts(map, st, next, rows.map((r) => ({ heroId: r.heroId, name: r.name, won: r.won, label: fmt(r.heroScore) })), teamWon, f.enemyName, notes, now);
   return { ok: true, state: { ...next, lastCalc: calc, lastFightLost: !teamWon }, xp: teamWon ? base.xp : 0, finishedNow: base.finishedNow };
 }
 
@@ -1447,7 +1462,7 @@ export function resolveGroupTimeFight(
     boss ? `👑 Boss: Team-Ø ${Math.round(avg * 100)} % vom Limit (bis 100 % besiegt)` : "einer schafft es reicht",
   ];
   const mmss = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.round((ms % 60000) / 1000)).padStart(2, "0")}`;
-  const next = groupHearts(
+  const next = f.challenge ? base.state : groupHearts(
     map,
     st,
     base.state,
@@ -1474,6 +1489,39 @@ export function resolveGroupTimeFight(
     notes,
   };
   return { ok: true, state: { ...next, lastCalc: calc, lastFightLost: !teamWon }, xp: teamWon ? base.xp : 0, finishedNow: base.finishedNow };
+}
+
+/** 👥🎯 Score-Ziel in der Gruppe: jeder hat sein eigenes Ziel (eigener Ø + Aufschlag) – einer schafft es → geschafft */
+export function resolveGroupScoreChallenge(
+  map: AdvMapData,
+  st: AdvState,
+  results: { heroId: string | null; name: string; score: number | null; target: number }[],
+  now = new Date(),
+  rnd: () => number = Math.random
+): { ok: true; state: AdvState; xp: number; finishedNow: boolean } | { ok: false; error: string } {
+  const f = st.fight;
+  if (!f?.challenge) return { ok: false, error: "Keine Herausforderung." };
+  if (st.resolved.includes(f.matchId)) return { ok: false, error: "Schon verbucht." };
+  if (results.some((r) => r.score == null)) return { ok: false, error: "Noch nicht alle Scores eingetragen." };
+  const rows = results.map((r) => ({ ...r, score: r.score as number, won: (r.score as number) >= r.target }));
+  const won = rows.some((r) => r.won);
+  const calc: AdvCalc = {
+    enemyName: f.enemyName,
+    heroScore: rows[0].score,
+    heroPct: 0,
+    heroAdj: rows[0].score,
+    heroParts: [],
+    enemyScore: rows[0].target,
+    enemyPct: 0,
+    enemyAdj: rows[0].target,
+    enemyParts: [],
+    group: rows.map((r) => ({ name: r.name, heroScore: r.score, heroAdj: r.score, enemyScore: r.target, enemyAdj: r.target, won: r.won })),
+    groupPct: 0,
+    teamMode: "any",
+    won,
+    notes: ["🎯 Score-Ziel je Held (echter Score, ohne Boni) – einer schafft es reicht"],
+  };
+  return resolveChallenge(map, st, won, calc, now, rnd);
 }
 
 /** ⏱️ Time-Attack-Rechnung (Limit steht schon mit Boni in fight.task.limitSec) */

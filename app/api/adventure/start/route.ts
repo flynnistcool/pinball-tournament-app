@@ -9,7 +9,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { initialState, withParty } from "@/lib/adventure";
-import { ensureStyleTournament, loadMap, loadRunById } from "@/lib/adventureServer";
+import { ensureStyleTournament, loadMap, loadRunById, teamName } from "@/lib/adventureServer";
 import { adventureFeedItems, postAdventureFeed } from "@/lib/adventureFeed";
 
 export const dynamic = "force-dynamic";
@@ -107,7 +107,7 @@ export async function POST(req: Request) {
         run.id,
         adventureFeedItems(run.map.data, { ...run.state, log: [] }, run.state, {
           runId: run.id,
-          heroName: run.hero.name,
+          heroName: teamName(run),
           levelBefore: 0,
           levelAfter: 0,
         })

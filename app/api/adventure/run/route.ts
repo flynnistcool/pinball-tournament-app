@@ -15,7 +15,7 @@ export async function GET(req: Request) {
     if (!code) return NextResponse.json({ ok: false, error: "Code fehlt" }, { status: 400 });
     const r = await loadRunByCode(supabaseAdmin(), code);
     if (!r.run) return NextResponse.json({ ok: false, error: r.error }, { status: r.status });
-    const { id, map, state, hero, tournaments, status, updatedAt } = r.run;
+    const { id, map, state, hero, companions, tournaments, status, updatedAt } = r.run;
     return NextResponse.json(
       {
         ok: true,
@@ -25,6 +25,7 @@ export async function GET(req: Request) {
         map: { id: map.id, name: map.name, chapter: map.chapter, data: map.data },
         state,
         hero,
+        companions,
         tournaments,
       },
       { headers: { "Cache-Control": "no-store" } }

@@ -75,8 +75,10 @@ export async function GET(req: Request) {
         gold: r.state?.world?.gold ?? null,
         finished: r.state?.finished === true || r.status === "finished",
         // 👥 Gruppe: Namen der anderen Helden + bin ich Mitspieler?
-        party: (r.state?.world?.party ?? []).map((m) => String(m.name ?? "Held")),
-        asMate: (r.state?.partyHeroIds ?? [])[0] !== undefined && (r.state?.partyHeroIds ?? [])[0] !== h.hero!.id,
+        // 👥 die ANDEREN Helden der Gruppe (aus Sicht dieses Helden)
+        party: (r.state?.world?.party ?? []).filter((m) => String(m.heroId) !== String(h.hero!.id)).map((m) => String(m.name ?? "Held")),
+        groupSize: (r.state?.partyHeroIds ?? []).length,
+        asMate: false, // 👥 alle Helden gleichwertig – kein "Mitspieler" mehr
       };
     });
     const skills = await loadHeroSkills(sb, h.hero.id);

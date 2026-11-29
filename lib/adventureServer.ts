@@ -106,7 +106,12 @@ export async function loadRunById(sb: Sb, runId: string): Promise<{ run: AdvRun 
     const { data: cs } = await sb.from("adventure_heroes").select("id, profile_id, name, xp, hardcore, created_at").in("id", partyIds);
     const byId = new Map(((cs ?? []) as AdvHeroRow[]).map((c) => [String(c.id), c]));
     companions = partyIds.map((id) => byId.get(id)).filter((c): c is AdvHeroRow => !!c);
+    for (const c of companions) c.skills = await loadHeroSkills(sb, String(c.id));
   }
+  // ⭐ Fähigkeiten: je Held (Kampf, "Zäh") + alle zusammen (Gemeinsames: Preise, Gold, Zauber)
+  const partySkills: Record<string, string[]> = { [String(row.hero_id)]: skills };
+  for (const c of companions) partySkills[String(c.id)] = c.skills ?? [];
+  const allSkills = Array.from(new Set(Object.values(partySkills).flat()));
   const { data: ts, error: tErr } = await sb
     .from("tournaments")
     .select("id, code, format, play_minutes, status")
@@ -120,7 +125,7 @@ export async function loadRunById(sb: Sb, runId: string): Promise<{ run: AdvRun 
       locationId: row.location_id,
       updatedAt: row.updated_at,
       map: m.map,
-      state: { ...parseState(row.state, m.map.data), heroSkills: skills },
+      state: { ...parseState(row.state, m.map.data), heroSkills: companions.length ? allSkills : skills, partySkills: companions.length ? partySkills : undefined },
       hero: { ...(h as AdvHeroRow), skills },
       companions,
       tournaments: (ts ?? []) as AdvTournamentRow[],
@@ -143,12 +148,18 @@ export async function loadRunByCode(sb: Sb, code: string): Promise<{ run: AdvRun
 export async function saveRun(sb: Sb, runId: string, state: AdvState): Promise<string | null> {
   // heroSkills gehören zum Helden, nicht zum Spielstand → nicht mitspeichern
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { heroSkills, ...toSave } = state;
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { heroSkills, partySkills, ...toSave } = state;
   const { error } = await sb
     .from("adventure_runs")
     .update({ state: toSave, status: state.finished ? "finished" : "active", updated_at: new Date().toISOString() })
     .eq("id", runId);
   return error ? `Spielstand speichern fehlgeschlagen: ${error.message}` : null;
+}
+
+/** 👥 Name für Erzähler/Ticker: allein der Held, in der Gruppe "Team Flo & Anna" (Einzahl, passt zu den Sätzen) */
+export function teamName(run: Pick<AdvRun, "hero" | "companions">): string {
+  return run.companions?.length ? `Team ${[run.hero.name, ...run.companions.map((c) => c.name)].join(" & ")}` : run.hero.name;
 }
 
 export async function addHeroXp(sb: Sb, heroId: string, xp: number): Promise<void> {
