@@ -43,7 +43,7 @@ import {
   resolveFight,
   resolveGroupFight,
   resolveGroupTimeFight,
-  GROUP_ENEMY_PCT,
+  groupPctOf,
   startFight,
   recordStep,
   snapshotOf,
@@ -867,7 +867,7 @@ async function createTimeFight(sb: Sb, run: AdvRun, onPath: boolean, place: AdvP
     f.task.limitSec = boostedTimeLimit(base.sec, mods);
     // 👥 Gruppe: alle Limits um den Gruppen-Zuschlag knapper, Mitspieler mit denselben Boni
     if (f.mates?.length) {
-      const g = 1 + GROUP_ENEMY_PCT / 100;
+      const g = 1 + groupPctOf(map) / 100;
       f.task.limitSec = Math.max(20, Math.round(f.task.limitSec / g));
       for (const m of f.mates) if (m.task) m.task.limitSec = Math.max(20, Math.round(boostedTimeLimit(m.task.baseLimitSec, mods) / g));
     }

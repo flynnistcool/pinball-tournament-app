@@ -33,7 +33,7 @@ import {
   trappedHere,
   hasPortal,
   partyNeedsHearts,
-  GROUP_ENEMY_PCT,
+  groupPctOf,
   targetOriginText,
   currentEnemy,
   heroTitle,
@@ -514,7 +514,7 @@ export default function AdventurePanel({
               ))}
               <span className="text-neutral-500">
                 {" "}
-                – {fight.task ? `Limits −${GROUP_ENEMY_PCT} %` : `Gegner +${GROUP_ENEMY_PCT} %`} in der Gruppe ·{" "}
+                – {fight.task ? `Limits −${groupPctOf(map)} %` : `Gegner +${groupPctOf(map)} %`} in der Gruppe ·{" "}
                 {(() => {
                   const pl = placeById(map, fight.placeId);
                   const foeNow = pl && !fight.pathEnemy ? enemiesOf(pl, w)[fight.enemyIndex] : null;

@@ -235,6 +235,8 @@ export type AdvMapData = {
   paths: AdvPath[];
   /** 🏞️ Landschaft (nur Optik: Wald, Berge, Fluss …) – siehe lib/adventureTerrain.ts */
   terrain?: AdvTerrain[];
+  /** 👥 Gruppen-Zuschlag dieser Karte in % (Gegner stärker / Time-Attack-Limits knapper), Standard GROUP_ENEMY_PCT */
+  groupPct?: number;
 };
 
 export const MAP_W = 1000;
@@ -1314,6 +1316,12 @@ export function resolveFight(
 
 export const GROUP_ENEMY_PCT = 10;
 
+/** 👥 Gruppen-Zuschlag der Karte (im Admin je Karte einstellbar, 0–50 %) */
+export function groupPctOf(map: AdvMapData): number {
+  const v = Number(map.groupPct);
+  return Number.isFinite(v) ? Math.max(0, Math.min(50, Math.round(v))) : GROUP_ENEMY_PCT;
+}
+
 export type GroupHeroResult = { heroId: string | null; name: string; heroScore: number | null; enemyScore: number | null };
 
 export function resolveGroupFight(
@@ -1331,7 +1339,7 @@ export function resolveGroupFight(
   const mods = fightMods(st.world, f.potions ?? [], f.spell ?? null, !!f.spellBlocked, f.spellsCast ?? [], st.heroSkills ?? [], foe, !!place?.final && !f.pathEnemy);
   const rows = results.map((r) => {
     const heroAdj = (r.heroScore as number) * (1 + mods.heroPct / 100);
-    const enemyAdj = (r.enemyScore as number) * (1 + mods.enemyPct / 100) * (1 + mods.bossPct / 100) * (1 + GROUP_ENEMY_PCT / 100);
+    const enemyAdj = (r.enemyScore as number) * (1 + mods.enemyPct / 100) * (1 + mods.bossPct / 100) * (1 + groupPctOf(map) / 100);
     return { ...r, heroScore: r.heroScore as number, enemyScore: r.enemyScore as number, heroAdj, enemyAdj, won: heroAdj > enemyAdj };
   });
   const boss = !f.pathEnemy && (place?.type === "boss" || !!place?.final || (foe?.bossPct ?? 0) > 0);
@@ -1342,7 +1350,7 @@ export function resolveGroupFight(
   const base = resolveFight(map, st, { won: teamWon, heroScore: null, enemyScore: null }, now, rnd);
   if (!base.ok) return base;
   let next = base.state;
-  const notes: string[] = [`👥 Gruppe: Gegner +${GROUP_ENEMY_PCT} %`, boss ? `👑 Boss: Team-Ø ${Math.round(avgRatio * 100)} % (ab 100 % besiegt)` : "einer gewinnt reicht"];
+  const notes: string[] = [`👥 Gruppe: Gegner +${groupPctOf(map)} %`, boss ? `👑 Boss: Team-Ø ${Math.round(avgRatio * 100)} % (ab 100 % besiegt)` : "einer gewinnt reicht"];
   const calc: AdvCalc = {
     enemyName: f.enemyName,
     heroScore: rows[0].heroScore,
@@ -1355,7 +1363,7 @@ export function resolveGroupFight(
     enemyParts: mods.enemy,
     bossPct: mods.bossPct,
     group: rows.map((r) => ({ name: r.name, heroScore: r.heroScore, heroAdj: r.heroAdj, enemyScore: r.enemyScore, enemyAdj: r.enemyAdj, won: r.won })),
-    groupPct: GROUP_ENEMY_PCT,
+    groupPct: groupPctOf(map),
     teamMode: boss ? "avg" : "any",
     won: teamWon,
     notes,
@@ -1435,7 +1443,7 @@ export function resolveGroupTimeFight(
   const base = resolveFight(map, { ...st, fight: { ...f, task: null } }, { won: teamWon, heroScore: null, enemyScore: null }, now, rnd);
   if (!base.ok) return base;
   const notes: string[] = [
-    `👥 Gruppe: Limits −${GROUP_ENEMY_PCT} %`,
+    `👥 Gruppe: Limits −${groupPctOf(map)} %`,
     boss ? `👑 Boss: Team-Ø ${Math.round(avg * 100)} % vom Limit (bis 100 % besiegt)` : "einer schafft es reicht",
   ];
   const mmss = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.round((ms % 60000) / 1000)).padStart(2, "0")}`;
@@ -1460,7 +1468,7 @@ export function resolveGroupTimeFight(
     enemyAdj: 0,
     enemyParts: [],
     groupTime: rows.map((r) => ({ name: r.name, task: r.task, timeMs: r.timeMs, limitSec: r.limitSec, won: r.won })),
-    groupPct: GROUP_ENEMY_PCT,
+    groupPct: groupPctOf(map),
     teamMode: boss ? "avg" : "any",
     won: teamWon,
     notes,
@@ -2671,7 +2679,11 @@ export function normalizeMap(raw: unknown): { ok: true; data: AdvMapData } | { o
     paths.push({ from: a, to: b, danger: q.danger === "safe" || q.danger === "danger" ? q.danger : "normal" });
   }
   const start = ids.has(str(r.start)) ? str(r.start) : places[0].id;
-  return { ok: true, data: { start, places, paths, terrain: normalizeTerrain(r.terrain, MAP_W, MAP_H) } };
+  const gp = Number((r as { groupPct?: unknown }).groupPct);
+  return {
+    ok: true,
+    data: { start, places, paths, terrain: normalizeTerrain(r.terrain, MAP_W, MAP_H), groupPct: Number.isFinite(gp) ? Math.max(0, Math.min(50, Math.round(gp))) : GROUP_ENEMY_PCT },
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -13,6 +13,7 @@ import {
   ADV_ITEMS,
   ADV_PLACE_TYPES,
   ADV_STYLES,
+  GROUP_ENEMY_PCT,
   advStyleDef as advStyleDefOf,
   challengeModeText,
   KUGELTAL,
@@ -251,6 +252,23 @@ export default function AdventureMapsAdmin() {
           spielbar
         </label>
       </div>
+      {/* 👥 Gruppen-Zuschlag dieser Karte */}
+      <label className="flex flex-wrap items-center gap-2 rounded-lg border border-indigo-100 bg-indigo-50/60 px-3 py-2 text-sm">
+        <span className="font-semibold">👥 Gruppen-Zuschlag</span>
+        <input
+          type="number"
+          min={0}
+          max={50}
+          className="h-9 w-20 rounded-lg border px-2 text-right"
+          value={draft.data.groupPct ?? GROUP_ENEMY_PCT}
+          onChange={(e) => update((d) => void (d.data.groupPct = Math.max(0, Math.min(50, Math.round(Number(e.target.value) || 0)))))}
+        />
+        <span>%</span>
+        <span className="text-xs text-neutral-500">
+          Nur wenn zu zweit gespielt wird: Gegner-Scores um so viel stärker, Time-Attack-Limits um so viel knapper (zusätzlich, außerhalb der 30-%-Grenze). 0 = kein
+          Ausgleich. Standard {GROUP_ENEMY_PCT} %.
+        </span>
+      </label>
       <div>
         <button
           type="button"
