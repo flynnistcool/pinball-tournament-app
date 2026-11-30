@@ -208,6 +208,9 @@ import { joinTournamentByCode } from "@/lib/joinTournament";
 import BotToggle, { BotBadge, PlaceholderToggle, PlaceholderBadge } from "@/components/BotToggle";
 import BotKindPicker from "@/components/BotKindPicker";
 import BotStatsCard from "@/components/BotStatsCard";
+import IfpaProfileCard from "@/components/IfpaProfileCard";
+import IfpaBadge from "@/components/IfpaBadge";
+import IfpaRefreshAllButton from "@/components/IfpaRefreshAllButton";
 import { GRADIENT_OPTIONS } from "@/lib/playerColor";
 import ColorPickerButton from "@/components/ColorPickerButton";
 import {Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis} from "recharts";
@@ -2612,6 +2615,7 @@ const headToHeadPanel =
       <Button variant="secondary" disabled={busy} onClick={load} className="w-full sm:w-auto">
         Neu laden
       </Button>
+      {isAdmin ? <IfpaRefreshAllButton onDone={load} /> : null}
 
       {isAdmin && (
         <Button disabled={busy} onClick={startNew} className="w-full sm:w-auto">
@@ -3145,6 +3149,7 @@ const machineStatsSortedByWinrate: MachineStat[] = [...machineStatsArray]
     <span className="truncate">{p.name}</span>
     {p.is_bot ? <BotBadge /> : null}
     {p.exclude_from_stats ? <PlaceholderBadge /> : null}
+    {!p.is_bot ? <IfpaBadge data={p.ifpa_data} /> : null}
     {myProfileId === p.id ? (
       <span className="shrink-0 rounded-full bg-indigo-100 px-1.5 py-0.5 text-[11px] font-bold text-indigo-700">⭐ du</span>
     ) : null}
@@ -3486,7 +3491,14 @@ const machineStatsSortedByWinrate: MachineStat[] = [...machineStatsArray]
                             />
                           </>
                         ) : null}
-                     
+
+                        {/* 🌍 IFPA-Nummer (speichert sofort, unabhängig vom Speichern-Knopf) */}
+                        {isAdmin && !p.is_bot ? (
+                          <div className="mt-3">
+                            <IfpaProfileCard profileId={p.id} profileName={p.name ?? ""} canEdit />
+                          </div>
+                        ) : null}
+
                         {/* Aktionen: Löschen / Abbrechen / Speichern */}
                         <div className="mt-3 flex items-center justify-between gap-2">
                           {isAdmin ? (
@@ -3542,6 +3554,7 @@ const machineStatsSortedByWinrate: MachineStat[] = [...machineStatsArray]
   const currentText = infoDraft[p.id] ?? (p.info ?? "");
   return (
     <div className="space-y-3">
+      <IfpaProfileCard profileId={p.id} profileName={p.name ?? ""} canEdit={!!isAdmin} />
       <div className="rounded-xl border bg-white p-3">
         <div className="flex items-start justify-between gap-3">
           <div>

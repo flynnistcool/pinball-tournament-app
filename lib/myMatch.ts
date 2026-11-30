@@ -41,6 +41,8 @@ export type MmData = {
     /** 👻/⚡ Bot-Art + Name des Spielers, dem der Bot folgt */
     bot_kind?: string | null;
     bot_owner_name?: string | null;
+    /** 🌍 zwischengespeicherte IFPA-Werte */
+    ifpa_data?: { wpprRank?: number | null } | null;
   }[];
   /** Elo beim Turnierstart */
   start_ratings?: { profile_id: string; rating_before: number | null }[];
@@ -241,6 +243,8 @@ export type LiveRow = {
   botOwner?: string | null;
   /** 🚫 Platzhalter / Ghost: place = 0 (ohne Platz), nach Turnierende nicht in der Liste */
   placeholder?: boolean;
+  /** 🌍 IFPA-Werte (Abzeichen) */
+  ifpaData?: { wpprRank?: number | null } | null;
   /** Punkte pro Runde (für die kleinen Balken) */
   history: { round: number; points: number }[];
 };
@@ -314,6 +318,7 @@ export function liveLeaderboard(data: MmData): { rows: LiveRow[]; roundPointsMax
       eloStart: p.profile_id ? startElo.get(String(p.profile_id)) ?? null : null,
       eloNow: now,
       isBot: prof?.is_bot === true,
+      ifpaData: prof?.is_bot ? null : prof?.ifpa_data ?? null,
       botKind: prof?.bot_kind ?? null,
       botOwner: prof?.bot_owner_name ?? null,
       placeholder: prof?.exclude_from_stats === true && prof?.is_bot !== true,

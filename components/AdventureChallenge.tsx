@@ -40,15 +40,29 @@ export function ChallengeCard({
       </div>
       {c.offer ? <div className="text-sm italic text-fuchsia-950">„{c.offer}“</div> : null}
       <div className="text-xs text-neutral-700">{KIND_TEXT[c.kind]}</div>
+      <div className="text-[11px] text-neutral-500">
+        {c.repeat === "once"
+          ? "🔁 So oft versuchen, wie du willst – bis du es schaffst (Belohnung einmal)."
+          : c.repeat === "visitOnce"
+            ? "🔁 Ein Versuch pro Besuch – bis du es schaffst (Belohnung einmal)."
+            : "🔁 Ein Versuch pro Besuch – Belohnung jedes Mal."}
+      </div>
       {c.kind === "score" ? (
         <div className="text-xs font-semibold text-fuchsia-900">
           🎯 Ziel: dein Ø am ausgelosten Flipper + {c.scorePct} % · ohne Ø: {Math.round(c.fallbackScore).toLocaleString("de-DE")}
+          {(c.fallbackByMachine ?? []).length
+            ? ` (${(c.fallbackByMachine ?? []).map((x) => `${x.machine}: ${Math.round(x.score).toLocaleString("de-DE")}`).join(", ")})`
+            : ""}
         </div>
       ) : null}
       <div className="text-xs font-semibold text-fuchsia-900">{challengeModeText(place)}</div>
       {rewards.length ? <div className="text-xs text-amber-800">Belohnung: {rewards.join(" · ")}</div> : null}
       {!open ? (
-        <div className="text-xs font-semibold text-emerald-700">✅ {c.repeat === "once" ? "Schon geschafft." : "Bei diesem Besuch schon gespielt."}</div>
+        <div className="text-xs font-semibold text-emerald-700">
+          {world.challengesDone.includes(place.id) && c.repeat !== "visit"
+            ? "✅ Schon geschafft."
+            : "⏳ Bei diesem Besuch schon versucht – komm wieder (weggehen und zurückkommen)."}
+        </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
           {c.stake ? (

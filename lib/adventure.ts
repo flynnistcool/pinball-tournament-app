@@ -99,6 +99,8 @@ export type AdvChallenge = {
   /** Score-Ziel: eigener Ø am Flipper + so viel % (ohne Ø: fallbackScore) */
   scorePct: number;
   fallbackScore: number;
+  /** 🎯 Ausnahmen für "ohne Ø" je Flipper (z. B. Royal Flush 50.000 – Flipper mit ganz anderem Punkteniveau) */
+  fallbackByMachine?: { machine: string; score: number }[];
   /** Einsatz (Gold); gewonnen → doppelt zurück, verloren → weg (kein ❤️) */
   stake: number;
   rewardGold: number;
@@ -107,7 +109,9 @@ export type AdvChallenge = {
   /** 🧭 Hinweis: deckt einen versteckten Ort auf */
   reveal: boolean;
   /** einmal je Ort oder einmal je Besuch */
-  repeat: "once" | "visit";
+  /** once = bis geschafft (beliebig oft versuchen) · visit = je Besuch einmal (Belohnung jedes Mal)
+   *  · visitOnce = je Besuch ein Versuch, Belohnung nur einmal (Nutzer 2026-11-29) */
+  repeat: "once" | "visit" | "visitOnce";
 };
 
 export const ADV_PLACE_TYPES: { type: AdvPlaceType; icon: string; label: string }[] = [
@@ -237,6 +241,8 @@ export type AdvMapData = {
   terrain?: AdvTerrain[];
   /** 👥 Gruppen-Zuschlag dieser Karte in % (Gegner stärker / Time-Attack-Limits knapper), Standard GROUP_ENEMY_PCT */
   groupPct?: number;
+  /** 💰 eigene Preise dieser Karte (Schlüssel = Gegenstand/Trank/Zauber/RELIC_KEY); fehlt = Standardpreis */
+  prices?: Record<string, number>;
 };
 
 export const MAP_W = 1000;
@@ -260,6 +266,19 @@ export const ADV_ITEMS: AdvItemDef[] = [
 // Bleibt bis zum Ende des Abenteuers (wird nicht verbraucht – neue Abenteuer starten ohne Ausrüstung).
 export const RELIC_KEY = "herzdesflippers";
 export const RELIC_PRICE = 400;
+
+/** 💰 Standardpreis (ohne Karten-Einstellung): Trank/Ausrüstung, Zauber, Herz des Flippers */
+export function defaultPrice(key: string): number | null {
+  if (key === RELIC_KEY) return RELIC_PRICE;
+  return itemPrice(key) ?? heroSpellDef(key)?.price ?? null;
+}
+
+/** 💰 Preis auf dieser Karte (Admin-Einstellung, sonst Standard) – vor Rabatten (Handelsgeschick, Wanderhändler) */
+export function mapPrice(map: AdvMapData, key: string): number | null {
+  const own = map.prices?.[key];
+  if (typeof own === "number" && Number.isFinite(own) && own >= 0) return own;
+  return defaultPrice(key);
+}
 export const RELIC_HERO_CAP = 60;
 
 export function advItem(key: string | null | undefined): AdvItemDef | null {
@@ -281,6 +300,46 @@ export function levelForXp(xp: number): number {
   let l = 1;
   while (l < MAX_LEVEL && xp >= xpForLevel(l + 1)) l++;
   return l;
+}
+
+/** ❤️ Stufen-Herzen (Nutzer 2026-11-30): +1 Herz je 5 Stufen (Stufe 5 = +1, 10 = +2, 15 = +3, 20 = +4) */
+export function levelHearts(level: number): number {
+  return Math.floor(Math.max(1, Math.min(MAX_LEVEL, level)) / 5);
+}
+
+/** nächste Stufe, die ein Herz bringt (null = keine mehr) */
+export function nextHeartLevel(level: number): number | null {
+  const n = (Math.floor(level / 5) + 1) * 5;
+  return n <= MAX_LEVEL ? n : null;
+}
+
+/**
+ * ❤️ Stufen-Herzen in den Spielstand einrechnen – beim Laden des Abenteuers (auch alte Stände):
+ * fehlen Herzen (Stufe gestiegen) → max. Herzen + aktuelle Herzen erhöhen; zu viele (⏪ Erfahrung zurück) → wieder abziehen.
+ * Gilt für den laufenden Stand UND den Speicherstand (Game Over bringt sie nicht wieder weg).
+ */
+export function syncLevelHearts(st: AdvState, leaderXp: number, mates: { id: string; xp: number }[]): AdvState {
+  const fix = (w: AdvWorld): AdvWorld => {
+    const out = cloneWorld(w);
+    const want = levelHearts(levelForXp(leaderXp));
+    const d = want - (out.lvHearts ?? 0);
+    if (d) {
+      out.maxHearts = Math.max(1, out.maxHearts + d);
+      out.hearts = Math.max(0, Math.min(out.maxHearts, out.hearts + Math.max(0, d)));
+      out.lvHearts = want;
+    }
+    out.party = (out.party ?? []).map((m) => {
+      const mate = mates.find((x) => String(x.id) === String(m.heroId));
+      if (!mate) return m;
+      const mw = levelHearts(levelForXp(mate.xp));
+      const md = mw - (m.lvHearts ?? 0);
+      if (!md) return m;
+      const max = Math.max(1, m.maxHearts + md);
+      return { ...m, maxHearts: max, hearts: Math.max(0, Math.min(max, m.hearts + Math.max(0, md))), lvHearts: mw };
+    });
+    return out;
+  };
+  return { ...st, world: fix(st.world), saved: st.saved ? fix(st.saved) : st.saved };
 }
 
 export function heroTitle(level: number): string {
@@ -343,6 +402,8 @@ export type AdvWorld = {
   /** 👥 Gruppe (Schritt 13): die MITSPIELER (ohne den Anführer, dessen Herzen sind hearts/maxHearts).
    *  Herzen je Held; Gold, Tasche, Ausrüstung gehören allen. Fällt einer auf 0 → Game Over für alle. */
   party: AdvPartyMember[];
+  /** ❤️ schon eingerechnete Stufen-Herzen des Helden, der gestartet hat (levelHearts) */
+  lvHearts?: number;
 };
 
 /** 👥 Kampf eines Mitspielers (eigenes Match im selben Kampf) */
@@ -361,7 +422,14 @@ export type AdvFightMate = {
 };
 
 /** 👥 Mitspieler in der Gruppe (Herzen je Held) */
-export type AdvPartyMember = { heroId: string; name: string; hearts: number; maxHearts: number };
+export type AdvPartyMember = {
+  heroId: string;
+  name: string;
+  hearts: number;
+  maxHearts: number;
+  /** ❤️ schon eingerechnete Stufen-Herzen (levelHearts) */
+  lvHearts?: number;
+};
 
 export type AdvFight = {
   /** Turnier, in dem der Kampf läuft (je Spielweise eins) */
@@ -645,8 +713,10 @@ export function parseState(raw: unknown, map: AdvMapData): AdvState {
             name: String(m.name ?? "Held"),
             hearts: Number(m.hearts ?? START_HEARTS),
             maxHearts: Number(m.maxHearts ?? START_HEARTS),
+            lvHearts: Number(m.lvHearts ?? 0) || 0,
           }))
       : [],
+    lvHearts: Number(w?.lvHearts ?? 0) || 0,
   });
   const world = fixWorld(s.world);
   return {
@@ -676,7 +746,9 @@ export function parseState(raw: unknown, map: AdvMapData): AdvState {
 
 /** Gruppe beim Start eintragen: Mitspieler mit vollen Herzen (wie der Anführer) */
 export function withParty(st: AdvState, leaderHeroId: string, members: { heroId: string; name: string }[]): AdvState {
-  const party: AdvPartyMember[] = members.map((m) => ({ heroId: m.heroId, name: m.name, hearts: st.world.maxHearts, maxHearts: st.world.maxHearts }));
+  // ❤️ ohne die Stufen-Herzen des Anführers – die eigenen rechnet syncLevelHearts beim Laden dazu
+  const base = Math.max(1, st.world.maxHearts - (st.world.lvHearts ?? 0));
+  const party: AdvPartyMember[] = members.map((m) => ({ heroId: m.heroId, name: m.name, hearts: base, maxHearts: base, lvHearts: 0 }));
   return {
     ...st,
     world: { ...cloneWorld(st.world), party: party.map((m) => ({ ...m })) },
@@ -879,6 +951,30 @@ export function rollEncounter(place: AdvPlace, world: AdvWorld, rnd: () => numbe
 export const PORTAL_MIN_STEPS = 5;
 
 /** Schritte vom Start (kürzester Weg über alle Wege der Karte); null = nicht verbunden */
+/** ❤️ Nächster Ort zum Heilen (Rasten) – kürzester Weg über die Karte, nur betretbare Orte. null = keiner erreichbar */
+export function nearestHealPlace(map: AdvMapData, world: AdvWorld): { place: AdvPlace; steps: number } | null {
+  const dist = new Map<string, number>([[world.place, 0]]);
+  const queue = [world.place];
+  while (queue.length) {
+    const cur = queue.shift() as string;
+    const p = placeById(map, cur);
+    if (p && p.healHearts > 0) return { place: p, steps: dist.get(cur) ?? 0 };
+    for (const n of neighbors(map, cur)) {
+      if (dist.has(n)) continue;
+      const np = placeById(map, n);
+      if (!np || !canEnter(np, world).ok) continue;
+      dist.set(n, (dist.get(cur) ?? 0) + 1);
+      queue.push(n);
+    }
+  }
+  return null;
+}
+
+/** ⚠️ Helden mit nur noch 1 Herz (Warnung + Tipps) */
+export function lowHeartHeroes(world: AdvWorld, firstName: string): string[] {
+  return [...(world.hearts === 1 ? [firstName] : []), ...(world.party ?? []).filter((m) => m.hearts === 1).map((m) => m.name)];
+}
+
 export function homeDistance(map: AdvMapData, id: string): number | null {
   const dist = new Map<string, number>([[map.start, 0]]);
   const queue = [map.start];
@@ -1036,7 +1132,7 @@ export function eventChoice(map: AdvMapData, st: AdvState, choice: string, now =
       if (!(ev.offer ?? []).includes(key)) return { ok: false, error: "Das hat er nicht." };
       const pot = potionDef(key);
       const gear = gearDef(key);
-      const base = itemPrice(key);
+      const base = mapPrice(map, key);
       if (base == null) return { ok: false, error: "Nicht zu kaufen." };
       const price = priceFor(Math.ceil(base * MERCHANT_DISCOUNT), st.heroSkills);
       let refund = 0;
@@ -1893,7 +1989,7 @@ export function learnSpell(map: AdvMapData, st: AdvState, key: string, now = new
   if (!place || !hs || !place.teach.includes(key)) return { ok: false, error: "Diesen Zauber lehrt hier niemand." };
   if (st.world.spells[key] != null) return { ok: false, error: "Den Zauber kannst du schon." };
   if (Object.keys(st.world.spells).length >= HERO_SPELL_SLOTS) return { ok: false, error: `Du kannst höchstens ${HERO_SPELL_SLOTS} Zauber.` };
-  const price = priceFor(hs.price, st.heroSkills);
+  const price = priceFor(mapPrice(map, key) ?? hs.price, st.heroSkills);
   if (st.world.gold < price) return { ok: false, error: `Zu wenig Gold (${price} nötig).` };
   const world = cloneWorld(st.world);
   world.gold -= price;
@@ -1956,7 +2052,7 @@ export function shopHere(map: AdvMapData, world: AdvWorld): string[] {
 export function buy(map: AdvMapData, st: AdvState, key: string, now = new Date()): AdvResult {
   if (st.fight) return { ok: false, error: "Erst den laufenden Kampf zu Ende spielen." };
   if (!shopHere(map, st.world).includes(key)) return { ok: false, error: "Das gibt es hier nicht." };
-  const base = itemPrice(key);
+  const base = mapPrice(map, key);
   if (base == null) return { ok: false, error: "Nicht zu kaufen." };
   const price = priceFor(base, st.heroSkills);
   const world = cloneWorld(st.world);
@@ -2026,7 +2122,7 @@ export function buyRelic(map: AdvMapData, st: AdvState, now = new Date()): AdvRe
   const place = placeById(map, st.world.place);
   if (!place || !place.teach.length) return { ok: false, error: "Das gibt es hier nicht." };
   if (st.world.items.includes(RELIC_KEY)) return { ok: false, error: "Das Herz des Flippers hast du schon." };
-  const price = priceFor(RELIC_PRICE, st.heroSkills);
+  const price = priceFor(mapPrice(map, RELIC_KEY) ?? RELIC_PRICE, st.heroSkills);
   if (st.world.gold < price) return { ok: false, error: `Zu wenig Gold (${price} nötig).` };
   const world = cloneWorld(st.world);
   world.gold -= price;
@@ -2466,6 +2562,7 @@ export function challengeOpen(place: AdvPlace, world: AdvWorld): boolean {
   const c = place.challenge;
   if (!c) return false;
   if (c.repeat === "once") return !world.challengesDone.includes(place.id);
+  if (c.repeat === "visitOnce" && world.challengesDone.includes(place.id)) return false;
   return (world.challengeVisit[place.id] ?? 0) !== (world.visits[place.id] ?? 0);
 }
 
@@ -2505,9 +2602,10 @@ function resolveChallenge(
   const place = placeById(map, ch.placeId);
   const c = place?.challenge;
   const world = cloneWorld(st.world);
-  if (c?.repeat === "once") {
+  if (c?.repeat === "once" || c?.repeat === "visitOnce") {
     if (won && !world.challengesDone.includes(ch.placeId)) world.challengesDone.push(ch.placeId);
-  } else world.challengeVisit[ch.placeId] = world.visits[ch.placeId] ?? 0;
+  }
+  if (c?.repeat !== "once") world.challengeVisit[ch.placeId] = world.visits[ch.placeId] ?? 0;
   let next: AdvState = { ...st, world, fight: null, resolved: [...st.resolved, f.matchId].slice(-200), lastCalc: calc, lastFightLost: false };
   if (!won) {
     next = withLog(next, "🎸", `${c?.npcIcon ?? ""} ${c?.npc ?? "Die Figur"}: „Schade – vielleicht beim nächsten Mal.“${ch.stake ? ` Einsatz ${ch.stake} Gold ist weg.` : ""}`, now);
@@ -2585,6 +2683,13 @@ export function dropQuest(st: AdvState, now = new Date()): AdvResult {
   return { ok: true, state: withLog({ ...st, world }, "📋", `Auftrag aufgegeben: ${t}.`, now) };
 }
 
+/** 🎯 Ziel ohne Ø an diesem Flipper: Ausnahme je Flipper (Name, Groß/Klein egal), sonst der feste Wert */
+export function challengeFallback(c: AdvChallenge, machineName: string | null | undefined): number {
+  const k = String(machineName ?? "").trim().toLowerCase();
+  const hit = (c.fallbackByMachine ?? []).find((x) => x.machine.trim().toLowerCase() === k);
+  return hit ? hit.score : c.fallbackScore;
+}
+
 function normalizeChallenge(raw: unknown): AdvChallenge | null {
   const c = raw as Partial<AdvChallenge> | null;
   if (!c || typeof c !== "object" || !str(c.npc)) return null;
@@ -2595,12 +2700,16 @@ function normalizeChallenge(raw: unknown): AdvChallenge | null {
     kind: c.kind === "task" || c.kind === "duel" ? c.kind : "score",
     scorePct: Math.round(num(c.scorePct, 15, -50, 300)),
     fallbackScore: Math.round(num(c.fallbackScore, 20000000, 0, 1e12)),
+    fallbackByMachine: (Array.isArray(c.fallbackByMachine) ? c.fallbackByMachine : [])
+      .map((x) => ({ machine: str((x as { machine?: unknown })?.machine).slice(0, 60), score: Math.round(num((x as { score?: unknown })?.score, 0, 0, 1e12)) }))
+      .filter((x) => x.machine)
+      .slice(0, 30),
     stake: Math.round(num(c.stake, 0, 0, 10000)),
     rewardGold: Math.round(num(c.rewardGold, 0, 0, 10000)),
     rewardItem: c.rewardItem && (advItem(c.rewardItem) || gearDef(c.rewardItem) || potionDef(c.rewardItem)) ? String(c.rewardItem) : null,
     rewardSpell: heroSpellDef(c.rewardSpell ?? null) ? String(c.rewardSpell) : null,
     reveal: c.reveal === true,
-    repeat: c.repeat === "visit" ? "visit" : "once",
+    repeat: c.repeat === "visit" || c.repeat === "visitOnce" ? c.repeat : "once",
   };
 }
 
@@ -2740,9 +2849,25 @@ export function normalizeMap(raw: unknown): { ok: true; data: AdvMapData } | { o
   }
   const start = ids.has(str(r.start)) ? str(r.start) : places[0].id;
   const gp = Number((r as { groupPct?: unknown }).groupPct);
+  // 💰 eigene Preise (nur gültige Zahlen 0 – 100.000)
+  const rawPrices = (r as { prices?: unknown }).prices;
+  const prices: Record<string, number> = {};
+  if (rawPrices && typeof rawPrices === "object" && !Array.isArray(rawPrices)) {
+    for (const [k, v] of Object.entries(rawPrices as Record<string, unknown>)) {
+      const n = Math.round(Number(v));
+      if (k && Number.isFinite(n) && n >= 0 && n <= 100000) prices[k.slice(0, 40)] = n;
+    }
+  }
   return {
     ok: true,
-    data: { start, places, paths, terrain: normalizeTerrain(r.terrain, MAP_W, MAP_H), groupPct: Number.isFinite(gp) ? Math.max(0, Math.min(50, Math.round(gp))) : GROUP_ENEMY_PCT },
+    data: {
+      start,
+      places,
+      paths,
+      terrain: normalizeTerrain(r.terrain, MAP_W, MAP_H),
+      groupPct: Number.isFinite(gp) ? Math.max(0, Math.min(50, Math.round(gp))) : GROUP_ENEMY_PCT,
+      ...(Object.keys(prices).length ? { prices } : {}),
+    },
   };
 }
 
@@ -2799,7 +2924,7 @@ export const KUGELTAL: { name: string; chapter: number; data: AdvMapData } = {
         text: "Dichter Wald – jedes Mal lauert etwas anderes. Gut zum Gold sammeln." }),
       P({ id: "wiese", x: 260, y: 620, icon: "🌾", name: "Wiesenpfad", type: "challenge", wishTags: ["musik"],
         challenge: { npc: "Straßenmusiker Lio", npcIcon: "🎸", offer: "Spiel mir am Musik-Flipper einen richtig guten Score – dann bring ich dir meinen Blitzschlag bei!",
-          kind: "score", scorePct: 15, fallbackScore: 30000000, stake: 20, rewardGold: 30, rewardItem: null, rewardSpell: "blitz", reveal: false, repeat: "once" },
+          kind: "score", scorePct: 10, fallbackScore: 50000000, fallbackByMachine: [{ machine: "Royal Flush", score: 50000 }], stake: 20, rewardGold: 30, rewardItem: null, rewardSpell: "blitz", reveal: false, repeat: "once" },
         text: "Ein Straßenmusiker spielt am Wegrand." }),
       P({ id: "bach", x: 405, y: 545, icon: "🔥", name: "Lagerfeuer am Silberbach", type: "save", save: true,
         text: "Rastplatz am Fluss. Kostenlos speichern, aber hier heilt nichts." }),

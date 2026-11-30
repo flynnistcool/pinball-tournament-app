@@ -20,6 +20,7 @@ import { currentAge, feedCandidates, feedFingerprint, type FeedContext } from "@
 import { loadMachineRecords, loadPriorWins, loadStartElo } from "@/lib/feedContextServer";
 import { NOTIFICATION_SETTINGS_KEY, normalizeNotificationSettings, notifSetting, serverFeedOn } from "@/lib/notifications";
 import type { MmData } from "@/lib/myMatch";
+import { postIfpaRankNews } from "@/lib/ifpaFeed";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -114,6 +115,11 @@ export async function POST(req: Request) {
     matches: ma.data as MmData["matches"],
     match_players: mps,
   };
+
+  // 🌍 IFPA-Rang-Änderungen der Mitspieler (einmal je Änderung, nur laufende Turniere, nicht im Abenteuer)
+  if (!dry && t.status !== "finished" && !isAdv && notifSetting(settings, "ifpaRank", "ticker").enabled) {
+    await postIfpaRankNews(sb, tid, (pl.data ?? []) as { id: string; name: string | null; profile_id: string | null }[]);
+  }
 
   // Zusatzdaten (Schritt 2: Highscores, Premiere, Matchsiege, Elo) – nur laden, wenn wirklich nachgerechnet wird
   const loadCtx = async (): Promise<FeedContext> => {

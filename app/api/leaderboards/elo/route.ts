@@ -1,5 +1,6 @@
 // app/api/leaderboards/elo/route.ts
 import { NextResponse } from "next/server";
+import { avatarOrIfpa } from "@/lib/ifpaShared";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { isExcludedProfile, loadStatsExclusions } from "@/lib/statsExclusions";
 import { fetchAllIn, fetchAllRows } from "@/lib/supabaseChunks";
@@ -30,7 +31,7 @@ export async function GET() {
       error: profilesError,
     } = await supabase
       .from("profiles")
-      .select("id, name, avatar_url, color, icon, rating")
+      .select("id, name, avatar_url, color, icon, rating, ifpa_data")
       .not("rating", "is", null)
       .order("rating", { ascending: false });
 
@@ -187,7 +188,7 @@ for (const r of ratingRows ?? []) {
       return {
         profileId,
         name: p.name ?? "Unbekannt",
-        avatar_url: p.avatar_url ?? null,
+        avatar_url: avatarOrIfpa(p.avatar_url, (p as any).ifpa_data), // 📸 sonst IFPA-Foto
         color: p.color ?? null,
         icon: p.icon ?? null,
         rating,

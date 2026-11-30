@@ -100,6 +100,9 @@ export default function CreateTournamentForm({
   const xbLocked = extraballForced(format); // 🎱 RtP / Timeplay: immer mit Extraball
   const fmt = FORMATS.find((f) => f.value === format);
   const locName = locations.find((l) => l.id === locationId)?.name;
+  // ⚠️ Pflichtfelder (Nutzer 2026-11-30): ohne Name/Kategorie kein Erstellen – sonst kommt ein Datenbank-Fehler
+  const missing = [!name.trim() ? "Name" : null, !category.trim() ? "Kategorie" : null].filter(Boolean) as string[];
+  const needCls = "border-red-400 bg-red-50/40";
 
   const summary = [
     fmt ? `${fmt.icon} ${fmt.label}` : null,
@@ -116,7 +119,12 @@ export default function CreateTournamentForm({
       <Section icon="🏷️" title="Name & Serie">
         <div>
           <FieldLabel>Turniername</FieldLabel>
-          <Input value={name} onChange={(e) => onNameChange(e.target.value)} placeholder="z.B. Monats-Cup" />
+          <Input
+            value={name}
+            onChange={(e) => onNameChange(e.target.value)}
+            placeholder="z.B. Monats-Cup"
+            className={!name.trim() ? needCls : undefined}
+          />
           {nameSuggestions}
         </div>
         <div>
@@ -125,6 +133,7 @@ export default function CreateTournamentForm({
             value={category}
             onChange={(e) => onCategoryChange(e.target.value)}
             placeholder="z.B. Liga 2025, Monatsserie, Fun-Cup"
+            className={!category.trim() ? needCls : undefined}
           />
           {categorySuggestions}
         </div>
@@ -243,9 +252,14 @@ export default function CreateTournamentForm({
             {summary}
           </div>
         </div>
-        <Button disabled={busy} onClick={onCreate} className="shrink-0 px-6">
-          {busy ? "Wird erstellt …" : "🚀 Turnier erstellen"}
-        </Button>
+        <div className="flex shrink-0 flex-col items-stretch gap-1 sm:items-end">
+          <Button disabled={busy || missing.length > 0} onClick={onCreate} className="px-6">
+            {busy ? "Wird erstellt …" : "🚀 Turnier erstellen"}
+          </Button>
+          {missing.length ? (
+            <div className="text-xs font-semibold text-red-600">⚠️ Bitte noch {missing.join(" und ")} eintragen</div>
+          ) : null}
+        </div>
       </div>
     </div>
   );

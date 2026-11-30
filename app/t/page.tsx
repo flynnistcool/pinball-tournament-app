@@ -37,6 +37,8 @@ import RoundSplash from "@/components/RoundSplash";
 import FloatingTicker from "@/components/FloatingTicker";
 import { liveLeaderboard } from "@/lib/myMatch";
 import { useBadgeOn } from "@/components/DisplayDevice";
+import IfpaBadge from "@/components/IfpaBadge";
+import IfpaTab from "@/components/IfpaTab";
 import { eventText, insightFeedItem } from "@/lib/rivalryInsights";
 import { bestInsightForMatch } from "@/lib/rivalryInsights";
 import SoundSettingsDialog from "@/components/SoundSettingsDialog";
@@ -589,6 +591,7 @@ type PlayerVisual = {
   elo?: number | null;
   /** 🚫 Platzhalter/Testprofil */
   isPlaceholder?: boolean;
+  ifpaData?: unknown; // 🌍 IFPA-Werte (Abzeichen)
 };
 
 type EloLeaderboardEntry = {
@@ -971,6 +974,7 @@ function PlayersList({
 }: any) {
   const active = (players ?? []).filter((p: any) => p.active);
   const inactive = (players ?? []).filter((p: any) => !p.active);
+  const ifpaBadgeOn = useBadgeOn("player:ifpa"); // 🌍 IFPA-Weltrang am Namen
   const profilesById: Record<string, any> = {};
   for (const pr of profiles ?? []) {
     if (pr?.id) profilesById[pr.id] = pr;
@@ -1098,6 +1102,7 @@ const kBadgeClass =
                       <PlaceholderBadge />
                     </span>
                   ) : null}
+                  {ifpaBadgeOn && prof && !prof.is_bot ? <IfpaBadge data={prof.ifpa_data} className="ml-1" /> : null}
 
                 </div>
 
@@ -4333,6 +4338,7 @@ return (
 
 
 function Stats({ code, tournamentName }: { code: string; tournamentName: string }) {
+  const ifpaBadgeOnStats = useBadgeOn("player:ifpa"); // 🌍 IFPA-Weltrang am Namen
   const [rows, setRows] = useState<any[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
   // ✅ Elo im Turnier ausgeschaltet (alle Runden elo_enabled=false) -> keine Elo-Veränderung anzeigen
@@ -4576,6 +4582,7 @@ function Stats({ code, tournamentName }: { code: string; tournamentName: string 
                           
                         />
                         </span>
+                        {ifpaBadgeOnStats && r.ifpaData ? <IfpaBadge data={r.ifpaData} className="ml-1" /> : null}
                       </div>
 
                       {/* Elo/TP rechts: auf Mobile ausblenden */}
@@ -6676,6 +6683,7 @@ function RoundMatchesCard({
   const favBadgeOn = useBadgeOn("badge:favorite");
   const defenderBadgeOn = useBadgeOn("badge:defender"); // 🛡️ Titelverteidiger-Abzeichen
   const lastWinnerBadgeOn = useBadgeOn("badge:lastWinner"); // 🏅 Letzter Sieger
+  const ifpaBadgeOnMatch = useBadgeOn("player:ifpa"); // 🌍 IFPA-Weltrang am Namen
   // 📊 Form (letzte 10) je Spieler – neu laden, sobald ein Platz dazukommt
   // beendetes Turnier: keine Form (wäre die HEUTIGE Form, nicht die von damals)
   const playerFormOn = useBadgeOn("player:form") && tournament?.status !== "finished";
@@ -9410,6 +9418,7 @@ disabled={
         Elo {Math.round(playersById[mp.player_id].elo as number)}
       </span>
     ) : null}
+    {ifpaBadgeOnMatch && !playersById?.[mp.player_id]?.isBot ? <IfpaBadge data={playersById?.[mp.player_id]?.ifpaData} /> : null}
     {pos ? <Pill><span className="text-[11px]">#{pos}</span></Pill> : <Pill>—</Pill>}
     {isWinner ? <Pill><span className="text-[11px]">🏆 Sieger</span> </Pill>: null}
     <StreakFire n={winStreaks[String(mp.player_id)]} mode={winStreakMode} />
@@ -10275,8 +10284,12 @@ try {
 
 
 export default function AdminHome() {
+  // 🔄 Programmstart: IFPA-Werte älter als 24 h still im Hintergrund auffrischen (Server: höchstens alle 30 min)
+  useEffect(() => {
+    fetch("/api/ifpa/refresh-stale", { cache: "no-store" }).catch(() => undefined);
+  }, []);
   const [tab, setTab] = useState<
-    "start" | "create" | "archive" | "locations" | "players" | "stats" | "admin"
+    "start" | "create" | "archive" | "locations" | "players" | "stats" | "ifpa" | "admin"
   >("start");
 
     // ⭐ NEU: Rolle + Mail des aktuellen Users
@@ -10817,6 +10830,22 @@ if (joined)
               Statistiken
             </button>
 
+            <span className="hidden md:inline text-neutral-300">|</span>
+            <button
+              onClick={() => {
+                setJoined(null);
+                setTab("ifpa");
+              }}
+              className={
+                "whitespace-nowrap rounded-full px-3 py-2 text-sm font-medium transition " +
+                (tab === "ifpa"
+                  ? "bg-black text-white"
+                  : "text-neutral-600 hover:bg-neutral-100")
+              }
+            >
+              🌍 IFPA
+            </button>
+
             {isAdmin && (
               <>
                 <span className="hidden md:inline text-neutral-300">|</span>
@@ -11006,6 +11035,22 @@ if (joined)
               }
             >
               Statistiken
+            </button>
+
+            <span className="hidden md:inline text-neutral-300">|</span>
+            <button
+              onClick={() => {
+                setJoined(null);
+                setTab("ifpa");
+              }}
+              className={
+                "whitespace-nowrap rounded-full px-3 py-2 text-sm font-medium transition " +
+                (tab === "ifpa"
+                  ? "bg-black text-white"
+                  : "text-neutral-600 hover:bg-neutral-100")
+              }
+            >
+              🌍 IFPA
             </button>
 
             {isAdmin && (
@@ -11356,6 +11401,8 @@ if (joined)
   />
           ) : tab === "stats" ? (
             <LeaderboardsTab isAdmin={isAdmin} />
+          ) : tab === "ifpa" ? (
+            <IfpaTab isAdmin={isAdmin} />
           ) : tab === "admin" ? (
             <AdminTab />
           ) : null}
@@ -14959,6 +15006,7 @@ const tasksById = useMemo(() => {
                 : {}),
               elo: typeof prof?.rating === "number" ? prof.rating : null,
               isPlaceholder: prof?.exclude_from_stats === true,
+              ifpaData: p.is_bot === true ? null : prof?.ifpa_data ?? null,
             } as PlayerVisual,
           ];
         })

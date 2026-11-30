@@ -5,6 +5,7 @@
 
 import { useEffect, useState } from "react";
 import type { FlawlessAward } from "@/app/api/players/achievements/route";
+import IfpaAchievements from "@/components/IfpaAchievements";
 
 type Resp = { ok: boolean; error?: string; flawless?: FlawlessAward[] };
 
@@ -130,6 +131,7 @@ export default function AchievementsPanel({ profileId }: { profileId: string }) 
           ) : null}
         </div>
       )}
+      <IfpaAchievements profileId={profileId} />
     </div>
   );
 }

@@ -33,10 +33,14 @@ import {
   trappedHere,
   hasPortal,
   partyNeedsHearts,
+  lowHeartHeroes,
+  nearestHealPlace,
   groupPctOf,
   targetOriginText,
   currentEnemy,
   heroTitle,
+  levelHearts,
+  nextHeartLevel,
   levelForXp,
   MAX_LEVEL,
   neighbors,
@@ -271,6 +275,26 @@ export default function AdventurePanel({
     return () => window.clearTimeout(id);
   }, [toast]);
 
+  // ⚠️ Held fällt auf 1 Herz → kurze Meldung über allem (auch wenn man gerade weiter unten ist)
+  const [lowPop, setLowPop] = useState<string[] | null>(null);
+  const lowRef = useRef<string | null>(null);
+  const lowNow = run ? lowHeartHeroes(run.state.world, run.hero?.name ?? "Held") : [];
+  const lowKey = lowNow.join("|");
+  useEffect(() => {
+    const prev = lowRef.current;
+    lowRef.current = lowKey;
+    if (prev === null) return; // erstes Laden: nur merken
+    const before = new Set(prev ? prev.split("|") : []);
+    const fresh = lowNow.filter((n) => !before.has(n));
+    if (fresh.length) setLowPop(fresh);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lowKey]);
+  useEffect(() => {
+    if (!lowPop) return;
+    const id = window.setTimeout(() => setLowPop(null), 6000);
+    return () => window.clearTimeout(id);
+  }, [lowPop]);
+
   if (err) return <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">🗺️ {err}</div>;
   if (!run) return <div className="rounded-2xl border bg-white p-3 text-sm text-neutral-500">🗺️ Lade Abenteuer …</div>;
 
@@ -341,6 +365,14 @@ export default function AdventurePanel({
               <div>
                 <div className="text-lg font-bold">
                   {HERO_FIGURES[hIdx] ?? "🦸"} {h.name} <span className="text-sm font-semibold text-indigo-700">· Stufe {lv} {heroTitle(lv)}</span>
+                  {/* ❤️ Stufen-Herzen: +1 je 5 Stufen */}
+                  <span
+                    className="ml-1 text-xs font-semibold text-rose-600"
+                    title={`+1 ❤️ je 5 Stufen${nextHeartLevel(lv) ? ` · nächstes Herz ab Stufe ${nextHeartLevel(lv)}` : " · alle Stufen-Herzen erreicht"}`}
+                  >
+                    {levelHearts(lv) ? `❤️+${levelHearts(lv)}` : ""}
+                    {nextHeartLevel(lv) ? <span className="font-normal text-neutral-400"> (❤️ ab St. {nextHeartLevel(lv)})</span> : null}
+                  </span>
                 </div>
                 <div className="mt-0.5 flex items-center gap-2 text-[11px] text-neutral-500">
                   <div className="h-1.5 w-28 rounded-full bg-neutral-200">
@@ -415,12 +447,51 @@ export default function AdventurePanel({
       </div>
 
       {toast ? <div className="rounded-xl bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow">{toast}</div> : null}
+      {lowPop ? (
+        <div
+          className="fixed left-1/2 top-24 z-[110] -translate-x-1/2 cursor-pointer rounded-2xl border-2 border-red-400 bg-red-600 px-6 py-4 text-center text-white shadow-2xl"
+          onClick={() => setLowPop(null)}
+        >
+          <div className="text-2xl font-black">⚠️ Achtung!</div>
+          <div className="text-lg font-bold">
+            {lowPop.join(" & ")} {lowPop.length > 1 ? "haben" : "hat"} nur noch 1 ❤️
+          </div>
+          <div className="text-xs opacity-90">Tipps stehen oben im Abenteuer</div>
+        </div>
+      ) : null}
+      {/* ⚠️ Nur noch 1 Herz – Vorsicht + Tipps (Nutzer 2026-11-29) */}
+      {(() => {
+        const low = lowHeartHeroes(w, run.hero?.name ?? "Held");
+        if (!low.length || finished) return null;
+        const heal = nearestHealPlace(map, w);
+        const potions = w.potions.filter((k) => potionDef(k)?.use === "now").length;
+        const save = placeById(map, st.saved.place);
+        return (
+          <div className="rounded-xl border-2 border-red-400 bg-red-50 px-3 py-2 text-sm text-red-900">
+            <div className="text-base font-black">⚠️ {low.join(" & ")} {low.length > 1 ? "haben" : "hat"} nur noch 1 ❤️ – vorsichtig!</div>
+            <div className="mt-0.5 font-semibold">💡 Weisheit des Abenteurers:</div>
+            <ul className="ml-4 list-disc">
+              <li>
+                🧪 Heiltrank trinken{potions ? ` – du hast ${potions} in der Tasche (🎒 Held)` : " – gibt es beim Händler"}
+              </li>
+              {heal ? (
+                <li>
+                  ❤️ Rasten {heal.steps === 0 ? `hier in ${heal.place.name}` : `in ${heal.place.name} (${heal.steps} ${heal.steps === 1 ? "Weg" : "Wege"} entfernt)`}
+                  {heal.place.healCost ? ` für ${heal.place.healCost} Gold` : " – kostenlos"}
+                </li>
+              ) : null}
+              <li>💾 Letzter Speicherpunkt: {save?.name ?? "?"} – bei 0 ❤️ geht es dort weiter (alles seitdem ist weg)</li>
+            </ul>
+          </div>
+        );
+      })()}
+
 
       {/* ⭐ Stufenaufstieg: eine Fähigkeit aus zwei wählen (gilt auf allen Karten) – 👥 für jeden Helden */}
       {partyHeroes.map((h, hi2) => {
         const lv = levelForXp(h.xp);
         const pend = Math.max(0, lv - 1 - h.skills.length);
-        if (!pend) return null;
+        if (!pend || !skillChoices(h.id, h.skills).length) return null; // alle Fähigkeiten gelernt → nichts mehr zu wählen
         return (
         <div key={h.id} className="space-y-2 rounded-xl border-2 border-amber-300 bg-amber-50 p-3">
           <div className="font-bold text-amber-900">

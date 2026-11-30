@@ -25,6 +25,8 @@ export async function POST(req: Request) {
 
   const categoryValue = body.category != null ? String(body.category).trim() : "";
   const category = categoryValue.length > 0 ? categoryValue : null;
+  // ⚠️ Kategorie ist in der Datenbank Pflicht → verständliche Meldung statt Datenbank-Fehler
+  if (!category) return NextResponse.json({ ok: false, error: "Bitte eine Kategorie eintragen" }, { status: 400 });
 
 const matchSizeRaw = Number(body.matchSize ?? body.match_size ?? 4);
 

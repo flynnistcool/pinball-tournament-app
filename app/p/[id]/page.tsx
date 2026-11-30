@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Card, CardBody, CardHeader, Pill } from "@/components/ui";
 import { BarChart } from "@/components/charts";
+import IfpaPublicCard from "@/components/IfpaPublicCard";
 
 export default function ProfilePage({ params }: any) {
   const id = String(params?.id ?? "");
@@ -65,6 +66,9 @@ export default function ProfilePage({ params }: any) {
           </div>
         </CardBody>
       </Card>
+
+      {/* 🌍 IFPA (nur wenn eine IFPA-Nummer hinterlegt ist) */}
+      {p ? <IfpaPublicCard profileId={id} ifpaId={p.ifpa_id ?? null} data={p.ifpa_data ?? null} fetchedAt={p.ifpa_fetched_at ?? null} /> : null}
 
       <BarChart title="Winrate pro Maschine (Top)" items={chart} valueLabel="%" />
 

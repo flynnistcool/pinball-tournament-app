@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { NextResponse } from "next/server";
+import { avatarOrIfpa } from "@/lib/ifpaShared";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { fetchAllRows } from "@/lib/supabaseChunks";
 import { humanTournamentResults, loadStatsExclusions } from "@/lib/statsExclusions";
@@ -140,7 +141,7 @@ export async function GET(req: Request) {
   if (profileIds.length > 0) {
     const { data, error: profErr } = await sb
       .from("profiles")
-      .select("id, name, avatar_url, color, icon")
+      .select("id, name, avatar_url, color, icon, ifpa_data")
       .in("id", profileIds);
 
     if (profErr) {

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { avatarOrIfpa } from "@/lib/ifpaShared";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { realDbError } from "@/lib/dbErrors";
 
@@ -136,12 +137,12 @@ async function handle(codeRaw: string) {
   if (profileIds.length > 0) {
     const { data: profiles, error: pErr } = await sb
       .from("profiles")
-      .select("id, color, icon, avatar_url, is_bot")
+      .select("id, color, icon, avatar_url, is_bot, ifpa_data")
       .in("id", profileIds);
 
     if (!pErr && profiles) {
       profilesById = Object.fromEntries(
-        profiles.map((p: any) => [p.id, p])
+        profiles.map((p: any) => [p.id, { ...p, avatar_url: avatarOrIfpa(p.avatar_url, p.ifpa_data) }]) // 📸 sonst IFPA-Foto
       );
     }
   }

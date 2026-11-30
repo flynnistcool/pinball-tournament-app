@@ -2,6 +2,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { fetchAllRows } from "@/lib/supabaseChunks";
+import { avatarOrIfpa } from "@/lib/ifpaShared";
 
 // Sorgt dafür, dass Next diese Route NICHT vor-rendered/cached
 export const dynamic = "force-dynamic";
@@ -13,7 +14,7 @@ export async function GET() {
   // 🔹 1) Profile laden (unverändert)
   const { data: profiles, error } = await sb
     .from("profiles")
-    .select("id, name, rating, matches_played, provisional_matches, color, icon, info, is_bot, bot_kind, bot_owner_profile_id, exclude_from_stats")
+    .select("id, name, avatar_url, rating, matches_played, provisional_matches, color, icon, info, is_bot, bot_kind, bot_owner_profile_id, exclude_from_stats, ifpa_data")
     .order("name");
 
   if (error) {
@@ -49,6 +50,7 @@ export async function GET() {
   // 🔹 4) Profile um total_tournament_points erweitern
   const enrichedProfiles = (profiles ?? []).map((p: any) => ({
     ...p,
+    avatar_url: avatarOrIfpa(p.avatar_url, p.ifpa_data), // 📸 eigenes Bild, sonst IFPA-Foto
     total_tournament_points: pointsByProfile[p.id] ?? 0,
   }));
 

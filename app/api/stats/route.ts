@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { NextResponse } from "next/server";
+import { avatarOrIfpa } from "@/lib/ifpaShared";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { matchPoints, superFinalTpBonus } from "@/lib/points";
 import { loadStatsExclusions } from "@/lib/statsExclusions";
@@ -55,7 +56,7 @@ const [
       sb
         .from("profiles")
         .select(
-          "id, avatar_url, rating, matches_played, provisional_matches, color, icon"
+          "id, avatar_url, rating, matches_played, provisional_matches, color, icon, ifpa_data"
         ),
       sb
         .from("machines")
@@ -100,13 +101,15 @@ sb
   const profileColor: Record<string, string | null> = {};
   const profileIcon: Record<string, string | null> = {};
   const profileRating: Record<string, number | null> = {};
+  const profileIfpa: Record<string, unknown> = {}; // 🌍 IFPA-Werte (nur fürs Abzeichen)
 
   for (const p of (profiles ?? []) as any[]) {
-    avatar[p.id] = p.avatar_url ?? null;
+    avatar[p.id] = avatarOrIfpa(p.avatar_url, (p as any).ifpa_data); // 📸 sonst IFPA-Foto
     profileColor[p.id] = (p as any).color ?? null;
     profileIcon[p.id] = (p as any).icon ?? null;
     profileRating[p.id] =
     typeof (p as any).rating === "number" ? (p as any).rating : null;
+    profileIfpa[p.id] = (p as any).ifpa_data?.wpprRank ? { wpprRank: (p as any).ifpa_data.wpprRank } : null;
   }
 
   // ⭐ NEU: Start-Elo vor dem Turnier aus tournament_ratings
@@ -256,6 +259,7 @@ const rows = (players ?? []).map((p: any) => {
     avatarUrl: profileId ? avatar[profileId] ?? null : null,
     color: profileId ? profileColor[profileId] ?? null : null,
     icon: profileId ? profileIcon[profileId] ?? null : null,
+    ifpaData: profileId ? profileIfpa[profileId] ?? null : null,
 
     matches: m,
     wins: w,

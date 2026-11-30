@@ -87,7 +87,7 @@ const { data: matchPlayers, error: mpErr } = matchIds.length
   const { data: profiles } = profileIds.length
     ? await sb
         .from("profiles")
-        .select("id, icon, color, rating, is_bot, exclude_from_stats, bot_kind, bot_owner_profile_id")
+        .select("id, icon, color, rating, is_bot, exclude_from_stats, bot_kind, bot_owner_profile_id, ifpa_data")
         .in("id", profileIds)
     : { data: [] as any[] };
   // 👻/⚡ Ghost-/Form-Bots: Name des Spielers, dem sie folgen (fürs Abzeichen "👻 Ghost-Bot · Marco")

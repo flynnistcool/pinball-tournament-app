@@ -29,6 +29,8 @@ import {
 } from "@/lib/myMatch";
 import { computeStreaks, streakMode } from "@/lib/winStreaks";
 import BotEloBadge from "@/components/BotEloBadge";
+import IfpaBadge from "@/components/IfpaBadge";
+import { useBadgeOn } from "@/components/DisplayDevice";
 import { botEloOf, botInfoOf } from "@/lib/myMatch";
 import { rtpRefreshKey, useRivalryData } from "@/components/RivalryBadge";
 import { liveMachineSigFromData } from "@/lib/titleDefender";
@@ -987,6 +989,7 @@ function BoardTab({ data, meId }: { data: MmData; meId: string }) {
     [data, sMode, finished]
   );
   const isRotation = String(data.tournament?.format ?? "").toLowerCase() === "rotation";
+  const ifpaOn = useBadgeOn("player:ifpa"); // 🌍 IFPA-Weltrang am Namen
 
   return (
     <div className="overflow-hidden rounded-2xl bg-white shadow-sm">
@@ -1032,6 +1035,7 @@ function BoardTab({ data, meId }: { data: MmData; meId: string }) {
                 ) : (
                   <EloText start={r.eloStart} now={r.eloNow} eloOn={eloOn} />
                 )}
+                {ifpaOn && !r.isBot && r.ifpaData ? <IfpaBadge data={r.ifpaData} className="mt-0.5 text-[10px]" /> : null}
               </div>
               <div className="shrink-0" title="Punkte pro Runde">
                 <RoundPointsBars items={r.history} scaleMax={roundPointsMax} width={64} height={22} />

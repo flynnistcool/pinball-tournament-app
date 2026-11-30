@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { NextResponse } from "next/server";
+import { avatarOrIfpa } from "@/lib/ifpaShared";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { fetchAllIn, fetchAllRows } from "@/lib/supabaseChunks";
 import { humanMatchRows, loadStatsExclusions } from "@/lib/statsExclusions";
@@ -121,7 +122,7 @@ export async function GET() {
 
   if (profileIds.length > 0) {
     const { data: profiles, error: profErr } = await fetchAllIn<any>(profileIds, (chunk) =>
-      sb.from("profiles").select("id, name, avatar_url, color, icon, rating").in("id", chunk).order("id")
+      sb.from("profiles").select("id, name, avatar_url, color, icon, rating, ifpa_data").in("id", chunk).order("id")
     );
 
     if (profErr) {
@@ -131,7 +132,7 @@ export async function GET() {
     for (const pr of profiles ?? []) {
       profilesById[pr.id] = {
         id: pr.id,
-        avatar_url: pr.avatar_url ?? null,
+        avatar_url: avatarOrIfpa(pr.avatar_url, (pr as any).ifpa_data), // 📸 sonst IFPA-Foto
         color: pr.color ?? null,
         icon: pr.icon ?? null,
         rating: typeof pr.rating === "number" ? pr.rating : null,

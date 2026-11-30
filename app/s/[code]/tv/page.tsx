@@ -49,6 +49,7 @@ import { liveEntriesFrom, machineKey, personalKey } from "@/lib/recordWatch";
 import { bottomIds, topIds } from "@/lib/matchInsights";
 import { levelText } from "@/lib/scoreForm";
 import BotEloBadge from "@/components/BotEloBadge";
+import IfpaBadge, { ifpaRankOf } from "@/components/IfpaBadge";
 import { effectiveExtraball } from "@/lib/botRules";
 import { chanceShortTitle, favoriteBreakdown, favoriteTitle, h2hFromPairMachine, pickFavorite } from "@/lib/favorite";
 import { formatLabel as formatLabelLib } from "@/lib/formatLabel";
@@ -205,6 +206,8 @@ type Profile = {
   /** 👻/⚡ Bot-Art + Name des Spielers, dem der Bot folgt */
   bot_kind?: string | null;
   bot_owner_name?: string | null;
+  /** 🌍 zwischengespeicherte IFPA-Werte (wpprRank …) */
+  ifpa_data?: { wpprRank?: number | null } | null;
 };
 type Round = {
   id: string;
@@ -285,6 +288,7 @@ type Row = {
   botKind?: string | null; // 👻/⚡ Bot-Art
   botOwner?: string | null; // Spieler, dem der Ghost-/Form-Bot folgt
   placeholder?: boolean; // 🚫 Platzhalter / Ghost: blass, ohne Platz, nach Turnierende ausgeblendet
+  ifpaData?: { wpprRank?: number | null } | null; // 🌍 IFPA-Weltrang
   tp?: number | null; // Turnierpunkte heute (erst nach "Turnier beenden"), inkl. Superfinale-Bonus
   tpBonus?: number; // davon Superfinale-Bonus (für "+6 TP +2 🔥")
   streak?: number; // 🔥 Serie (nur laufendes Turnier, siehe lib/winStreaks.ts)
@@ -504,6 +508,7 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
         botOwner: prof?.bot_owner_name ?? null,
         // 🚫 Platzhalter / Ghost: blass, ohne Platz (0 = "–"); nach Turnierende ausgeblendet
         placeholder: prof?.exclude_from_stats === true && prof?.is_bot !== true,
+        ifpaData: prof?.is_bot ? null : prof?.ifpa_data ?? null,
       };
     });
     rowsUnsorted.sort((a, b) => b.total - a.total || b.real - a.real || a.name.localeCompare(b.name));
@@ -1846,6 +1851,7 @@ function PlayerAvatar({
 // - immer die Elo vom Turnierstart
 // - bei Elo an und Veränderung: Start → aktuell (+/-Differenz), live nach jeder fertigen Runde
 function EloLine({ row, eloOn }: { row: Row; eloOn: boolean }) {
+  const ifpaOn = useBadgeOn("player:ifpa");
   // 🤖 Bots: feste Elo → Abzeichen statt Elo-Verlauf
   if (row.isBot) {
     return (
@@ -1857,7 +1863,9 @@ function EloLine({ row, eloOn }: { row: Row; eloOn: boolean }) {
   const start = row.eloStart != null ? Math.round(row.eloStart) : null;
   const now = row.eloNow != null ? Math.round(row.eloNow) : null;
   const base = start ?? now; // vor der ersten Runde gibt es evtl. noch keinen Startwert
-  if (base == null) return null;
+  // 🌍 IFPA-Weltrang (an/aus: Spieler-Anzeigen)
+  const ifpa = ifpaOn && ifpaRankOf(row.ifpaData) ? <IfpaBadge data={row.ifpaData} variant="tv" className="ml-2 text-[0.9em]" /> : null;
+  if (base == null) return ifpa ? <div className="mt-0.5 text-[0.65em]">{ifpa}</div> : null;
 
   const delta = eloOn && start != null && now != null ? now - start : 0;
 
@@ -1874,6 +1882,7 @@ function EloLine({ row, eloOn }: { row: Row; eloOn: boolean }) {
           </span>
         </>
       ) : null}
+      {ifpa}
     </div>
   );
 }
@@ -2565,6 +2574,7 @@ function MatchCardView({
   const chanceOn = useBadgeOn("badge:chance"); // 📈 Siegchance
   const defenderOn = useBadgeOn("badge:defender"); // 🛡️ Titelverteidiger
   const lastWinnerOn = useBadgeOn("badge:lastWinner"); // 🏅 Letzter Sieger
+  const ifpaOnCard = useBadgeOn("player:ifpa"); // 🌍 IFPA-Weltrang am Namen
   return (
     <div
       className={`overflow-hidden rounded-3xl ${
@@ -2633,6 +2643,7 @@ function MatchCardView({
                       Elo {Math.round((r.eloNow ?? r.eloStart) as number)}
                     </span>
                   ) : null}
+                  {ifpaOnCard && !r.isBot ? <IfpaBadge data={r.ifpaData} variant="tv" className="text-sm" /> : null}
                   <StreakFire n={r.streak} mode={r.streakMode} variant="tv" />
                   {defenderOn && defender && defender.playerId === String(p.id) ? (
                     <DefenderBadge variant="tv" at={defender.at} machine={m.machineName} />

@@ -27,6 +27,7 @@ export default function ArcadeStartCard({
   const [locationId, setLocationId] = useState(defaultLocationId ?? "");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [open, setOpen] = useState(false); // 🪗 zugeklappt wie das Abenteuer (Nutzer 2026-11-30)
   // 🔒 Freischalten: geschaffte Modi des gewählten Spielers
   const [cleared, setCleared] = useState<Set<string> | null>(null);
   const [dailyDone, setDailyDone] = useState(false); // 📅 heute schon gespielt
@@ -89,11 +90,19 @@ export default function ArcadeStartCard({
   }
 
   return (
-    <div className="mt-6 rounded-2xl border-2 border-fuchsia-200 bg-gradient-to-br from-fuchsia-50 via-white to-white p-4">
-      <div className="text-lg font-black">🕹️ Arcade starten</div>
-      <div className="text-xs text-neutral-500">
-        Kämpf dich Stufe für Stufe durch die Bots. Verloren = ein Leben weniger, derselbe Gegner nochmal.
-      </div>
+    <div className="mt-6 rounded-2xl border border-fuchsia-200 bg-gradient-to-br from-fuchsia-50 via-white to-white shadow-sm">
+      <button type="button" onClick={() => setOpen((v) => !v)} className="flex w-full items-center gap-3 px-4 py-3 text-left">
+        <span className="text-2xl">🕹️</span>
+        <span className="min-w-0 flex-1">
+          <span className="block font-semibold">Arcade</span>
+          <span className="block text-xs text-neutral-500">
+            Kämpf dich Stufe für Stufe durch die Bots. Verloren = ein Leben weniger, derselbe Gegner nochmal.
+          </span>
+        </span>
+        <span className={"text-neutral-400 transition-transform " + (open ? "rotate-90" : "")}>▸</span>
+      </button>
+      {open ? (
+      <div className="border-t px-4 pb-4">
 
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <label className="block">
@@ -236,6 +245,8 @@ export default function ArcadeStartCard({
           {busy ? "starte …" : `🕹️ ${def.label} starten`}
         </button>
       </div>
+      </div>
+      ) : null}
     </div>
   );
 }

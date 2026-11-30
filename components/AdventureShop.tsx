@@ -3,7 +3,7 @@
 // 🏪 Händler im Abenteuer (Schritt 7): Angebot am aktuellen Ort (wechselt je Besuch), kaufen mit Gold.
 // Ausrüstung wird sofort angelegt – die alte geht für die Hälfte zurück. Tränke: höchstens 3 in der Tasche.
 
-import { RELIC_HERO_CAP, RELIC_KEY, RELIC_PRICE, placeById, shopHere, type AdvMapData, type AdvWorld } from "@/lib/adventure";
+import { RELIC_HERO_CAP, RELIC_KEY, RELIC_PRICE, mapPrice, placeById, shopHere, type AdvMapData, type AdvWorld } from "@/lib/adventure";
 import { HERO_SPELL_SLOTS, POTION_SLOTS, RARITY_ICON, SLOT_LABEL, gearDef, heroSpellDef, itemPrice, potionDef, priceFor } from "@/lib/adventureItems";
 
 export default function AdventureShop({
@@ -38,7 +38,7 @@ export default function AdventureShop({
         {teach.map((k) => {
           const hs = heroSpellDef(k);
           if (!hs) return null;
-          const price = priceFor(hs.price, skills);
+          const price = priceFor(mapPrice(map, k) ?? hs.price, skills);
           const known = world.spells[k] != null;
           const full = Object.keys(world.spells).length >= HERO_SPELL_SLOTS;
           return (
@@ -61,7 +61,7 @@ export default function AdventureShop({
         })}
         {/* 🌟 Herz des Flippers – teures Ziel zum Sparen, wirkt nur gegen den Endboss */}
         {(() => {
-          const price = priceFor(RELIC_PRICE, skills);
+          const price = priceFor(mapPrice(map, RELIC_KEY) ?? RELIC_PRICE, skills);
           const own = world.items.includes(RELIC_KEY);
           return (
             <div className="mt-1 flex flex-wrap items-center gap-2 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-sm">
@@ -95,7 +95,7 @@ export default function AdventureShop({
       {offer.map((k) => {
         const p = potionDef(k);
         const g = gearDef(k);
-        const price = priceFor(itemPrice(k) ?? 0, skills);
+        const price = priceFor(mapPrice(map, k) ?? 0, skills); // 💰 Kartenpreis (Admin) oder Standard
         const equipped = g ? world.equip[g.slot] === k : false;
         const old = g ? gearDef(world.equip[g.slot]) : null;
         const refund = old ? Math.floor((old.price ?? 0) / 2) : 0;

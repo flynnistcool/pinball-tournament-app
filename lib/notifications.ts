@@ -401,6 +401,13 @@ export const NOTIFICATIONS: readonly NotificationDef[] = [
     },
   },
   {
+    id: "ifpaRank",
+    icon: "🌍",
+    title: "IFPA-Rang geändert",
+    when: "Einmal im nächsten laufenden Turnier, wenn sich bei „🌍 IFPA aktualisieren“ der WPPR- oder Landes-Rang eines Mitspielers geändert hat („Lucas Ott ▲2 auf WPPR #15“)",
+    devices: { ticker: TICKER },
+  },
+  {
     id: "tournamentEnd",
     icon: "🏁",
     title: "Turnierende / Siegerehrung",
@@ -621,6 +628,17 @@ export const PLAYER_DISPLAYS: readonly NotificationDef[] = [
     title: "Form (letzte 10)",
     when: "Die letzten 10 gewerteten Matches des Spielers über alle Turniere, alt → neu: ● grün = Sieg, ○ rot = Niederlage (nur gegen Menschen)",
     devices: { tv: BADGE("Spielerkarten"), admin: BADGE("im Match unter den Punkten"), phone: BADGE("Spielerkarten + Mein Match") },
+  },
+  {
+    id: "player:ifpa",
+    icon: "🌍",
+    title: "IFPA-Weltrang (WPPR)",
+    when: "Abzeichen „🌍 WPPR #17“ am Spielernamen – nur bei Spielern mit hinterlegter IFPA-Nummer (Spielerprofil → Profil bearbeiten)",
+    devices: {
+      tv: BADGE("Tabelle + Matchkarte am Namen"),
+      admin: BADGE("Spielerliste, Match + Leaderboard am Namen"),
+      phone: BADGE("Leaderboard + Mein Match am Namen"),
+    },
   },
 ];
 

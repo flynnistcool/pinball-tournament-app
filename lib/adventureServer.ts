@@ -6,7 +6,7 @@
 import type { supabaseAdmin } from "@/lib/supabaseServer";
 import { sha256, randomCode } from "@/lib/crypto";
 import { extraballForced } from "@/lib/botRules";
-import { KUGELTAL, advStyleDef, normalizeMap, parseState, type AdvMapData, type AdvState, type AdvStyle } from "@/lib/adventure";
+import { KUGELTAL, advStyleDef, normalizeMap, parseState, type AdvMapData, type AdvState, type AdvStyle, syncLevelHearts } from "@/lib/adventure";
 import { copyAdventureFeed } from "@/lib/adventureFeed";
 
 type Sb = ReturnType<typeof supabaseAdmin>;
@@ -125,7 +125,16 @@ export async function loadRunById(sb: Sb, runId: string): Promise<{ run: AdvRun 
       locationId: row.location_id,
       updatedAt: row.updated_at,
       map: m.map,
-      state: { ...parseState(row.state, m.map.data), heroSkills: companions.length ? allSkills : skills, partySkills: companions.length ? partySkills : undefined },
+      // ❤️ Stufen-Herzen (+1 je 5 Stufen) beim Laden einrechnen – auch für alte Spielstände
+      state: {
+        ...syncLevelHearts(
+          parseState(row.state, m.map.data),
+          Number((h as { xp?: number | null }).xp ?? 0),
+          companions.map((c) => ({ id: String(c.id), xp: Number(c.xp ?? 0) }))
+        ),
+        heroSkills: companions.length ? allSkills : skills,
+        partySkills: companions.length ? partySkills : undefined,
+      },
       hero: { ...(h as AdvHeroRow), skills },
       companions,
       tournaments: (ts ?? []) as AdvTournamentRow[],

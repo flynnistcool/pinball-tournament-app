@@ -44,6 +44,7 @@ import {
   resolveGroupFight,
   resolveGroupTimeFight,
   resolveGroupScoreChallenge,
+  challengeFallback,
   groupPctOf,
   startFight,
   recordStep,
@@ -959,7 +960,7 @@ async function createChallenge(sb: Sb, run: AdvRun, bet: boolean): Promise<Res> 
   );
   if (!pick.machine) return { ok: false, error: "Kein Flipper gefunden", status: 400 };
   const avg = await heroAvgAt(sb, String(run.hero.profile_id), run.locationId, String(pick.machine.name ?? ""));
-  const target = avg ? Math.round(avg * (1 + c.scorePct / 100)) : c.fallbackScore;
+  const target = avg ? Math.round(avg * (1 + c.scorePct / 100)) : challengeFallback(c, pick.machine.name);
 
   const { data: rounds } = await sb.from("rounds").select("number").eq("tournament_id", tid);
   const nextNumber = Math.max(0, ...((rounds ?? []) as { number: number | null }[]).map((x) => x.number ?? 0)) + 1;
@@ -996,7 +997,7 @@ async function createChallenge(sb: Sb, run: AdvRun, bet: boolean): Promise<Res> 
       const mach = pk.machine ?? pick.machine;
       used.add(String(mach.id));
       const cAvg = await heroAvgAt(sb, String(cmp.profile_id), run.locationId, String(mach.name ?? ""));
-      const cTarget = cAvg ? Math.round(cAvg * (1 + c.scorePct / 100)) : c.fallbackScore;
+      const cTarget = cAvg ? Math.round(cAvg * (1 + c.scorePct / 100)) : challengeFallback(c, mach.name);
       const { data: mm, error: mmErr } = await sb
         .from("matches")
         .insert({ round_id: (round as { id: string }).id, machine_id: mach.id, status: "open", game_number: 1 })

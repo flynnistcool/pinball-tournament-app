@@ -23,6 +23,7 @@ import { liveMachineSigFromData } from "@/lib/titleDefender";
 import { DefenderBadge, LastWinnerBadge, defenderFor, lastWinnerFor } from "@/components/TitleDefender";
 import { pairKey, type RivalryInsight } from "@/lib/rivalryInsights";
 import BotEloBadge from "@/components/BotEloBadge";
+import IfpaBadge from "@/components/IfpaBadge";
 import { chanceShortTitle, favoriteBreakdown, favoriteTitle, h2hFromPairMachine, pickFavorite, type FavoriteResult } from "@/lib/favorite";
 import ChanceChip, { chanceTone } from "@/components/ChanceChip";
 import { formatLabel } from "@/lib/formatLabel";
@@ -205,6 +206,7 @@ export default function PhoneMatchInsights({
   const chanceOn = useBadgeOn("badge:chance"); // 📈 Siegchance
   const recordsOn = useBadgeOn("badge:records");
   const premiereOn = useBadgeOn("badge:premiere"); // 🎰
+  const ifpaOn = useBadgeOn("player:ifpa"); // 🌍 IFPA-Weltrang am Namen
   const defenderOn = useBadgeOn("badge:defender"); // 🛡️ Titelverteidiger
   const defender = showCompare ? defenderFor(rivFav, info.match?.id, info.match?.machine_id) : null;
   const lastWinnerOn = useBadgeOn("badge:lastWinner"); // 🏅 Letzter Sieger
@@ -300,9 +302,12 @@ export default function PhoneMatchInsights({
                   const elo = pr?.rating != null && Number.isFinite(Number(pr.rating)) ? Math.round(Number(pr.rating)) : null;
                   if (pr?.is_bot)
                     return <BotEloBadge elo={elo} kind={(pr as any).bot_kind} owner={(pr as any).bot_owner_name} className="text-[10px]" />;
-                  return elo != null ? (
-                    <span className="shrink-0 text-[11px] font-normal tabular-nums text-neutral-400">Elo {elo}</span>
-                  ) : null;
+                  return (
+                    <>
+                      {elo != null ? <span className="shrink-0 text-[11px] font-normal tabular-nums text-neutral-400">Elo {elo}</span> : null}
+                      {ifpaOn && pr?.ifpa_data ? <IfpaBadge data={pr.ifpa_data} className="font-semibold" /> : null}
+                    </>
+                  );
                 })()}
                 {/* 🎰 Premiere direkt hinter der Elo (wie auf TV/Admin) */}
                 {pb && premiereOn && isPremiere(profileOf(pid), machineName, records!.personal, live, info.match.id, records!.played) ? (

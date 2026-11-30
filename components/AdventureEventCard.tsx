@@ -2,7 +2,7 @@
 
 // 🛤️ Weg-Ereignis (Abenteuer Schritt 10a): der Held steht mitten auf dem Weg – was passiert, was kann man tun.
 
-import { placeById, shortcutPlace, type AdvMapData, type AdvWorld } from "@/lib/adventure";
+import { mapPrice, placeById, shortcutPlace, type AdvMapData, type AdvWorld } from "@/lib/adventure";
 import { ADV_BOT_KINDS } from "@/lib/adventure";
 import { EVENT_INFO, MERCHANT_DISCOUNT } from "@/lib/adventureEvents";
 import { POTION_SLOTS, RARITY_ICON, gearDef, itemPrice, potionDef, priceFor } from "@/lib/adventureItems";
@@ -73,7 +73,7 @@ export default function AdventureEventCard({
           {(ev.offer ?? []).map((key) => {
             const p = potionDef(key);
             const g = gearDef(key);
-            const price = priceFor(Math.ceil((itemPrice(key) ?? 0) * MERCHANT_DISCOUNT), skills);
+            const price = priceFor(Math.ceil((mapPrice(map, key) ?? 0) * MERCHANT_DISCOUNT), skills);
             const equipped = g ? world.equip[g.slot] === key : false;
             const full = !!p && world.potions.length >= POTION_SLOTS;
             return (

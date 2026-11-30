@@ -28,6 +28,7 @@ import {
 } from "@/lib/adventure";
 import { PLAY_MINUTE_OPTIONS } from "@/lib/playMinutes";
 import AdventureRoomsEditor from "@/components/AdventureRoomsEditor";
+import AdventurePricesEditor from "@/components/AdventurePricesEditor";
 import { ADV_GEAR, ADV_SPELLS, ELEMENTS, HERO_SPELLS, RARITY_ICON, type AdvElement, type AdvShopSize, type AdvSpellKey } from "@/lib/adventureItems";
 import { MACHINE_TAGS } from "@/lib/machineTags";
 
@@ -252,6 +253,8 @@ export default function AdventureMapsAdmin() {
           spielbar
         </label>
       </div>
+      {/* 💰 Preise dieser Karte (Händler, Tempel, Herz des Flippers) */}
+      <AdventurePricesEditor data={draft.data} onChange={(prices) => update((d) => void (d.data.prices = prices))} />
       {/* 👥 Gruppen-Zuschlag dieser Karte */}
       <label className="flex flex-wrap items-center gap-2 rounded-lg border border-indigo-100 bg-indigo-50/60 px-3 py-2 text-sm">
         <span className="font-semibold">👥 Gruppen-Zuschlag</span>
@@ -852,6 +855,42 @@ export default function AdventureMapsAdmin() {
                           Ziel ohne Ø (fester Score)
                           <input type="number" step={1000000} className={inp} value={place.challenge.fallbackScore} onChange={(e) => updPlace((p) => void (p.challenge && (p.challenge.fallbackScore = Number(e.target.value) || 0)))} />
                         </label>
+                        {/* 🎯 Ausnahmen je Flipper (anderes Punkteniveau, z. B. Royal Flush) */}
+                        <div className="col-span-full space-y-1 rounded-lg border border-fuchsia-100 bg-white p-2">
+                          <div className="text-xs font-semibold">🎯 Ausnahmen „ohne Ø“ je Flipper</div>
+                          {(place.challenge.fallbackByMachine ?? []).map((x, i) => (
+                            <div key={i} className="grid grid-cols-[minmax(0,1fr)_10rem_auto] items-center gap-1">
+                              <input
+                                className={inp}
+                                placeholder="Flipper-Name (z. B. Royal Flush)"
+                                value={x.machine}
+                                onChange={(e) => updPlace((p) => void (p.challenge?.fallbackByMachine && (p.challenge.fallbackByMachine[i].machine = e.target.value)))}
+                              />
+                              <input
+                                type="number"
+                                className={inp}
+                                value={x.score}
+                                onChange={(e) => updPlace((p) => void (p.challenge?.fallbackByMachine && (p.challenge.fallbackByMachine[i].score = Number(e.target.value) || 0)))}
+                              />
+                              <button type="button" className="px-2 text-red-600" title="Ausnahme entfernen" onClick={() => updPlace((p) => void p.challenge?.fallbackByMachine?.splice(i, 1))}>
+                                ✕
+                              </button>
+                            </div>
+                          ))}
+                          <button
+                            type="button"
+                            className="text-xs font-semibold text-indigo-600 hover:underline"
+                            onClick={() =>
+                              updPlace((p) => {
+                                if (!p.challenge) return;
+                                p.challenge.fallbackByMachine = [...(p.challenge.fallbackByMachine ?? []), { machine: "", score: 50000 }];
+                              })
+                            }
+                          >
+                            ＋ Ausnahme
+                          </button>
+                          <div className="text-[11px] text-neutral-500">Gilt nur, wenn der Held an diesem Flipper noch keinen Ø hat (unter 3 Scores).</div>
+                        </div>
                       </div>
                     ) : null}
                     <div className="grid grid-cols-3 gap-2">
@@ -865,9 +904,16 @@ export default function AdventureMapsAdmin() {
                       </label>
                       <label className={lbl}>
                         Wiederholung
-                        <select className={inp} value={place.challenge.repeat} onChange={(e) => updPlace((p) => void (p.challenge && (p.challenge.repeat = e.target.value === "visit" ? "visit" : "once")))}>
-                          <option value="once">einmal</option>
-                          <option value="visit">je Besuch</option>
+                        <select
+                          className={inp}
+                          value={place.challenge.repeat}
+                          onChange={(e) =>
+                            updPlace((p) => void (p.challenge && (p.challenge.repeat = e.target.value === "visit" || e.target.value === "visitOnce" ? e.target.value : "once")))
+                          }
+                        >
+                          <option value="once">einmal – beliebig oft versuchen, bis geschafft</option>
+                          <option value="visitOnce">einmal – je Besuch ein Versuch, bis geschafft</option>
+                          <option value="visit">je Besuch – Belohnung jedes Mal</option>
                         </select>
                       </label>
                     </div>

@@ -5,6 +5,7 @@
 // (nur an der Location des Turniers; ohne Location über alle Turniere).
 
 import { NextResponse } from "next/server";
+import { avatarOrIfpa } from "@/lib/ifpaShared";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { fetchAllIn } from "@/lib/supabaseChunks";
 import { loadHumanMatchContext, loadHumanResultsContext, loadStatsExclusions } from "@/lib/statsExclusions";
@@ -65,10 +66,11 @@ export async function GET(req: Request) {
 
     if (profileIds.length) {
       const prRes = await fetchAllIn<CardProfile>(profileIds, (chunk) =>
-        sb.from("profiles").select("id, name, avatar_url, icon, color, rating, is_bot").in("id", chunk).order("id")
+        sb.from("profiles").select("id, name, avatar_url, icon, color, rating, is_bot, ifpa_data").in("id", chunk).order("id")
       );
       if (prRes.error) return fail(`Profile laden fehlgeschlagen: ${prRes.error.message}`, 500);
-      profiles = prRes.data;
+      // 📸 kein eigenes Bild → IFPA-Foto
+      profiles = prRes.data.map((p) => ({ ...p, avatar_url: avatarOrIfpa(p.avatar_url, (p as { ifpa_data?: unknown }).ifpa_data) }));
 
       const apRes = await fetchAllIn<CardInput["allPlayers"][number]>(profileIds, (chunk) =>
         sb.from("players").select("id, profile_id, tournament_id").in("profile_id", chunk).order("id")

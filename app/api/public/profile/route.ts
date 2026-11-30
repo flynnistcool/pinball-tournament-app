@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { avatarOrIfpa } from "@/lib/ifpaShared";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { fetchAllIn, fetchAllRows } from "@/lib/supabaseChunks";
 import { isExcludedProfile, loadHumanMatchContext, loadStatsExclusions } from "@/lib/statsExclusions";
@@ -10,7 +11,7 @@ export async function GET(req: Request) {
 
   const sb = supabaseAdmin();
 
-  const { data: prof, error: pErr } = await sb.from("profiles").select("id, name, avatar_url, rating, matches_played, provisional_matches, created_at").eq("id", profileId).single();
+  const { data: prof, error: pErr } = await sb.from("profiles").select("id, name, avatar_url, rating, matches_played, provisional_matches, created_at, ifpa_id, ifpa_data, ifpa_fetched_at").eq("id", profileId).single();
   if (pErr || !prof) return NextResponse.json({ error: "Profil nicht gefunden" }, { status: 404 });
 
   const { data: rows, error } = await fetchAllRows<any>(() =>
@@ -76,7 +77,8 @@ export async function GET(req: Request) {
   .slice(0, 20);
 
   return NextResponse.json({
-    profile: prof,
+    // 📸 kein eigenes Bild → IFPA-Foto
+    profile: { ...prof, avatar_url: avatarOrIfpa((prof as any).avatar_url, (prof as any).ifpa_data) },
     stats: {
       tournamentsPlayed: tournaments.size,
       matches,
