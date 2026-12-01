@@ -574,6 +574,8 @@ export type AdvState = {
   heroSkills?: string[];
   /** 👥 alle Helden der Gruppe (Anführer zuerst) – zum Finden des Abenteuers je Held */
   partyHeroIds?: string[];
+  /** 🏷️ Tags der Flipper an der Location (vom Server beim Laden, nicht Teil des Spielstands) – nur machbare Aufträge */
+  locationTags?: string[];
   /** 📟 kurze Meldungen fürs LED-Display (Sieg/Niederlage/Stufe) – das Display zeigt sie ~1 Minute groß an */
   displayNews?: AdvDisplayNews[];
   /** 👥 ⭐ Fähigkeiten je Held (vom Server, nicht gespeichert). heroSkills = alle zusammen (für Gemeinsames: Preise, Gold, Zauber) */
@@ -2838,15 +2840,21 @@ function resolveChallenge(
 }
 
 /** 📋 Angebote am Anschlagbrett (heute) – ohne die heute schon genommenen */
-export function boardOffers(map: AdvMapData, world: AdvWorld, now = new Date()): AdvQuest[] {
+export function boardOffers(map: AdvMapData, world: AdvWorld, now = new Date(), locationTags?: string[]): AdvQuest[] {
   const place = placeById(map, world.place);
   if (!place?.board) return [];
-  return questOffers(berlinDay(now), place.id).filter((q) => !world.questsTaken.includes(q.id));
+  return questOffers(berlinDay(now), place.id, locationTags).filter((q) => !world.questsTaken.includes(q.id));
+}
+
+/** 💡 Tipp zum Auftrag: Orte, die sich Flipper mit diesem Tag wünschen (dort kommt er am ehesten) */
+export function questTagPlaces(map: AdvMapData, tag: string | null | undefined): AdvPlace[] {
+  if (!tag) return [];
+  return map.places.filter((p) => (p.wishTags ?? []).includes(tag) && (p.enemies.length > 0 || !!p.random || !!p.rooms || !!p.magic));
 }
 
 export function takeQuest(map: AdvMapData, st: AdvState, id: string, now = new Date()): AdvResult {
   if (st.world.quest && !st.world.quest.done) return { ok: false, error: "Du hast schon einen Auftrag." };
-  const q = boardOffers(map, st.world, now).find((x) => x.id === id);
+  const q = boardOffers(map, st.world, now, st.locationTags).find((x) => x.id === id);
   if (!q) return { ok: false, error: "Diesen Auftrag gibt es hier nicht (mehr)." };
   const world = cloneWorld(st.world);
   world.quest = { ...q };
@@ -3201,7 +3209,7 @@ export const KUGELTAL: { name: string; chapter: number; data: AdvMapData } = {
         ],
         text: "Lichter tanzen über dem Wasser. Wer ihnen folgt, verliert den Weg – und die Kraft seiner Tränke." }),
       // 🌀 Zauberpfad (Nutzer 2026-12-01): Lager mit Speicherpunkt, dahinter der gewürfelte Pfad; Zwergenmine erst nach 3 Siegen
-      P({ id: "zauberlager", x: 295, y: 95, icon: "🔮", name: "Lager am Zauberpfad", type: "save", save: true, healHearts: 1, healCost: 15,
+      P({ id: "zauberlager", x: 295, y: 95, icon: "🔮", name: "Lager am Zauberpfad", type: "save", save: true, healHearts: 1, healCost: 15, requiresWins: 3,
         rewardGold: 120, rewardXp: 80, rewardItem: "glutklinge",
         magic: {
           roomsMin: 2, roomsMax: 4, eloMin: 1600, eloMax: 1900, kinds: ["fixed", "gambler", "character", "pro"], treasureGold: 40,

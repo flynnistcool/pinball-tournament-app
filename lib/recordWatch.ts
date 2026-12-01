@@ -24,7 +24,7 @@ export type PriorRecords = {
   personalInfo?: Record<string, PersonalRecordInfo>;
   /** `${profileId}|${machineKey}` → Durchschnittsscore + Anzahl Spiele (gleiche Basis wie der Bestwert);
    *  converted = ⏱️ zu wenig Spiele mit gleicher Spielzeit → andere Zeiten umgerechnet */
-  personalAvg?: Record<string, { avg: number; n: number; converted?: boolean }>;
+  personalAvg?: Record<string, { avg: number; n: number; converted?: boolean; rawAvg?: number }>;
   /** 📈 Bilanz: Bestwert mit GLEICHER Spielzeit (ab 3 Spielen, wie der Ø); sonst aus allen Zeiten umgerechnet (converted) –
    *  gleiche Basis wie personalAvg. (personal = echter Rekord, unabhängig von der Spielzeit – für Highscores) */
   personalBest?: Record<string, { best: number; converted?: boolean }>;
@@ -80,7 +80,7 @@ export function buildPriorRecords(input: {
   const monthly: Record<string, PriorRecord> = {};
   const personal: Record<string, number> = {};
   const personalInfo: Record<string, PersonalRecordInfo> = {};
-  const personalSum: Record<string, { sum: number; n: number }> = {};
+  const personalSum: Record<string, { sum: number; n: number; raw?: number }> = {};
   // ⏱️ nur Spiele mit GLEICHER Spielzeit (Faktor 1) – reichen sie (AVG_SAME_TIME_MIN), zählen nur diese
   const personalSumSame: Record<string, { sum: number; n: number }> = {};
   const AVG_SAME_TIME_MIN = 3;
@@ -125,8 +125,9 @@ export function buildPriorRecords(input: {
       };
       if (!avgOk || (tid && avgOk.has(tid))) {
         const f = tid ? input.avgTimeFactor?.[tid] ?? 1 : 1;
-        const acc = personalSum[pk] ?? (personalSum[pk] = { sum: 0, n: 0 });
+        const acc = personalSum[pk] ?? (personalSum[pk] = { sum: 0, n: 0, raw: 0 });
         acc.sum += score * f;
+        acc.raw = (acc.raw ?? 0) + score; // echter Score ohne Umrechnung (Anzeige "ohne Umrechnung")
         acc.n += 1;
         if (f === 1) {
           const same = personalSumSame[pk] ?? (personalSumSame[pk] = { sum: 0, n: 0 });
@@ -146,7 +147,7 @@ export function buildPriorRecords(input: {
       }
     }
   }
-  const personalAvg: Record<string, { avg: number; n: number; converted?: boolean }> = {};
+  const personalAvg: Record<string, { avg: number; n: number; converted?: boolean; rawAvg?: number }> = {};
   const personalBest: Record<string, { best: number; converted?: boolean }> = {};
   for (const [pk, a] of Object.entries(personalSum)) {
     const same = personalSumSame[pk];
@@ -154,7 +155,7 @@ export function buildPriorRecords(input: {
       personalAvg[pk] = { avg: Math.round(same.sum / same.n), n: same.n };
       personalBest[pk] = { best: bestSame[pk] };
     } else {
-      personalAvg[pk] = { avg: Math.round(a.sum / a.n), n: a.n, converted: true };
+      personalAvg[pk] = { avg: Math.round(a.sum / a.n), n: a.n, converted: true, rawAvg: Math.round((a.raw ?? a.sum) / a.n) };
       personalBest[pk] = { best: Math.round(bestConv[pk]), converted: true };
     }
   }

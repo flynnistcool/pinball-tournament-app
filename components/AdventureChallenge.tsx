@@ -3,7 +3,7 @@
 // 🎸 Herausforderung (Figur mit Angebot) + 📋 Anschlagbrett – im Abenteuer am aktuellen Ort (Schritt 12).
 
 import { useState } from "react";
-import { advItem, boardOffers, challengeModeText, challengeOpen, type AdvMapData, type AdvPlace, type AdvWorld } from "@/lib/adventure";
+import { advItem, boardOffers, challengeModeText, challengeOpen, questTagPlaces, type AdvMapData, type AdvPlace, type AdvWorld } from "@/lib/adventure";
 import { gearDef, heroSpellDef, potionDef } from "@/lib/adventureItems";
 
 const KIND_TEXT = {
@@ -90,14 +90,27 @@ export function QuestBoard({
   world,
   disabled,
   onQuest,
+  locationTags,
 }: {
   map: AdvMapData;
   world: AdvWorld;
   disabled?: boolean;
   onQuest: (target: string) => void;
+  /** 🏷️ Tags der Flipper an der Location (nur machbare Aufträge) */
+  locationTags?: string[];
 }) {
-  const offers = boardOffers(map, world);
+  const offers = boardOffers(map, world, new Date(), locationTags);
   const q = world.quest;
+  // 💡 Tipp: wo gibt es Flipper mit diesem Tag am ehesten? (nur Orte, die man schon kennt, sonst "weiter draußen")
+  const tipFor = (tag: string | null | undefined) => {
+    const ps = questTagPlaces(map, tag);
+    if (!ps.length) return "💡 Solche Flipper kommen nur zufällig – an jedem Ort möglich.";
+    const known = ps.filter((p) => world.visited.includes(p.id));
+    const rest = ps.length - known.length;
+    return `💡 Am ehesten ${known.length ? `in ${known.map((p) => p.name).join(", ")}` : ""}${known.length && rest ? " und " : ""}${
+      rest ? `${rest === 1 ? "an einem Ort" : `an ${rest} Orten`}, die du noch nicht kennst` : ""
+    } – sonst nur zufällig.`;
+  };
   return (
     <div className="space-y-1.5 rounded-lg border border-amber-300 bg-amber-50 p-2">
       <div className="font-semibold text-amber-900">📋 Anschlagbrett</div>
@@ -114,6 +127,7 @@ export function QuestBoard({
             Belohnung: 💰 {q.rewardGold} · ⭐ {q.rewardXp}
             {q.rewardEpic ? " · 🟣 epischer Gegenstand" : ""}
           </div>
+          {q.kind === "winTag" && !q.done ? <div className="text-xs text-amber-800">{tipFor(q.tag)}</div> : null}
           <div className="flex gap-2">
             {q.done ? (
               <button type="button" disabled={disabled} onClick={() => onQuest("claim")} className="rounded-lg bg-emerald-600 px-2 py-1 text-xs font-bold text-white disabled:opacity-40">
@@ -144,6 +158,7 @@ export function QuestBoard({
                   (💰 {o.rewardGold} · ⭐ {o.rewardXp}
                   {o.rewardEpic ? " · 🟣 episch" : ""})
                 </span>
+                {o.kind === "winTag" ? <span className="block text-[11px] text-amber-800">{tipFor(o.tag)}</span> : null}
               </span>
               <button
                 type="button"

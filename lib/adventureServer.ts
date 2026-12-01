@@ -3,6 +3,7 @@
 // (⚔️ Matchplay ohne Extraball · 🔄 RtP je Spielzeit · ⏱️ Time-Attack) – ein Turnier = eine Spielweise,
 // damit Statistik (Ø/Bestwert je Punkteniveau) und Bots (rechnen mit Format/Extraball/Spielzeit) stimmen.
 
+import { normalizeMachineTags } from "@/lib/machineTags";
 import type { supabaseAdmin } from "@/lib/supabaseServer";
 import { sha256, randomCode } from "@/lib/crypto";
 import { extraballForced } from "@/lib/botRules";
@@ -77,6 +78,16 @@ export type AdvRun = {
   tournaments: AdvTournamentRow[];
 };
 
+/** 🏷️ alle Flipper-Tags einer Location (für machbare Aufträge am Anschlagbrett); Fehler → undefined (= alle Tags) */
+async function loadLocationTags(sb: Sb, locationId: string | null): Promise<string[] | undefined> {
+  if (!locationId) return undefined;
+  const { data, error } = await sb.from("location_machines").select("tags").eq("location_id", locationId);
+  if (error) return undefined;
+  const set = new Set<string>();
+  for (const r of (data ?? []) as { tags?: unknown }[]) for (const t of normalizeMachineTags(r.tags)) set.add(t);
+  return Array.from(set);
+}
+
 export async function loadRunById(sb: Sb, runId: string): Promise<{ run: AdvRun | null; error: string | null; status: number }> {
   const { data: r, error } = await sb
     .from("adventure_runs")
@@ -136,6 +147,7 @@ export async function loadRunById(sb: Sb, runId: string): Promise<{ run: AdvRun 
         ),
         heroSkills: companions.length ? allSkills : skills,
         partySkills: companions.length ? partySkills : undefined,
+        locationTags: await loadLocationTags(sb, row.location_id),
       },
       hero: { ...(h as AdvHeroRow), skills },
       companions,
@@ -160,7 +172,7 @@ export async function saveRun(sb: Sb, runId: string, state: AdvState): Promise<s
   // heroSkills gehören zum Helden, nicht zum Spielstand → nicht mitspeichern
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { heroSkills, partySkills, ...toSave } = state;
+  const { heroSkills, partySkills, locationTags, ...toSave } = state;
   const { error } = await sb
     .from("adventure_runs")
     .update({ state: toSave, status: state.finished ? "finished" : "active", updated_at: new Date().toISOString() })

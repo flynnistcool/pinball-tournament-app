@@ -16,7 +16,9 @@ import FortuneWheel, { type WheelResult } from "@/components/FortuneWheel";
 import { BossBeatenPrompt, ChapterSummaryCard } from "@/components/AdventureChapterEnd";
 import AdventureCalc from "@/components/AdventureCalc";
 import AdventureEventCard from "@/components/AdventureEventCard";
-import AdventureRooms from "@/components/AdventureRooms";
+import AdventureRooms, { RoomMap } from "@/components/AdventureRooms";
+import AdventureMagicBroken from "@/components/AdventureMagicBroken";
+import { publishAdvFight } from "@/lib/advFightBus";
 import { ChallengeCard, QuestBoard } from "@/components/AdventureChallenge";
 import { narrate } from "@/lib/adventureNarrator";
 import { finishAdventureSwitch, takeAdventureSwitch } from "@/components/AdventureSwitchVeil";
@@ -296,6 +298,42 @@ export default function AdventurePanel({
     return () => window.clearTimeout(id);
   }, [lowPop]);
 
+  // ⏱️ laufenden Kampf an Match-Karte + Stoppuhr melden (Time-Attack-Limit / Score-Ziel je Match)
+  const fightKey = run?.state.fight ? JSON.stringify(run.state.fight) : "";
+  useEffect(() => {
+    const f = run?.state.fight;
+    if (!f) {
+      publishAdvFight(null);
+      return;
+    }
+    const limits: Record<string, number> = {};
+    const targets: Record<string, number> = {};
+    if (f.task?.limitSec) limits[f.matchId] = f.task.limitSec;
+    if (f.challenge?.kind === "score" && f.challenge.target) targets[f.matchId] = f.challenge.target;
+    for (const m of f.mates ?? []) {
+      if (m.task?.limitSec) limits[m.matchId] = m.task.limitSec;
+      if (m.target) targets[m.matchId] = m.target;
+    }
+    publishAdvFight({ limits, targets });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fightKey]);
+  useEffect(() => () => publishAdvFight(null), []);
+
+  // ✨ Zauberpfad gerade gebrochen (Ort neu "geschafft" und hat einen Zauberpfad) → große Einblendung
+  const [brokenPop, setBrokenPop] = useState<string | null>(null);
+  const clearedRef = useRef<string | null>(null);
+  const clearedKey = run ? run.state.world.cleared.join("|") : "";
+  useEffect(() => {
+    const prev = clearedRef.current;
+    clearedRef.current = clearedKey;
+    if (prev === null || !run) return; // erstes Laden: nur merken
+    const before = new Set(prev ? prev.split("|") : []);
+    const fresh = run.state.world.cleared.filter((id) => !before.has(id));
+    const mp = fresh.map((id) => run.map.data.places.find((p) => p.id === id)).find((p) => p?.magic);
+    if (mp) setBrokenPop(mp.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clearedKey]);
+
   if (err) return <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">🗺️ {err}</div>;
   if (!run) return <div className="rounded-2xl border bg-white p-3 text-sm text-neutral-500">🗺️ Lade Abenteuer …</div>;
 
@@ -448,6 +486,13 @@ export default function AdventurePanel({
       </div>
 
       {toast ? <div className="rounded-xl bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow">{toast}</div> : null}
+      {brokenPop ? (
+        <AdventureMagicBroken
+          name={placeById(map, brokenPop)?.name ?? "Der Zauberpfad"}
+          rooms={w.magicRooms?.[brokenPop] ?? null}
+          onClose={() => setBrokenPop(null)}
+        />
+      ) : null}
       {lowPop ? (
         <div
           className="fixed left-1/2 top-24 z-[110] -translate-x-1/2 cursor-pointer rounded-2xl border-2 border-red-400 bg-red-600 px-6 py-4 text-center text-white shadow-2xl"
@@ -778,7 +823,14 @@ export default function AdventurePanel({
               {sel.magic ? (
                 <div className="rounded-lg border border-violet-300 bg-violet-50 px-2 py-1 text-xs text-violet-900">
                   {w.cleared.includes(sel.id) ? (
-                    <b>✨ Zauber gebrochen – der Pfad bleibt für immer.</b>
+                    <>
+                      <b>✨ Zauber gebrochen – der Pfad bleibt für immer.</b>
+                      {sel.rooms ? (
+                        <div className="mt-1">
+                          <RoomMap rooms={sel.rooms} progress={null} selectedId={null} theme="broken" />
+                        </div>
+                      ) : null}
+                    </>
                   ) : (
                     <>
                       <b>🌀 Zauberpfad:</b> {sel.magic.roomsMin}–{sel.magic.roomsMax} Räume, bei jedem Betreten anders. Wer umkehrt oder 💀 Game Over hat,
@@ -818,7 +870,7 @@ export default function AdventurePanel({
               ) : null}
               {sel.board ? (
                 isHere ? (
-                  <QuestBoard map={map} world={w} disabled={off || !!fight} onQuest={(t) => act("quest", t)} />
+                  <QuestBoard map={map} world={w} disabled={off || !!fight} onQuest={(t) => act("quest", t)} locationTags={st.locationTags} />
                 ) : (
                   <div className="text-xs text-amber-800">📋 Hier hängt ein Anschlagbrett.</div>
                 )
@@ -848,15 +900,34 @@ export default function AdventurePanel({
                     ) : null;
                   })()
                 : null}
+              {fight?.pathEnemy && fight.placeId === sel.id ? (
+                // 🛤️ laufender Kampf UNTERWEGS (nicht der Gegner dieses Orts) – deutlich trennen
+                <div className="rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-900">
+                  🛤️ <b>Läuft gerade: Kampf unterwegs</b> gegen {fight.pathEnemy.icon} {fight.pathEnemy.name} ({advStyleDef(fight.style).icon}{" "}
+                  {advStyleDef(fight.style).label}) – das ist nicht der Gegner dieses Orts. Die Gegner hier kommen erst danach.
+                </div>
+              ) : null}
               {sel.random && !enemiesOf(sel, w).length ? (
                 <div className="text-xs text-neutral-600">🎲 Hier lauern jedes Mal andere Gegner ({sel.random.count}, Elo {sel.random.eloMin}–{sel.random.eloMax}).</div>
               ) : null}
               {enemiesOf(sel, w).length ? (
                 <div className="space-y-1">
                   <div className="text-xs text-neutral-600">
-                    {advStyleDef(sel.style).icon} {advStyleDef(sel.style).label}
-                    {sel.style === "rotation" && sel.playMinutes ? ` · ⏱️ ${sel.playMinutes} min` : ""}
-                    {sel.style === "timeplay" ? " · Aufgabe gegen die Uhr" : ""}
+                    {fight && fight.placeId === sel.id && !fight.pathEnemy && fight.style !== sel.style ? (
+                      // ⚔️ laufender Kampf hat eine andere Spielweise (z. B. ⏱️ Time-Attack) → die echte zeigen
+                      <>
+                        <b>
+                          {advStyleDef(fight.style).icon} {advStyleDef(fight.style).label}
+                        </b>{" "}
+                        (dieser Kampf){fight.task ? " · Aufgabe gegen die Uhr" : ""}
+                      </>
+                    ) : (
+                      <>
+                        {advStyleDef(sel.style).icon} {advStyleDef(sel.style).label}
+                        {sel.style === "rotation" && sel.playMinutes ? ` · ⏱️ ${sel.playMinutes} min` : ""}
+                        {sel.style === "timeplay" ? " · Aufgabe gegen die Uhr" : ""}
+                      </>
+                    )}
                   </div>
                   {sel.together && enemiesOf(sel, w).length > 1 ? (
                     <div className="text-xs font-semibold text-red-700">⚔️ Alle gleichzeitig – ein Matchplay-Match, du musst vor allen liegen.</div>

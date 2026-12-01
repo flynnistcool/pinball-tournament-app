@@ -37,8 +37,10 @@ import RoundSplash from "@/components/RoundSplash";
 import FloatingTicker from "@/components/FloatingTicker";
 import { liveLeaderboard } from "@/lib/myMatch";
 import { useBadgeOn } from "@/components/DisplayDevice";
+import { mmss as advMmss, useAdvFight } from "@/lib/advFightBus";
 import IfpaBadge from "@/components/IfpaBadge";
 import IfpaTab from "@/components/IfpaTab";
+import AdventureArchiveGroup from "@/components/AdventureArchiveGroup";
 import { eventText, insightFeedItem } from "@/lib/rivalryInsights";
 import { bestInsightForMatch } from "@/lib/rivalryInsights";
 import SoundSettingsDialog from "@/components/SoundSettingsDialog";
@@ -124,6 +126,7 @@ import DypMixDialog from "@/components/DypMixDialog";
 import { liveMachineSigFromData } from "@/lib/titleDefender";
 import { DefenderBadge, LastWinnerBadge, TitleDefenderWatcher, defenderFor, lastWinnerFor } from "@/components/TitleDefender";
 import DisplayResetButton from "@/components/DisplayResetButton";
+import DisplayWaveButton from "@/components/DisplayWaveButton";
 import MatchRecordsLine, { PersonalBestLine } from "@/components/MatchRecordsLine";
 import PlayerMachineHistory from "@/components/PlayerMachineHistory";
 import ScoreFormWatcher from "@/components/ScoreFormWatcher";
@@ -5756,6 +5759,7 @@ function TimeplayStopwatchFullscreenOverlay({
   onStartStop,
   onReset,
   onApply,
+  limitSec,
 }: {
   open: boolean;
   onClose: () => void;
@@ -5765,6 +5769,8 @@ function TimeplayStopwatchFullscreenOverlay({
   onStartStop: () => void;
   onReset: () => void;
   onApply: () => void;
+  /** ⏱️ Abenteuer-Time-Attack: Zeitlimit (Sekunden) – zeigt "noch …", orange ab der letzten Minute, rot ab 0 */
+  limitSec?: number | null;
 }) {
   const [mounted, setMounted] = useState(false);
 
@@ -5845,10 +5851,34 @@ const label = `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2,
         <div className="flex-1 flex flex-col px-4">
           {/* Anzeige */}
           <div className="flex items-center justify-center py-6">
-            <div className="text-[clamp(56px,12vw,140px)] font-bold tabular-nums font-mono">
+            <div
+              className={
+                "text-[clamp(56px,12vw,140px)] font-bold tabular-nums font-mono " +
+                (limitSec
+                  ? totalMs > limitSec * 1000
+                    ? "text-red-500"
+                    : totalMs > (limitSec - 60) * 1000
+                    ? "text-orange-400"
+                    : "text-emerald-300"
+                  : "")
+              }
+            >
               {label}
             </div>
           </div>
+          {/* ⏱️ Abenteuer: Restzeit bis zum Limit */}
+          {limitSec ? (
+            <div
+              className={
+                "-mt-3 mb-3 text-center text-[clamp(18px,3.5vw,34px)] font-bold " +
+                (totalMs > limitSec * 1000 ? "text-red-400" : totalMs > (limitSec - 60) * 1000 ? "text-orange-300" : "text-emerald-200")
+              }
+            >
+              {totalMs > limitSec * 1000
+                ? `⏰ Limit ${advMmss(limitSec)} überschritten (+${advMmss(Math.floor(totalMs / 1000) - limitSec)})`
+                : `⏱️ Limit ${advMmss(limitSec)} · noch ${advMmss(limitSec - Math.floor(totalMs / 1000))}`}
+            </div>
+          ) : null}
 
           {/* START/STOP: riesig, min. halbe Screen-Höhe */}
           <div className="flex-1 flex items-stretch">
@@ -6635,6 +6665,7 @@ function RoundMatchesCard({
   playersCount?: number | null;
 }) {
   const [openRoundId, setOpenRoundId] = useState<string | null>(null);
+  const advFight = useAdvFight(); // ⏱️ Abenteuer: Time-Attack-Limit je Match
   // 📈 aufgeklappter Spieler-Verlauf im Match (Schlüssel matchId|playerId)
   const [mhOpen, setMhOpen] = useState<Record<string, boolean>>({});
   // ✅ Elimination: alle aktiven (status=open) Runden bleiben automatisch aufgeklappt.
@@ -9029,6 +9060,15 @@ disabled={
       <div className="text-[12px] mt-1 text-neutral-500 tabular-nums">
         Beste Zeit: {bestTimeInMatch != null ? formatTimeFromMs(bestTimeInMatch) : "—"}
       </div>
+      {/* ⏱️ Abenteuer-Time-Attack: Limit gut sichtbar */}
+      {advFight?.limits?.[String(m?.id)] ? (
+        <div className="mx-auto mt-2 w-fit max-w-full whitespace-normal rounded-xl border-2 border-emerald-400 bg-emerald-50 px-3 py-1.5 text-sm font-bold text-emerald-900">
+          ⏱️ Time-Attack: Schaffe die Aufgabe in {advMmss(advFight.limits[String(m?.id)])}
+          <div className="text-[11px] font-normal text-emerald-800">
+            Zeit stoppen mit der ⏱️ Stoppuhr unten rechts · keine Punkte nötig · nicht geschafft → im Abenteuer „❌ Nicht geschafft“
+          </div>
+        </div>
+      ) : null}
     </>
   );
 })()}
@@ -10238,6 +10278,7 @@ try {
       </div>
 
 <TimeplayStopwatchFullscreenOverlay
+  limitSec={tpStopwatchTarget ? advFight?.limits?.[String(tpStopwatchTarget.matchId)] ?? null : null}
   open={tpStopwatchOpen}
   onClose={() => setTpStopwatchOpen(false)}
   elapsedMs={tpSwNowElapsedMs()}
@@ -10546,6 +10587,16 @@ if (sessionStorage.getItem("activity_bumped") !== "1") {
   // ✅ Alias: einige ältere UI-Teile referenzieren "data" (Turnier-Objekt).
   const data = joined as any;
   const [archive, setArchive] = useState<Tournament[]>([]);
+  // 🗺️ Archiv: Turniere eines Abenteuers gruppiert (aufgeklappte Gruppen)
+  const [archiveOpen, setArchiveOpen] = useState<Record<string, boolean>>({});
+  const archiveGroups = useMemo(() => {
+    const members: Record<string, any[]> = {};
+    for (const t of archive as any[]) {
+      const gid = t?.adventure_run_id ? String(t.adventure_run_id) : null;
+      if (gid) (members[gid] ||= []).push(t);
+    }
+    return members;
+  }, [archive]);
 
   const hasOpenTournaments = useMemo(
   () =>
@@ -10689,6 +10740,7 @@ if (joined)
       <div className="flex items-center justify-end gap-2">
         {/* 📟 Notschalter ganz links: alle LED-Displays zurück auf Allzeit-Highscore */}
         {isAdmin ? <DisplayResetButton className="mr-auto" /> : null}
+        {isAdmin ? <DisplayWaveButton /> : null}
         <ThemeToggle />
         <div className="inline-flex items-center gap-2 rounded-lg border px-2 py-1 bg-white/60 text-xs text-neutral-600 shadow-sm">
           <span className="flex items-center gap-1 px-1">
@@ -10903,6 +10955,7 @@ if (joined)
 <div className="flex items-center justify-end gap-2">
   {/* 📟 Notschalter ganz links: alle LED-Displays zurück auf Allzeit-Highscore */}
   {isAdmin ? <DisplayResetButton className="mr-auto" /> : null}
+        {isAdmin ? <DisplayWaveButton /> : null}
   <ThemeToggle />
   <div className="inline-flex items-center gap-2 rounded-lg border px-2 py-1 bg-white/60 text-xs text-neutral-600 shadow-sm">
     <span className="flex items-center gap-1 px-1">
@@ -11184,11 +11237,28 @@ if (joined)
                   <div className="sm:col-[span_2_/_span_2]">Status</div>
                   <div className="sm:col-[span_2_/_span_2]">Erstellt</div>
                 </div>
-                {archive.map((t) => (
+                {archive.map((t) => {
+                  // 🗺️ Abenteuer: alle Turniere eines Abenteuers als eine Zeile (aufklappbar)
+                  const gid = (t as any).adventure_run_id ? String((t as any).adventure_run_id) : null;
+                  const gMembers = gid ? archiveGroups[gid] ?? [] : [];
+                  const gFirst = !!gid && gMembers[0]?.id === t.id;
+                  const gOpen = gid ? !!archiveOpen[gid] : true;
+                  const gHeader =
+                    gid && gFirst ? (
+                      <AdventureArchiveGroup
+                        members={gMembers}
+                        open={gOpen}
+                        onToggle={() => setArchiveOpen((prev) => ({ ...prev, [gid]: !prev[gid] }))}
+                        onOpen={(c) => joinTournament(c)}
+                      />
+                    ) : null;
+                  if (gid && !gOpen) return gHeader ? <Fragment key={t.id}>{gHeader}</Fragment> : null;
+                  return (
+                  <Fragment key={t.id}>
+                  {gHeader}
                   <div
-                    key={t.id}
                     onClick={() => joinTournament(t.code)}
-                    className="group cursor-pointer border-b px-1.5 py-2 last:border-b-0"
+                    className={"group cursor-pointer border-b px-1.5 py-2 last:border-b-0" + (gid ? " pl-6" : "")}
                   >
                     {/* Turnierzeile (Name … Datum) mit dezentem Hintergrund */}
                     <div
@@ -11351,7 +11421,9 @@ if (joined)
                       </div>
                     ) : null}
                   </div>
-                ))}
+                  </Fragment>
+                  );
+                })}
 
                 {archive.length === 0 && (
                   <div className="px-4 py-4 text-sm text-neutral-500">

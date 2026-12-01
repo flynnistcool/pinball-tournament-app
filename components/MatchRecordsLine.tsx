@@ -234,7 +234,13 @@ function PersonalBestLineInner({
       {avg && avg.n > 0 ? (
         <span
           className="cursor-help"
-          title={`Durchschnittsscore aus ${avg.n} ${avg.n === 1 ? "Spiel" : "Spielen"} an diesem Flipper (${levelText(loaded.avgLevel)}, beendete Turniere hier, ohne heute)${(avg as { converted?: boolean }).converted ? " – ⏱️ andere Spielzeiten auf die Zeit dieses Turniers umgerechnet" : ""}`}
+          title={`Durchschnittsscore aus ${avg.n} ${avg.n === 1 ? "Spiel" : "Spielen"} an diesem Flipper (${levelText(loaded.avgLevel)}, beendete Turniere hier, ohne heute)${
+            (avg as { converted?: boolean }).converted
+              ? ` – ⏱️ andere Spielzeiten auf die Zeit dieses Turniers umgerechnet${
+                  (avg as { rawAvg?: number }).rawAvg != null ? ` · ohne Umrechnung: Ø ${fmt((avg as { rawAvg?: number }).rawAvg as number)}` : ""
+                }`
+              : ""
+          }`}
         >
           · Ø <span className="font-semibold text-neutral-700">{fmt(avg.avg)}</span>
         </span>

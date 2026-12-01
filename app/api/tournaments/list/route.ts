@@ -12,7 +12,7 @@ export async function GET() {
 
     const { data, error } = await sb
       .from("tournaments")
-      .select("id, code, name, created_at, category, format, match_size, location_id, status, extraball")
+      .select("id, code, name, created_at, category, format, match_size, location_id, status, extraball, adventure_run_id")
       .order("created_at", { ascending: false })
       .limit(100);
 

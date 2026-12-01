@@ -20,6 +20,7 @@
 //   2) nur falls noch nie eines gemerkt wurde: das neueste nicht beendete Turnier (an dieser Location).
 // Logik der Anzeige: lib/flipperDisplay.ts
 
+import { FX_KEY, ORDER_KEY, fxForDevice, type DisplayFxState } from "@/lib/displayFx";
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { fetchAllIn } from "@/lib/supabaseChunks";
@@ -101,7 +102,30 @@ async function machineIcons(sb: Sb, locationId: string): Promise<Record<string, 
   return icons;
 }
 
+// 🌊 Effekte über alle Displays (lib/displayFx.ts): jede Antwort bekommt die Server-Uhrzeit (now) und – falls gerade
+// ein Effekt geplant ist – den Startzeitpunkt für DIESES Display (fx). Alte Displays ignorieren die Felder einfach.
 export async function GET(req: Request) {
+  const res = await displayGet(req);
+  try {
+    const url = new URL(req.url);
+    const flipper = String(url.searchParams.get("flipper") ?? "").trim();
+    const locationName = String(url.searchParams.get("location") ?? "").trim();
+    if (!flipper || !locationName || res.status !== 200) return res;
+    const body = await res.json();
+    const sb = supabaseAdmin();
+    const { data } = await sb.from("app_settings").select("key, value").in("key", [FX_KEY(locationName), ORDER_KEY(locationName)]);
+    const rows = (data ?? []) as { key: string; value: unknown }[];
+    const fxState = (rows.find((r) => r.key === FX_KEY(locationName))?.value as DisplayFxState | undefined) ?? null;
+    const order = rows.find((r) => r.key === ORDER_KEY(locationName))?.value;
+    const now = Date.now();
+    const fx = fxForDevice(fxState, Array.isArray(order) ? (order as string[]) : [], flipper, now);
+    return NextResponse.json({ ...body, now, fx }, { headers: NO_STORE });
+  } catch {
+    return res;
+  }
+}
+
+async function displayGet(req: Request) {
   try {
     const url = new URL(req.url);
     const flipper = String(url.searchParams.get("flipper") ?? "").trim();

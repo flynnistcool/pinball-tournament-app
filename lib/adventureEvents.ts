@@ -227,12 +227,18 @@ function seedRnd(seed: string): () => number {
 }
 
 /** 3 Aufträge (fester Zufall je Tag + Ort) */
-export function questOffers(day: string, placeId: string): AdvQuest[] {
+/** availableTags = Tags der Flipper an der Location (Nutzer 2026-12-01: nur machbare Aufträge); undefined = alle */
+export function questOffers(day: string, placeId: string, availableTags?: string[]): AdvQuest[] {
   const rnd = seedRnd(`${day}|${placeId}`);
-  const t = QUEST_TAGS[Math.floor(rnd() * QUEST_TAGS.length)];
+  const pool = availableTags ? QUEST_TAGS.filter((x) => availableTags.includes(x.tag)) : QUEST_TAGS;
+  const pickT = rnd();
+  const t = pool.length ? pool[Math.floor(pickT * pool.length)] : null;
   const rtp = rnd() < 0.5;
   const list: AdvQuest[] = [
-    { id: `${day}-tag-${t.tag}`, kind: "winTag", tag: t.tag, need: 3, have: 0, text: `Besiege 3 Gegner an Flippern mit ${t.label}`, rewardGold: 60, rewardXp: 25, done: false },
+    t
+      ? { id: `${day}-tag-${t.tag}`, kind: "winTag", tag: t.tag, need: 3, have: 0, text: `Besiege 3 Gegner an Flippern mit ${t.label}`, rewardGold: 60, rewardXp: 25, done: false }
+      : // kein passender Flipper an der Location → stattdessen "3 Kämpfe gewinnen"
+        { id: `${day}-any3`, kind: "winAny", need: 3, have: 0, text: "Gewinne 3 Kämpfe", rewardGold: 45, rewardXp: 20, done: false },
     rtp
       ? { id: `${day}-rtp`, kind: "winStyle", style: "rotation", need: 2, have: 0, text: "Gewinne 2 Kämpfe im 🔄 Round the Pinball", rewardGold: 40, rewardXp: 30, done: false }
       : { id: `${day}-ta`, kind: "winStyle", style: "timeplay", need: 1, have: 0, text: "Schaffe einen ⏱️ Time-Attack", rewardGold: 45, rewardXp: 30, done: false },
