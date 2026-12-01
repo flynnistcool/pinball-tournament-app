@@ -241,7 +241,20 @@ export default function AdventureRooms({
             </button>
           ) : null}
           {!isHere && !link && selRoom ? <div className="text-xs text-neutral-500">Von hier führt keine Tür dorthin.</div> : null}
-          {atEntry && isHere ? (
+          {/* 🌀 Zauberpfad: überall umkehren – der Pfad löst sich auf */}
+          {place.magic && isHere && !world.cleared.includes(place.id) ? (
+            <button
+              type="button"
+              disabled={off}
+              onClick={() => {
+                if (confirm("🌀 Umkehren? Der Zauberpfad löst sich auf – beim nächsten Betreten sieht er anders aus. Gold und Erfahrung von unterwegs behältst du."))
+                  onAction("leaveRooms");
+              }}
+              className="rounded-xl bg-violet-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-40"
+            >
+              🌀 Umkehren (Pfad löst sich auf)
+            </button>
+          ) : atEntry && isHere ? (
             place.noRetreat && !world.cleared.includes(place.id) ? (
               <button
                 type="button"

@@ -6,7 +6,7 @@
 import type { supabaseAdmin } from "@/lib/supabaseServer";
 import { sha256, randomCode } from "@/lib/crypto";
 import { extraballForced } from "@/lib/botRules";
-import { KUGELTAL, advStyleDef, normalizeMap, parseState, type AdvMapData, type AdvState, type AdvStyle, syncLevelHearts } from "@/lib/adventure";
+import { KUGELTAL, advStyleDef, normalizeMap, parseState, type AdvMapData, type AdvState, type AdvStyle, syncLevelHearts, effectiveMap } from "@/lib/adventure";
 import { copyAdventureFeed } from "@/lib/adventureFeed";
 
 type Sb = ReturnType<typeof supabaseAdmin>;
@@ -118,13 +118,15 @@ export async function loadRunById(sb: Sb, runId: string): Promise<{ run: AdvRun 
     .eq("adventure_run_id", row.id)
     .order("created_at");
   if (tErr) return { run: null, error: tErr.message, status: 500 };
+  // 🌀 Zauberpfade: gewürfelte Räume aus dem Spielstand in die Karte (alle Raum-Funktionen arbeiten dann wie bei Ortskarten)
+  const st0 = parseState(row.state, m.map.data);
   return {
     run: {
       id: String(row.id),
       status: row.status,
       locationId: row.location_id,
       updatedAt: row.updated_at,
-      map: m.map,
+      map: { ...m.map, data: effectiveMap(m.map.data, st0.world) },
       // ❤️ Stufen-Herzen (+1 je 5 Stufen) beim Laden einrechnen – auch für alte Spielstände
       state: {
         ...syncLevelHearts(

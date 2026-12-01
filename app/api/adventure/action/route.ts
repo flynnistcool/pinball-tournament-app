@@ -30,6 +30,7 @@
 //                                                       Erfahrung wieder abgezogen – als ob es nie passiert wäre)
 // Spiellogik: lib/adventure.ts
 
+import { withDisplayNews } from "@/lib/adventureDisplay";
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import {
@@ -262,6 +263,18 @@ export async function POST(req: Request) {
       message = `⏪ ${u.text}`;
     } else {
       return fail("Unbekannte Aktion", 400);
+    }
+
+    // 📟 Display-Meldung (Sieg/Niederlage/Stufe/Game Over/Kapitel) – nicht beim ⏪ Zurück
+    if (action !== "undo") {
+      const xpB = Number(run.hero.xp ?? 0);
+      next = withDisplayNews(run.state, next, {
+        mapName: run.map.name,
+        savedPlaceName: placeById(map, next.world.place)?.name ?? null,
+        xpBefore: xpB,
+        xpAfter: Math.max(0, xpB + (Number(next.xpGained ?? 0) - Number(run.state.xpGained ?? 0))),
+        leaderName: run.hero.name,
+      });
     }
 
     const err = await saveRun(sb, run.id, next);

@@ -184,6 +184,25 @@ export type AdvPlace = {
   board: boolean;
   /** 🎲 Zufallsort: Gegner werden bei jedem Besuch neu ausgewürfelt (enemies wird dann nicht benutzt) */
   random: AdvRandomSpec | null;
+  /** 🌀 Zauberpfad: Räume werden bei jedem Betreten neu gewürfelt; erst mit dem Pfad-Wächter wird er fest (null = normaler Ort) */
+  magic?: AdvMagicPath | null;
+};
+
+/**
+ * 🌀 Zauberpfad (Nutzer 2026-12-01): hinter dem Ort liegen 2–4 Räume + Pfad-Wächter, bei jedem Betreten neu gewürfelt.
+ * Umkehren oder Game Over → der Pfad löst sich auf (nächstes Mal anders). Wächter besiegt → "Zauber gebrochen",
+ * der Pfad bleibt für immer so (world.magicRooms) + Belohnung des Orts. Im Pfad kein Speichern (Speicherpunkt = der Ort davor).
+ */
+export type AdvMagicPath = {
+  roomsMin: number;
+  roomsMax: number;
+  eloMin: number;
+  eloMax: number;
+  kinds: AdvBotKind[];
+  /** höchstens so viel Gold je Schatzraum */
+  treasureGold: number;
+  /** 👑 Pfad-Wächter am Ende */
+  guardian: AdvEnemy;
 };
 
 // 🏰 Ortskarten (Schritt 11): Räume auf einem kleinen Raster (x 0..4, y 0..2), Wege dazwischen, Türen mit Schlüssel
@@ -392,6 +411,8 @@ export type AdvWorld = {
   generated: Record<string, AdvEnemy[]>;
   /** 🏰 Fortschritt je Ortskarte + in welcher man gerade ist */
   rooms: Record<string, AdvRoomProgress>;
+  /** 🌀 gewürfelte Räume der Zauberpfade (je Ort) – nach dem Umkehren weg, nach dem Sieg für immer */
+  magicRooms?: Record<string, AdvRooms>;
   insideAt: string | null;
   /** 🎸 geschaffte Herausforderungen (einmalig) + je Ort: bei welchem Besuch zuletzt gespielt */
   challengesDone: string[];
@@ -512,6 +533,16 @@ export type AdvCalc = {
 
 export type AdvLogEntry = { at: string; icon: string; text: string };
 
+/** 📟 Display-Meldung nach einem Kampf: an welchen Flippern, was passiert ist */
+export type AdvDisplayNews = {
+  at: string;
+  kind: "win" | "loss" | "levelup" | "gameover" | "chapter";
+  /** Flipper, an denen gekämpft wurde (leer = an allen Displays des Abenteuers) */
+  machines: string[];
+  lines: [string, string, string];
+  boss?: boolean;
+};
+
 export type AdvState = {
   v: 1;
   world: AdvWorld;
@@ -543,6 +574,8 @@ export type AdvState = {
   heroSkills?: string[];
   /** 👥 alle Helden der Gruppe (Anführer zuerst) – zum Finden des Abenteuers je Held */
   partyHeroIds?: string[];
+  /** 📟 kurze Meldungen fürs LED-Display (Sieg/Niederlage/Stufe) – das Display zeigt sie ~1 Minute groß an */
+  displayNews?: AdvDisplayNews[];
   /** 👥 ⭐ Fähigkeiten je Held (vom Server, nicht gespeichert). heroSkills = alle zusammen (für Gemeinsames: Preise, Gold, Zauber) */
   partySkills?: Record<string, string[]>;
 };
@@ -599,6 +632,7 @@ function cloneWorld(w: AdvWorld): AdvWorld {
     quest: w.quest ? { ...w.quest } : null,
     questsTaken: [...(w.questsTaken ?? [])],
     party: (w.party ?? []).map((m) => ({ ...m })),
+    magicRooms: { ...(w.magicRooms ?? {}) },
     rooms: Object.fromEntries(
       Object.entries(w.rooms ?? {}).map(([k, v]) => [k, { ...v, visited: [...v.visited], done: [...v.done], keys: [...v.keys], defeated: { ...v.defeated } }])
     ),
@@ -700,6 +734,7 @@ export function parseState(raw: unknown, map: AdvMapData): AdvState {
     travel: w?.travel && w.travel.event ? w.travel : null,
     generated: w?.generated && typeof w.generated === "object" ? { ...w.generated } : {},
     rooms: w?.rooms && typeof w.rooms === "object" ? { ...w.rooms } : {},
+    magicRooms: w?.magicRooms && typeof w.magicRooms === "object" ? { ...w.magicRooms } : {},
     insideAt: typeof w?.insideAt === "string" ? w.insideAt : null,
     challengesDone: Array.isArray(w?.challengesDone) ? w!.challengesDone.map(String) : [],
     challengeVisit: w?.challengeVisit && typeof w.challengeVisit === "object" ? { ...w.challengeVisit } : {},
@@ -738,6 +773,7 @@ export function parseState(raw: unknown, map: AdvMapData): AdvState {
     difficulty: s.difficulty === "easy" || s.difficulty === "hard" ? s.difficulty : "normal",
     heroSkills: Array.isArray(s.heroSkills) ? s.heroSkills.map(String) : [],
     partyHeroIds: Array.isArray(s.partyHeroIds) ? s.partyHeroIds.map(String) : undefined,
+    displayNews: Array.isArray(s.displayNews) ? (s.displayNews as AdvDisplayNews[]).slice(-4) : [],
   };
 }
 
@@ -2270,14 +2306,136 @@ function enterRoomsWorld(place: AdvPlace, world: AdvWorld) {
 }
 
 /** 🏰 wieder hineingehen (Held steht am Ort, war schon mal drin oder kommt neu) */
-export function enterRooms(map: AdvMapData, st: AdvState, now = new Date()): AdvResult {
-  const place = placeById(map, st.world.place);
-  if (!place?.rooms) return { ok: false, error: "Hier gibt es keine Ortskarte." };
-  if (st.world.cleared.includes(place.id)) return { ok: false, error: "Hier ist schon alles geschafft." };
+export function enterRooms(map: AdvMapData, st: AdvState, now = new Date(), rnd: () => number = Math.random): AdvResult {
+  const place0 = placeById(map, st.world.place);
+  if (!place0?.rooms && !place0?.magic) return { ok: false, error: "Hier gibt es keine Ortskarte." };
+  if (st.world.cleared.includes(place0.id)) return { ok: false, error: "Hier ist schon alles geschafft." };
   if (st.world.insideAt) return { ok: false, error: "Du bist schon drin." };
   const world = cloneWorld(st.world);
+  // 🌀 Zauberpfad: noch nicht gewürfelt → jetzt (jedes Betreten nach dem Umkehren ist neu)
+  let place = place0;
+  let fresh = false;
+  if (place0.magic && !world.magicRooms?.[place0.id]) {
+    world.magicRooms = { ...(world.magicRooms ?? {}), [place0.id]: generateMagicRooms(place0.magic, rnd) };
+    delete world.rooms[place0.id];
+    fresh = true;
+  }
+  if (place0.magic) place = { ...place0, rooms: world.magicRooms?.[place0.id] ?? null };
   enterRoomsWorld(place, world);
-  return { ok: true, state: withLog({ ...st, world }, "🏰", `Du betrittst ${place.name}.`, now) };
+  return {
+    ok: true,
+    state: withLog(
+      { ...st, world },
+      place0.magic ? "🌀" : "🏰",
+      place0.magic ? (fresh ? `Der Zauberpfad formt sich neu … ${place.rooms?.list.length ?? 0} Räume liegen vor dir.` : `Du betrittst den Zauberpfad.`) : `Du betrittst ${place.name}.`,
+      now
+    ),
+  };
+}
+
+/** 🌀 Karte mit den gewürfelten Räumen der Zauberpfade (Server beim Laden, Browser beim Anzeigen) */
+export function effectiveMap(map: AdvMapData, world: AdvWorld): AdvMapData {
+  if (!map.places.some((p) => p.magic)) return map;
+  return { ...map, places: map.places.map((p) => (p.magic ? { ...p, rooms: world.magicRooms?.[p.id] ?? null } : p)) };
+}
+
+const MAGIC_NAMES: Record<string, string[]> = {
+  fight: ["Verdrehter Hain", "Spiegelhalle", "Schattengang", "Dornenkreis", "Flüsternde Lichtung", "Irrgarten"],
+  treasure: ["Kristallgrotte", "Funkelnische", "Vergessene Truhe", "Sternenquelle"],
+  trap: ["Nebelbrücke", "Trugboden", "Wirbelsog", "Dornenfalle"],
+  empty: ["Stiller Pfad", "Lila Nebel", "Echo-Gang", "Mondlicht"],
+};
+const MAGIC_ICON: Record<string, string> = { fight: "⚔️", treasure: "💎", trap: "🌀", empty: "🌫️" };
+
+/** 🌀 Zauberpfad würfeln: Eingang links, Pfad-Wächter rechts, dazwischen 2–4 Räume (mind. 1 Kampf), manchmal eine Abzweigung */
+export function generateMagicRooms(m: AdvMagicPath, rnd: () => number = Math.random): AdvRooms {
+  const pick = <T,>(a: T[]): T => a[Math.floor(rnd() * a.length)];
+  const lo = Math.max(1, Math.min(m.roomsMin, m.roomsMax));
+  const hi = Math.max(lo, Math.max(m.roomsMin, m.roomsMax));
+  const n = Math.min(6, lo + Math.floor(rnd() * (hi - lo + 1)));
+  const used = new Set<string>();
+  const cell = (col: number) => {
+    const rows = [0, 1, 2].filter((r) => !used.has(`${col}|${r}`));
+    const r = rows.length ? pick(rows) : 1;
+    used.add(`${col}|${r}`);
+    return { x: col, y: r };
+  };
+  const list: AdvRoom[] = [];
+  const room = (id: string, type: AdvRoomType, x: number, y: number, extra: Partial<AdvRoom> = {}): AdvRoom => ({
+    id,
+    name: "",
+    icon: "",
+    x,
+    y,
+    type,
+    text: "",
+    enemies: [],
+    together: false,
+    treasureGold: 0,
+    treasureItem: null,
+    givesKey: null,
+    trapHeart: false,
+    trapGold: 0,
+    ...extra,
+  });
+  const e0 = cell(0);
+  list.push(room("m0", "entry", e0.x, e0.y, { name: "Pforte des Zaubers", icon: "🌀", text: "Lila Nebel wabert. Hinter dir schließt sich der Weg – nur wer umkehrt, kommt raus." }));
+  // Typen: mind. ein Kampf
+  const types: AdvRoomType[] = [];
+  for (let i = 0; i < n; i++) {
+    const r = rnd();
+    types.push(r < 0.5 ? "fight" : r < 0.7 ? "treasure" : r < 0.85 ? "trap" : "empty");
+  }
+  if (!types.includes("fight")) types[Math.floor(rnd() * n)] = "fight";
+  // Spalten 1..3 der Reihe nach verteilen
+  const cols = types.map((_, i) => 1 + Math.min(2, Math.floor((i * 3) / n)));
+  types.forEach((t, i) => {
+    const c = cell(cols[i]);
+    const id = `m${i + 1}`;
+    const base = { name: pick(MAGIC_NAMES[t] ?? MAGIC_NAMES.empty), icon: MAGIC_ICON[t] ?? "🌫️" };
+    if (t === "fight") {
+      const two = rnd() < 0.25;
+      list.push(
+        room(id, "fight", c.x, c.y, {
+          ...base,
+          text: two ? "Zwei Gestalten treten aus dem Nebel." : "Etwas versperrt dir den Weg.",
+          enemies: generateEnemies({ count: two ? 2 : 1, eloMin: m.eloMin, eloMax: m.eloMax, kinds: m.kinds }, rnd),
+          together: two,
+        })
+      );
+    } else if (t === "treasure") {
+      const g = Math.max(5, Math.round((10 + rnd() * Math.max(0, m.treasureGold - 10)) / 5) * 5);
+      list.push(room(id, "treasure", c.x, c.y, { ...base, text: "Etwas funkelt im Nebel.", treasureGold: g }));
+    } else if (t === "trap") {
+      const heart = rnd() < 0.5;
+      list.push(room(id, "trap", c.x, c.y, { ...base, text: "Der Boden schwankt!", trapHeart: heart, trapGold: heart ? 0 : 10 + Math.round(rnd() * 20) }));
+    } else {
+      list.push(room(id, "empty", c.x, c.y, { ...base, text: "Nur Nebel und das Echo deiner Schritte." }));
+    }
+  });
+  const w = cell(4);
+  list.push(
+    room("mw", "boss", w.x, w.y, {
+      name: "Herz des Zaubers",
+      icon: "👑",
+      text: `${m.guardian.name} bewacht den Zauber. Besiege ihn, und der Pfad bleibt für immer.`,
+      enemies: [{ ...m.guardian }],
+    })
+  );
+  // Wege: Kette Eingang → Räume → Wächter, manchmal eine Abzweigung (Nebenraum statt Kette)
+  const links: AdvRoomLink[] = [];
+  const ids = list.map((r) => r.id);
+  for (let i = 0; i < ids.length - 1; i++) links.push({ from: ids[i], to: ids[i + 1], lockedBy: null });
+  if (n >= 3 && rnd() < 0.5) {
+    // ein Schatz-/leerer Raum wird zur Sackgasse: sein Weg zum Nächsten fällt weg, der Vorgänger führt direkt weiter
+    const side = list.findIndex((r, i) => i > 0 && i < list.length - 2 && (r.type === "treasure" || r.type === "empty"));
+    if (side > 0) {
+      const out = links.findIndex((l) => l.from === ids[side] && l.to === ids[side + 1]);
+      if (out >= 0) links.splice(out, 1);
+      links.push({ from: ids[side - 1], to: ids[side + 1], lockedBy: null });
+    }
+  }
+  return { list, links };
 }
 
 /** 🚪 Ortskarte verlassen – nur vom Eingang aus; ohne Rückzug nur mit 🏃 Fluchttrank */
@@ -2287,8 +2445,18 @@ export function leaveRooms(map: AdvMapData, st: AdvState, flee = false, now = ne
   if (!place?.rooms) return { ok: false, error: "Du bist in keiner Ortskarte." };
   const prog = st.world.rooms[place.id];
   const room = roomById(place, prog?.room);
-  if (room?.type !== "entry" && room?.id !== entryRoom(place)?.id) return { ok: false, error: "Raus geht es nur über den Eingang." };
+  // 🌀 Zauberpfad: Umkehren geht überall – der Pfad löst sich dann auf
+  if (!place.magic && room?.type !== "entry" && room?.id !== entryRoom(place)?.id) return { ok: false, error: "Raus geht es nur über den Eingang." };
   const world = cloneWorld(st.world);
+  if (place.magic && !world.cleared.includes(place.id)) {
+    const mr = { ...(world.magicRooms ?? {}) };
+    delete mr[place.id];
+    world.magicRooms = mr;
+    delete world.rooms[place.id];
+    world.insideAt = null;
+    world.encounter = null;
+    return { ok: true, state: withLog({ ...st, world }, "🌀", `Du kehrst um – der Zauberpfad löst sich im Nebel auf. Beim nächsten Mal sieht er anders aus.`, now) };
+  }
   if (place.noRetreat && !world.cleared.includes(place.id)) {
     if (!flee) return { ok: false, error: "🚪 Kein Rückzug – erst den Boss-Raum schaffen oder mit 🏃 Fluchttrank fliehen." };
     const i = world.potions.indexOf("fluchttrank");
@@ -2458,6 +2626,7 @@ function resolveRoomFight(
         (roomDone && room.type === "boss" ? ` – ${place.name} ist geschafft!` : roomDone ? ` – ${room.name} geschafft.` : ""),
       now
     );
+    if (roomDone && room.type === "boss" && place.magic) next = withLog(next, "✨", `Der Zauber ist gebrochen! Der Pfad von ${place.name} bleibt für immer sichtbar.`, now);
     if (finishedNow) next = withLog({ ...next, bossBeaten: true }, "🎉", `${place.name} bezwungen – der Endboss ist besiegt!`, now);
     return { ok: true, state: next, xp, finishedNow };
   }
@@ -2489,6 +2658,32 @@ function resolveRoomFight(
 }
 
 /** Ortskarte aus der Admin-Eingabe prüfen */
+function normalizeMagic(raw: unknown): AdvMagicPath | null {
+  if (!raw || typeof raw !== "object") return null;
+  const m = raw as Partial<AdvMagicPath> & { guardian?: Partial<AdvEnemy> };
+  const g: Partial<AdvEnemy> = m.guardian ?? {};
+  const lo = Math.round(num(m.roomsMin, 2, 1, 6));
+  return {
+    roomsMin: lo,
+    roomsMax: Math.max(lo, Math.round(num(m.roomsMax, 4, 1, 6))),
+    eloMin: Math.round(num(m.eloMin, 1500, 800, 3000)),
+    eloMax: Math.round(num(m.eloMax, 1800, 800, 3000)),
+    kinds: (Array.isArray(m.kinds) ? m.kinds : []).filter((k): k is AdvBotKind => ADV_BOT_KINDS.some((x) => x.kind === k)),
+    treasureGold: Math.round(num(m.treasureGold, 40, 0, 1000)),
+    guardian: {
+      name: str(g.name, "Pfad-Wächter").slice(0, 40) || "Pfad-Wächter",
+      icon: str(g.icon, "🧙") || "🧙",
+      kind: ADV_BOT_KINDS.some((k) => k.kind === g.kind) ? (g.kind as AdvBotKind) : "champion",
+      elo: Math.round(num(g.elo, 2000, 800, 3000)),
+      spell: spellDef(g.spell ?? null) ? (g.spell as AdvSpellKey) : null,
+      spellChance: Math.round(num(g.spellChance, 0, 0, 100)),
+      lootChance: g.lootChance == null || (g.lootChance as unknown) === "" ? null : Math.round(num(g.lootChance, 0, 0, 100)),
+      element: elementDef(g.element ?? null) ? (g.element as AdvElement) : null,
+      bossPct: Math.round(num(g.bossPct, 15, 0, 200)),
+    },
+  };
+}
+
 function normalizeRooms(raw: unknown): AdvRooms | null {
   const r = raw as Partial<AdvRooms> | null;
   if (!r || !Array.isArray(r.list) || !r.list.length) return null;
@@ -2821,6 +3016,7 @@ export function normalizeMap(raw: unknown): { ok: true; data: AdvMapData } | { o
       rooms: normalizeRooms(p.rooms),
       challenge: normalizeChallenge(p.challenge),
       board: p.board === true,
+      magic: normalizeMagic((p as { magic?: unknown }).magic),
       random:
         p.random && typeof p.random === "object"
           ? {
@@ -3004,12 +3200,21 @@ export const KUGELTAL: { name: string; chapter: number; data: AdvMapData } = {
           { name: "Sumpfhexe", icon: "🧙", kind: "character", elo: 1900, spell: "weaken", spellChance: 40, element: "nature" },
         ],
         text: "Lichter tanzen über dem Wasser. Wer ihnen folgt, verliert den Weg – und die Kraft seiner Tränke." }),
+      // 🌀 Zauberpfad (Nutzer 2026-12-01): Lager mit Speicherpunkt, dahinter der gewürfelte Pfad; Zwergenmine erst nach 3 Siegen
+      P({ id: "zauberlager", x: 295, y: 95, icon: "🔮", name: "Lager am Zauberpfad", type: "save", save: true, healHearts: 1, healCost: 15,
+        rewardGold: 120, rewardXp: 80, rewardItem: "glutklinge",
+        magic: {
+          roomsMin: 2, roomsMax: 4, eloMin: 1600, eloMax: 1900, kinds: ["fixed", "gambler", "character", "pro"], treasureGold: 40,
+          guardian: { name: "Nebelhüter", icon: "🧙", kind: "champion", elo: 2100, spell: "weaken", spellChance: 40, lootChance: null, element: null, bossPct: 15 },
+        },
+        text: "Ein Feuer brennt in lila Flammen. Dahinter wabert der Zauberpfad – jedes Mal ein anderer Weg. Wer den Nebelhüter besiegt, bricht den Zauber." }),
       P({ id: "kapelle", x: 655, y: 62, icon: "🕯️", name: "Versunkene Kapelle", type: "boss", rewardGold: 80, rewardXp: 60, rewardItem: "sternenklinge", noRetreat: true,
         wishTags: ["horror", "klassiker"],
         enemies: [{ name: "Moorwächter", icon: "🧟", kind: "champion", elo: 2300, spell: "drain", spellChance: 50, element: "undead", bossPct: 20 }],
         text: "Halb im Moor versunken. Was hier bewacht wird, erfährt nur, wer den Wächter besiegt." }),
     ],
     paths: [
+      { from: "mine", to: "zauberlager", danger: "normal" },
       { from: "mine", to: "moorrand", danger: "danger" },
       { from: "moorrand", to: "irrlicht", danger: "danger" },
       { from: "irrlicht", to: "kapelle", danger: "danger" },

@@ -29,6 +29,7 @@ import {
 import { PLAY_MINUTE_OPTIONS } from "@/lib/playMinutes";
 import AdventureRoomsEditor from "@/components/AdventureRoomsEditor";
 import AdventurePricesEditor from "@/components/AdventurePricesEditor";
+import AdventureMagicEditor, { DEFAULT_MAGIC } from "@/components/AdventureMagicEditor";
 import { ADV_GEAR, ADV_SPELLS, ELEMENTS, HERO_SPELLS, RARITY_ICON, type AdvElement, type AdvShopSize, type AdvSpellKey } from "@/lib/adventureItems";
 import { MACHINE_TAGS } from "@/lib/machineTags";
 
@@ -953,8 +954,26 @@ export default function AdventureMapsAdmin() {
                 </label>
               </div>
 
-              {/* 🏰 Ortskarte */}
+              {/* 🌀 Zauberpfad (Räume werden beim Betreten gewürfelt) */}
               <div className="space-y-1">
+                <label className="flex items-center gap-1 text-sm font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={!!place.magic}
+                    onChange={(e) =>
+                      updPlace((p) => {
+                        p.magic = e.target.checked ? JSON.parse(JSON.stringify(DEFAULT_MAGIC)) : null;
+                        if (e.target.checked) p.rooms = null; // Zauberpfad statt fester Ortskarte
+                      })
+                    }
+                  />
+                  🌀 Zauberpfad (Räume bei jedem Betreten neu gewürfelt, Pfad-Wächter am Ende)
+                </label>
+                {place.magic ? <AdventureMagicEditor magic={place.magic} onChange={(m) => updPlace((p) => void (p.magic = m))} /> : null}
+              </div>
+
+              {/* 🏰 Ortskarte */}
+              <div className={"space-y-1" + (place.magic ? " hidden" : "")}>
                 <label className="flex items-center gap-1 text-sm font-semibold">
                   <input
                     type="checkbox"

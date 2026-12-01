@@ -50,6 +50,7 @@ import {
   xpForLevel,
   type AdvMapData,
   type AdvState,
+  effectiveMap
 } from "@/lib/adventure";
 import { arcadeDuelWon } from "@/lib/arcade";
 import { adventureUndoOn } from "@/lib/notifications";
@@ -298,8 +299,8 @@ export default function AdventurePanel({
   if (err) return <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">🗺️ {err}</div>;
   if (!run) return <div className="rounded-2xl border bg-white p-3 text-sm text-neutral-500">🗺️ Lade Abenteuer …</div>;
 
-  const map = run.map.data;
   const st = run.state;
+  const map = effectiveMap(run.map.data, st.world); // 🌀 Zauberpfade: gewürfelte Räume
   const w = st.world;
   const here = placeById(map, w.place);
   const selId = selected && visibility(map, w, selected) !== "hidden" ? selected : w.place;
@@ -774,7 +775,19 @@ export default function AdventurePanel({
               {sel.text ? <div className="text-sm text-neutral-600">{sel.text}</div> : null}
               {!gate.ok ? <div className="text-sm font-semibold text-amber-700">{gate.reason}</div> : null}
               {sel.save ? <div className="text-xs text-blue-700">💾 Speicherpunkt</div> : null}
-              {sel.rooms ? (
+              {sel.magic ? (
+                <div className="rounded-lg border border-violet-300 bg-violet-50 px-2 py-1 text-xs text-violet-900">
+                  {w.cleared.includes(sel.id) ? (
+                    <b>✨ Zauber gebrochen – der Pfad bleibt für immer.</b>
+                  ) : (
+                    <>
+                      <b>🌀 Zauberpfad:</b> {sel.magic.roomsMin}–{sel.magic.roomsMax} Räume, bei jedem Betreten anders. Wer umkehrt oder 💀 Game Over hat,
+                      findet ihn beim nächsten Mal neu vor. Am Ende wartet {sel.magic.guardian.icon} <b>{sel.magic.guardian.name}</b>. Im Pfad kann man
+                      nicht speichern.
+                    </>
+                  )}
+                </div>
+              ) : sel.rooms ? (
                 <div className="text-xs font-semibold text-stone-700">
                   🏰 Ortskarte mit {sel.rooms.list.length} Räumen{w.cleared.includes(sel.id) ? " – ✅ geschafft" : ""}
                 </div>
@@ -894,14 +907,16 @@ export default function AdventurePanel({
                     bereit: {[...w.castPrep.map((k) => `📜 ${heroSpellDef(k)?.name ?? k}`), ...w.prep.map((k) => `🧪 ${potionDef(k)?.name ?? k}`)].join(", ")}
                   </span>
                 ) : null}
-                {isHere && sel.rooms && !w.cleared.includes(sel.id) && !w.insideAt && !fight ? (
+                {isHere && (sel.rooms || sel.magic) && !w.cleared.includes(sel.id) && !w.insideAt && !fight ? (
                   <button
                     type="button"
                     disabled={off}
                     onClick={() => act("enterRooms")}
-                    className="rounded-xl bg-stone-700 px-3 py-2 text-sm font-bold text-white shadow disabled:opacity-40"
+                    className={
+                      "rounded-xl px-3 py-2 text-sm font-bold text-white shadow disabled:opacity-40 " + (sel.magic ? "bg-violet-700 hover:bg-violet-800" : "bg-stone-700")
+                    }
                   >
-                    🏰 Ortskarte betreten
+                    {sel.magic ? (sel.rooms ? "🌀 Weiter auf dem Zauberpfad" : "🌀 Zauberpfad betreten") : "🏰 Ortskarte betreten"}
                   </button>
                 ) : null}
                 {isHere && !fight && !w.travel && !w.insideAt && hasPortal(map, sel.id) && placeById(map, map.start) ? (

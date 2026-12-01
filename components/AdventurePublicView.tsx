@@ -8,13 +8,13 @@ import { useEffect, useState } from "react";
 import AdventureMapView, { HERO_FIGURES } from "@/components/AdventureMapView";
 import AdventureCalc from "@/components/AdventureCalc";
 import AdventureHeroCard from "@/components/AdventureHeroCard";
-import { heroTitle, levelForXp, lowHeartHeroes, MAX_LEVEL, nearestHealPlace, xpForLevel, type AdvCalc, type AdvFight, type AdvMapData, type AdvWorld } from "@/lib/adventure";
+import { heroTitle, levelForXp, lowHeartHeroes, MAX_LEVEL, nearestHealPlace, xpForLevel, type AdvCalc, type AdvFight, type AdvMapData, type AdvWorld, effectiveMap } from "@/lib/adventure";
 
 /** ⚠️ nur noch 1 Herz – Hinweis (TV/Handy) */
 function LowHeart({ d, dark }: { d: PubData; dark?: boolean }) {
   const low = lowHeartHeroes(d.state.world, d.hero.name);
   if (!low.length || d.state.finished) return null;
-  const heal = nearestHealPlace(d.map.data, d.state.world);
+  const heal = nearestHealPlace(effectiveMap(d.map.data, d.state.world), d.state.world);
   return (
     <div className={"rounded-2xl px-4 py-2 " + (dark ? "bg-red-500/20 text-red-50 ring-1 ring-red-300/40 text-xl" : "border-2 border-red-400 bg-red-50 text-sm text-red-900")}>
       <b>⚠️ {low.join(" & ")}: nur noch 1 ❤️ – vorsichtig!</b> 🧪 Heiltrank
@@ -148,7 +148,7 @@ export function AdventureTv({ code }: { code: string }) {
           {d.state.finished ? <span className="ml-3 text-2xl text-amber-300">🏁 geschafft</span> : d.state.bossBeaten ? <span className="ml-3 text-2xl text-amber-300">🐉 Endboss besiegt</span> : null}
         </div>
         <LowHeart d={d} dark />
-        <AdventureMapView map={d.map.data} world={w} selectedId={null} heroCount={rows.length} />
+        <AdventureMapView map={effectiveMap(d.map.data, d.state.world)} world={w} selectedId={null} heroCount={rows.length} />
         <FightLine d={d} dark />
       </div>
       <div className="space-y-3">
@@ -205,7 +205,7 @@ export function AdventurePhone({ code, meProfileId }: { code: string; meProfileI
       <LowHeart d={d} />
       <FightLine d={d} />
       {d.state.lastCalc && !d.state.fight ? <AdventureCalc calc={d.state.lastCalc} /> : null}
-      <AdventureMapView map={d.map.data} world={w} selectedId={null} heroCount={rows.length} />
+      <AdventureMapView map={effectiveMap(d.map.data, d.state.world)} world={w} selectedId={null} heroCount={rows.length} />
       <details className="rounded-2xl border bg-white">
         <summary className="cursor-pointer px-4 py-2 text-sm font-semibold">🎒 Tasche, Ausrüstung, Zauber</summary>
         <div className="p-2">
