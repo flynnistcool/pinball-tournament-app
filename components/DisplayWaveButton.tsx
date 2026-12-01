@@ -148,7 +148,7 @@ export default function DisplayWaveButton({ className = "" }: { className?: stri
                   onClick={async () => {
                     await post({ order }); // Reihenfolge immer mitspeichern
                     const j = await post({ start: k });
-                    if (j?.ok) setMsg(`⏳ Startet in ${j.startsInSec ?? 15} Sekunden – Augen auf die Displays!`);
+                    if (j?.ok) setMsg(`⏳ Startet in ${j.startsInSec ?? 35} Sekunden – Augen auf die Displays!`);
                   }}
                   className="rounded-xl bg-sky-600 px-3 py-2 text-sm font-bold text-white shadow hover:bg-sky-700 disabled:opacity-40"
                 >
@@ -157,7 +157,7 @@ export default function DisplayWaveButton({ className = "" }: { className?: stri
               ))}
             </div>
             <div className="text-[11px] text-neutral-500">
-              Die Displays brauchen dafür den neuen Gerätecode. Sie holen den Fahrplan bei ihrer nächsten Abfrage ab, deshalb startet der Effekt erst nach ~15 s.
+              Die Displays brauchen dafür den neuen Gerätecode. Sie holen den Fahrplan bei ihrer nächsten Abfrage ab (ohne Turnier nur alle 30 s), deshalb startet der Effekt erst nach ~35 s.
             </div>
             {msg ? <div className="text-sm">{msg}</div> : null}
           </div>

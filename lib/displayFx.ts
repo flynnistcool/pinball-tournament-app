@@ -35,8 +35,8 @@ export type DisplayFxForDevice = {
 export const FX_KEY = (location: string) => `display_fx:${machineKey(location)}`;
 export const ORDER_KEY = (location: string) => `display_order:${machineKey(location)}`;
 
-/** so lange vorher ankündigen, damit alle Displays den Fahrplan rechtzeitig abholen (Abfrage alle ≤ 10 s) */
-export const FX_LEAD_MS = 15_000;
+/** so lange vorher ankündigen, damit alle Displays den Fahrplan rechtzeitig abholen (Ruhe-Anzeige fragt nur alle 30 s) */
+export const FX_LEAD_MS = 35_000;
 
 /** Startzeitpunkt(e) für ein Display; null = nicht dabei / schon vorbei */
 export function fxForDevice(fx: DisplayFxState | null, order: string[], flipper: string, now: number): DisplayFxForDevice | null {
@@ -58,9 +58,9 @@ export function newFx(kind: DisplayFxKind, now: number): DisplayFxState {
     id: `${now.toString(36)}`,
     kind,
     startAt: now + FX_LEAD_MS,
-    stepMs: 400,
-    durMs: 900,
+    stepMs: 500, // Abstand je Platz (Nutzer 2026-12-01: ruhiger)
+    durMs: 1500, // so lange leuchtet jedes Display (Nutzer 2026-12-01: 0,9 s war zu kurz)
     color: kind === "flash" ? 0xffaa00 : 0x3399ff,
-    text: kind === "flash" ? "WOW!" : "OLA!",
+    text: kind === "flash" ? "TOLL!" : "OLA!", // nur Buchstaben, die das Display kennt (L O S Z E I T G B A M V R !)
   };
 }
