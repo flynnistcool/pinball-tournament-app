@@ -151,7 +151,7 @@ export async function POST(req: Request) {
   const { data: allMp, error: mpErr } = await fetchAllIn(matchIdsBoth, (chunk) =>
     sb
       .from("match_players")
-      .select("match_id, player_id, position")
+      .select("match_id, player_id, position, score, stats_ignored")
       .in("match_id", chunk)
       .order("match_id")
       .order("player_id")
@@ -203,6 +203,61 @@ export async function POST(req: Request) {
       else if (r > 0) payload.matches.oneVsOne.bWins++;
       else payload.matches.oneVsOne.draws++;
     }
+  }
+
+  // ---- 🎰 Bilanz je Flipper (Nutzer 2026-12-01): Matches, in denen BEIDE einen Score hatten → wer lag vorne? ----
+  try {
+    const { data: mRows } = await fetchAllIn(matchIdsBoth, (chunk) =>
+      sb.from("matches").select("id, machine_id").in("id", chunk).order("id")
+    );
+    const machineOfMatch = new Map<string, string>();
+    for (const m of mRows ?? []) if (m.machine_id) machineOfMatch.set(String(m.id), String(m.machine_id));
+    const machIds = Array.from(new Set(Array.from(machineOfMatch.values())));
+    const { data: machRows } = machIds.length
+      ? await fetchAllIn(machIds, (chunk) => sb.from("machines").select("id, name, icon_emoji").in("id", chunk).order("id"))
+      : { data: [] };
+    const machById = new Map((machRows ?? []).map((m: any) => [String(m.id), m]));
+    const scoreOf = (rows: any[], ids: string[]) => {
+      const r = rows.find((x) => ids.includes(String(x.player_id)));
+      const v = r && r.stats_ignored !== true ? Number(r.score) : NaN;
+      return Number.isFinite(v) && v > 0 ? v : null;
+    };
+    const byMachine = new Map<string, any>();
+    for (const mid of matchIdsBoth) {
+      const rows = (allMp ?? []).filter((x: any) => String(x.match_id) === mid);
+      const sa = scoreOf(rows, aPlayerIds);
+      const sb2 = scoreOf(rows, bPlayerIds);
+      if (sa == null || sb2 == null) continue;
+      const mach = machById.get(machineOfMatch.get(mid) ?? "");
+      const name = String(mach?.name ?? "").trim();
+      if (!name) continue;
+      const key = name.toLowerCase().replace(/\s+/g, " ");
+      const e = byMachine.get(key) ?? { name, icon: mach?.icon_emoji ?? null, n: 0, aHigher: 0, bHigher: 0, aSum: 0, bSum: 0, aBest: 0, bBest: 0 };
+      if (!e.icon && mach?.icon_emoji) e.icon = mach.icon_emoji;
+      e.n++;
+      if (sa > sb2) e.aHigher++;
+      else if (sb2 > sa) e.bHigher++;
+      e.aSum += sa;
+      e.bSum += sb2;
+      e.aBest = Math.max(e.aBest, sa);
+      e.bBest = Math.max(e.bBest, sb2);
+      byMachine.set(key, e);
+    }
+    payload.machines = Array.from(byMachine.values())
+      .map((e) => ({
+        name: e.name,
+        icon: e.icon,
+        n: e.n,
+        aHigher: e.aHigher,
+        bHigher: e.bHigher,
+        aAvg: Math.round(e.aSum / e.n),
+        bAvg: Math.round(e.bSum / e.n),
+        aBest: e.aBest,
+        bBest: e.bBest,
+      }))
+      .sort((x, y) => y.n - x.n || x.name.localeCompare(y.name));
+  } catch {
+    payload.machines = [];
   }
 
   // ---- Turniere: Head-to-Head ----

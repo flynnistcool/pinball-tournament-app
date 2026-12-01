@@ -210,6 +210,7 @@ import BotKindPicker from "@/components/BotKindPicker";
 import BotStatsCard from "@/components/BotStatsCard";
 import IfpaProfileCard from "@/components/IfpaProfileCard";
 import IfpaBadge from "@/components/IfpaBadge";
+import H2hMachineBalance from "@/components/H2hMachineBalance";
 import IfpaRefreshAllButton from "@/components/IfpaRefreshAllButton";
 import { GRADIENT_OPTIONS } from "@/lib/playerColor";
 import ColorPickerButton from "@/components/ColorPickerButton";
@@ -610,6 +611,7 @@ function ScoreboardRow({
   rightValue,
   rightSubValue,
   rightSubLabel,
+  subTotal,
 }: {
   leftLabel: string;
   leftValue: number;
@@ -620,21 +622,28 @@ function ScoreboardRow({
   rightValue: number;
   rightSubValue?: number;
   rightSubLabel?: string;
+  /** Bezugsgröße für die Prozente der kleinen Zahl (z. B. alle gemeinsamen Matches) */
+  subTotal?: number;
 }) {
+  // % = Anteil an "links + rechts" (Unentschieden zählen nicht mit)
+  const tot = leftValue + rightValue;
+  const pct = (v: number, t: number) => (t > 0 ? `${Math.round((v / t) * 100)} %` : "–");
   return (
-    <div className="mt-4 rounded-2xl border bg-white px-4 py-3">
+    <div className="mt-2 rounded-2xl border bg-white px-3 py-2">
       <div className="grid grid-cols-3 items-center">
         {/* Left */}
         <div className="flex flex-col items-center">
 
-          <div className="mt-1 inline-flex min-w-[1.25rem] justify-center rounded-xl bg-neutral-900 px-3 py-1 text-3xl font-extrabold tabular-nums text-white shadow-sm">
+          <div className="mt-0.5 inline-flex min-w-[1.25rem] justify-center rounded-lg bg-neutral-900 px-2.5 py-0.5 text-2xl font-extrabold tabular-nums text-white shadow-sm">
             {leftValue}
           </div>
+          <div className={"text-xs font-bold tabular-nums " + (leftValue > rightValue ? "text-emerald-700" : "text-neutral-500")}>{pct(leftValue, tot)}</div>
 
           {leftSubValue !== undefined ? (
             <div className="mt-1 flex flex-col items-center">
               <div className="text-sm font-bold tabular-nums text-neutral-900">
                 {leftSubValue}
+                {subTotal ? <span className="ml-1 text-[11px] font-semibold text-neutral-500">({pct(leftSubValue, subTotal)})</span> : null}
               </div>
               {leftSubLabel ? (
                 <div className="text-[10px] text-neutral-500">{leftSubLabel}</div>
@@ -646,7 +655,7 @@ function ScoreboardRow({
         {/* Center */}
         <div className="text-center">
           <div className="text-xs font-semibold text-neutral-500">{centerTop}</div>
-          <div className="mt-1 text-xl font-black tracking-widest text-neutral-900">
+          <div className="mt-0.5 text-base font-black tracking-widest text-neutral-900">
             VS
           </div>
         </div>
@@ -654,14 +663,16 @@ function ScoreboardRow({
         {/* Right */}
         <div className="flex flex-col items-center">
         
-          <div className="mt-1 inline-flex min-w-[1.25rem] justify-center rounded-xl bg-neutral-900 px-3 py-1 text-3xl font-extrabold tabular-nums text-white shadow-sm">
+          <div className="mt-0.5 inline-flex min-w-[1.25rem] justify-center rounded-lg bg-neutral-900 px-2.5 py-0.5 text-2xl font-extrabold tabular-nums text-white shadow-sm">
             {rightValue}
           </div>
+          <div className={"text-xs font-bold tabular-nums " + (rightValue > leftValue ? "text-emerald-700" : "text-neutral-500")}>{pct(rightValue, tot)}</div>
 
           {rightSubValue !== undefined ? (
             <div className="mt-1 flex flex-col items-center">
               <div className="text-sm font-bold tabular-nums text-neutral-900">
                 {rightSubValue}
+                {subTotal ? <span className="ml-1 text-[11px] font-semibold text-neutral-500">({pct(rightSubValue, subTotal)})</span> : null}
               </div>
               {rightSubLabel ? (
                 <div className="text-[10px] text-neutral-500">{rightSubLabel}</div>
@@ -2252,11 +2263,13 @@ const [idA, idB] =
 const leftName =
   profiles.find((p) => p.id === idA)?.display_name ??
   profiles.find((p) => p.id === idA)?.nickname ??
+  profiles.find((p) => p.id === idA)?.name ??
   "A";
 
 const rightName =
   profiles.find((p) => p.id === idB)?.display_name ??
   profiles.find((p) => p.id === idB)?.nickname ??
+  profiles.find((p) => p.id === idB)?.name ??
   "B";
 
 
@@ -2274,16 +2287,16 @@ const headToHeadPanel =
       ) : !h2hData ? (
         <div className="text-sm text-neutral-500">Keine Daten.</div>
       ) : (
-        <div className="grid gap-4">
+        <div className="grid gap-3 sm:grid-cols-2">
           {/* 🎯 1 vs 1 */}
-          <div className="rounded-2xl border bg-neutral-50 p-4">
+          <div className="rounded-2xl border bg-neutral-50 p-3">
             <div className="text-center">
-              <div className="flex items-center justify-center gap-2 text-base font-semibold text-neutral-800">
+              <div className="flex items-center justify-center gap-1.5 text-sm font-semibold text-neutral-800">
                 <span>🎯</span>
                 <span>Matches 1 vs 1 (nur ihr beide)</span>
               </div>
 
-              <div className="mt-1 text-sm text-neutral-600">
+              <div className="text-xs text-neutral-600">
                 Spiele:{" "}
                 <span className="font-semibold text-neutral-900">
                   {one?.count ?? 0}
@@ -2302,14 +2315,14 @@ const headToHeadPanel =
           </div>
 
           {/* 👥 zusammen */}
-          <div className="rounded-2xl border bg-neutral-50 p-4">
+          <div className="rounded-2xl border bg-neutral-50 p-3">
             <div className="text-center">
-              <div className="flex items-center justify-center gap-2 text-base font-semibold text-neutral-800">
+              <div className="flex items-center justify-center gap-1.5 text-sm font-semibold text-neutral-800">
                 <span>👥</span>
                 <span>Matches zusammen (auch mit anderen)</span>
               </div>
 
-              <div className="mt-1 text-sm text-neutral-600">
+              <div className="text-xs text-neutral-600">
                 Spiele:{" "}
                 <span className="font-semibold text-neutral-900">
                   {togetherAny?.count ?? 0}
@@ -2327,23 +2340,24 @@ const headToHeadPanel =
               rightValue={h2hData.matches.togetherAny?.bBeatsA ?? 0}
               rightSubValue={h2hData.matches.togetherAny?.bFirsts ?? 0}
               rightSubLabel="1. Plätze"
+              subTotal={h2hData.matches.togetherAny?.count ?? 0}
             />
           </div>
 
           {/* --- TURNIERE --- */}
-          <div className="mt-2 text-center text-sm font-semibold text-neutral-700">
+          <div className="text-center text-sm font-semibold text-neutral-700 sm:col-span-2">
             Turniere
           </div>
 
           {/* 🏆 Turniere 1 vs 1 */}
-          <div className="rounded-2xl border bg-neutral-50 p-4">
+          <div className="rounded-2xl border bg-neutral-50 p-3">
             <div className="text-center">
-              <div className="flex items-center justify-center gap-2 text-base font-semibold text-neutral-800">
+              <div className="flex items-center justify-center gap-1.5 text-sm font-semibold text-neutral-800">
                 <span>🏆</span>
                 <span>Turniere 1 vs 1 (nur ihr beide)</span>
               </div>
 
-              <div className="mt-1 text-sm text-neutral-600">
+              <div className="text-xs text-neutral-600">
                 Turniere:{" "}
                 <span className="font-semibold text-neutral-900">
                   {h2hData.tournaments.oneVsOneOnly?.count ?? 0}
@@ -2361,14 +2375,14 @@ const headToHeadPanel =
           </div>
 
           {/* 🏆 Turniere zusammen */}
-          <div className="rounded-2xl border bg-neutral-50 p-4">
+          <div className="rounded-2xl border bg-neutral-50 p-3">
             <div className="text-center">
-              <div className="flex items-center justify-center gap-2 text-base font-semibold text-neutral-800">
+              <div className="flex items-center justify-center gap-1.5 text-sm font-semibold text-neutral-800">
                 <span>🏆</span>
                 <span>Turniere zusammen (auch mit anderen)</span>
               </div>
 
-              <div className="mt-1 text-sm text-neutral-600">
+              <div className="text-xs text-neutral-600">
                 Turniere:{" "}
                 <span className="font-semibold text-neutral-900">
                   {h2hData.tournaments.togetherAny?.count ?? 0}
@@ -2386,8 +2400,15 @@ const headToHeadPanel =
               rightValue={h2hData.tournaments.togetherAny?.bWins ?? 0}
               rightSubValue={h2hData.tournaments.togetherAny?.bFirsts ?? 0}
               rightSubLabel="1. Plätze"
+              subTotal={h2hData.tournaments.togetherAny?.count ?? 0}
             />
           </div>
+          {/* 🎰 Bilanz je Flipper (gemeinsame Matches mit Score) */}
+          {Array.isArray((h2hData as any).machines) && (h2hData as any).machines.length ? (
+            <div className="sm:col-span-2">
+              <H2hMachineBalance machines={(h2hData as any).machines} leftName={leftName} rightName={rightName} />
+            </div>
+          ) : null}
         </div>
       )}
     </div>
@@ -2408,6 +2429,25 @@ const headToHeadPanel =
           const histA = eloHistory[idA] ?? [];
           const histB = eloHistory[idB] ?? [];
 
+          // 🤝 letztes Turnier, das BEIDE gespielt haben (Nutzer 2026-12-01: Trend zwischen den beiden)
+          const tidsB = new Set(histB.map((h) => h.tournamentId).filter(Boolean) as string[]);
+          let commonTid: string | null = null;
+          for (let i = histA.length - 1; i >= 0; i--) {
+            const t = histA[i].tournamentId;
+            if (t && tidsB.has(t)) {
+              commonTid = t;
+              break;
+            }
+          }
+          /** Elo vor + nach dem gemeinsamen Turnier (null = nicht ermittelbar) */
+          const aroundCommon = (h: EloPoint[]) => {
+            const i = commonTid ? h.findIndex((x) => x.tournamentId === commonTid) : -1;
+            if (i <= 0) return null;
+            return { before: h[i - 1].rating, after: h[i].rating, name: h[i].tournamentName, at: h[i].created_at };
+          };
+          const cA = aroundCommon(histA);
+          const cB = aroundCommon(histB);
+
           function buildStats(profile: Profile, history: EloPoint[]) {
             const numTournaments =
               history.length > 0 ? Math.max(0, history.length - 1) : 0;
@@ -2421,10 +2461,19 @@ const headToHeadPanel =
             const lastRating =
               history.length > 0 ? history[history.length - 1].rating : null;
 
+            // 📈 Trend = Veränderung vom VORLETZTEN zum LETZTEN Turnier (Nutzer 2026-12-01; vorher: seit Beginn)
+            const prevRating = history.length > 1 ? history[history.length - 2].rating : null;
+            const common = aroundCommon(history);
             let trendDelta: number | null = null;
-            if (firstRating != null && lastRating != null) {
-              trendDelta = lastRating - firstRating;
-            }
+            if (common) trendDelta = common.after - common.before;
+            else if (prevRating != null && lastRating != null) trendDelta = lastRating - prevRating;
+            const totalDelta = firstRating != null && lastRating != null ? Math.round(lastRating - firstRating) : null;
+            const lastTournament = history.length > 0 ? history[history.length - 1].tournamentName : null;
+            const trendTitle =
+              (common
+                ? `Veränderung im letzten GEMEINSAMEN Turnier (${common.name}${common.at ? `, ${new Date(common.at).toLocaleDateString("de-DE")}` : ""})`
+                : `Noch kein gemeinsames Turnier – Veränderung im letzten eigenen Turnier${lastTournament ? ` (${lastTournament})` : ""}`) +
+              (totalDelta != null ? ` · seit Beginn: ${totalDelta > 0 ? "+" : ""}${totalDelta} Elo` : "");
 
             let trendLabel = "±0 Elo";
             let trendClass = "bg-neutral-100 text-neutral-600";
@@ -2447,6 +2496,8 @@ const headToHeadPanel =
               trendDelta,
               trendLabel,
               trendClass,
+              trendTitle,
+              trendCommon: !!common,
             };
           }
 
@@ -2541,11 +2592,12 @@ const headToHeadPanel =
                       <div className="flex items-center justify-between mt-1.5">
                         <span
                           className={
-                            "inline-flex items-center rounded-full px-2 py-[2px] text-[12px] font-semibold " +
+                            "inline-flex cursor-help items-center rounded-full px-2 py-[2px] text-[12px] font-semibold " +
                             s.trendClass
                           }
+                          title={s.trendTitle}
                         >
-                          Trend: {s.trendLabel}
+                          {s.trendCommon ? "Trend gem. Turnier" : "Trend letztes Turnier"}: {s.trendLabel}
                         </span>
                         
                       </div>
@@ -2562,6 +2614,35 @@ const headToHeadPanel =
 
 
               
+{/* 📏 Elo-Abstand: vor vs. nach dem letzten gemeinsamen Turnier */}
+{cA && cB ? (() => {
+  const gapBefore = Math.round(cA.before - cB.before);
+  const gapAfter = Math.round(cA.after - cB.after);
+  const leader = gapAfter >= 0 ? (profileA.name ?? "A") : (profileB.name ?? "B");
+  const chaser = gapAfter >= 0 ? (profileB.name ?? "B") : (profileA.name ?? "A");
+  const diff = Math.abs(gapBefore) - Math.abs(gapAfter); // > 0 = Abstand kleiner geworden
+  const flip = Math.sign(gapBefore) !== Math.sign(gapAfter) && gapBefore !== 0 && gapAfter !== 0;
+  return (
+    <div className="mx-3 mt-3 rounded-xl border border-indigo-100 bg-indigo-50/60 px-3 py-2 text-center text-sm">
+      📏 Elo-Abstand nach dem letzten gemeinsamen Turnier: <b className="tabular-nums">{Math.abs(gapAfter)}</b>{" "}
+      <span className="text-neutral-500">(vorher {Math.abs(gapBefore)})</span>
+      {" · "}
+      {flip ? (
+        <b className="text-emerald-700">{leader} hat überholt!</b>
+      ) : diff > 0 ? (
+        <b className="text-emerald-700">{chaser} holt {diff} auf</b>
+      ) : diff < 0 ? (
+        <b className="text-red-700">{leader} zieht um {-diff} davon</b>
+      ) : (
+        <b>Abstand gleich geblieben</b>
+      )}
+      <div className="text-[11px] text-neutral-500">
+        Letztes gemeinsames Turnier: {cA.name}
+        {cA.at ? ` (${new Date(cA.at).toLocaleDateString("de-DE")})` : ""}
+      </div>
+    </div>
+  );
+})() : null}
 {headToHeadPanel}
 
 

@@ -4311,6 +4311,18 @@ return (
                           {s.tournamentFormat ? (
                             <span className="text-neutral-400"> • {tournamentFormatLabel(s.tournamentFormat)}</span>
                           ) : null}
+                          {/* 📊 Ø des Spielers an diesem Flipper (RtP 10 min + Matchplay ohne Extraball) */}
+                          {(s as any).avg ? (
+                            <span
+                              className="cursor-help text-neutral-500"
+                              title={`Aktueller Durchschnitt von ${s.player} an diesem Flipper (diese Location) aus ${(s as any).avgN} ${
+                                (s as any).avgN === 1 ? "Spiel" : "Spielen"
+                              }: Round the Pinball mit 10 min + Matchplay & Co. ohne Extraball (vergleichbares Punkteniveau; Extraball-Turniere, andere RtP-Spielzeiten, Timeplay und DYP zählen nicht mit)`}
+                            >
+                              {" "}
+                              • Ø <b className="font-semibold text-neutral-700">{Number((s as any).avg).toLocaleString("de-DE")}</b>
+                            </span>
+                          ) : null}
                         </span>
                       </div>
                       <div className="tabular-nums font-semibold">

@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { isExcludedProfile, loadStatsExclusions } from "@/lib/statsExclusions";
-import { fetchAllRows } from "@/lib/supabaseChunks";
+import { fetchAllIn, fetchAllRows } from "@/lib/supabaseChunks";
+import { scoreLevel } from "@/lib/botRules";
+import { effectiveMinutes } from "@/lib/playMinutes";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -117,9 +119,26 @@ export async function GET() {
         tournament: string;
         tournamentCreatedAt: string | null;
         tournamentFormat: string | null;
+        /** Ø dieses Spielers an diesem Flipper (Location): RtP 10 min + ohne Extraball */
+        avg?: number | null;
+        avgN?: number;
+        playerKey?: string;
       }>;
     }
   >();
+
+  // 📊 Ø je Spieler + Flipper + Location (Nutzer 2026-12-01): nur "normales" Punkteniveau =
+  // Matchplay & Co. OHNE Extraball + Round the Pinball mit 10 min (lib/botRules scoreLevel "normal")
+  const tIds = Array.from(new Set(rows.map((r) => first(first(first(r.match)?.round)?.tournament)?.id).filter(Boolean).map(String)));
+  const tInfo = new Map<string, { extraball: boolean | null; minutes: number | null }>();
+  if (tIds.length) {
+    let res = await fetchAllIn<any>(tIds, (chunk) => sb.from("tournaments").select("id, extraball, play_minutes").in("id", chunk).order("id"));
+    if (res.error) res = await fetchAllIn<any>(tIds, (chunk) => sb.from("tournaments").select("id, extraball").in("id", chunk).order("id"));
+    for (const t of (res.data ?? []) as { id: string; extraball?: boolean | null; play_minutes?: number | null }[]) {
+      tInfo.set(String(t.id), { extraball: t.extraball ?? null, minutes: t.play_minutes ?? null });
+    }
+  }
+  const avgAcc = new Map<string, { sum: number; n: number }>();
 
   for (const r of rows) {
     const match = first(r.match);
@@ -129,6 +148,22 @@ export async function GET() {
     const player = first(r.player);
 
     if (!machine || !tournament) continue;
+    {
+      // Ø-Summen (vor allen Filtern unten, gleiche Gruppierung Location + Flipper)
+      const ti = tInfo.get(String(tournament.id));
+      const lvl = scoreLevel(tournament.format, ti?.extraball ?? null);
+      const rtp10 = tournament.format !== "rotation" || effectiveMinutes(tournament.format, ti?.minutes ?? null) === 10;
+      const sc = Number(r.score);
+      if (tournament.status !== "deleted" && lvl === "normal" && rtp10 && Number.isFinite(sc) && sc > 0) {
+        const locN = tournament.location_id ? locationMap.get(tournament.location_id) ?? "Unbekannte Location" : "Unbekannte Location";
+        const pk = player?.profile_id ? `p:${player.profile_id}` : `n:${String(player?.name ?? "").trim().toLowerCase()}`;
+        const ak = `${normMachineKeyName(locN)}::${normMachineKeyName((machine.name ?? "").trim())}::${pk}`;
+        const a = avgAcc.get(ak) ?? { sum: 0, n: 0 };
+        a.sum += sc;
+        a.n += 1;
+        avgAcc.set(ak, a);
+      }
+    }
 
     // deleted Turniere ignorieren
     if (tournament.status === "deleted") continue;
@@ -168,13 +203,18 @@ export async function GET() {
       tournament: tournament.name ?? "Unbekanntes Turnier",
       tournamentCreatedAt: tournament.created_at ?? null,
       tournamentFormat: tournament.format ?? null,
+      playerKey: player?.profile_id ? `p:${player.profile_id}` : `n:${String(player?.name ?? "").trim().toLowerCase()}`,
     });
   }
 
   // Pro Maschine: Top 3
   const machines = Array.from(machinesMap.values()).map((m) => {
     m.top.sort((a, b) => b.score - a.score);
-    m.top = m.top.slice(0, 3);
+    m.top = m.top.slice(0, 3).map((e) => {
+      const a = avgAcc.get(`${m.key}::${e.playerKey}`);
+      const { playerKey: _pk, ...rest } = e;
+      return { ...rest, avg: a && a.n ? Math.round(a.sum / a.n) : null, avgN: a?.n ?? 0 };
+    });
     return m;
   });
 
