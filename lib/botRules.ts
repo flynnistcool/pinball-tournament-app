@@ -1,7 +1,8 @@
 // 🤖 KI-Bots + 🎱 Extraball: Regeln, die an mehreren Stellen gelten (Server + Oberfläche).
 
 /** In diesen Formaten dürfen Bots nie mitspielen. */
-export const BOT_BLOCKED_FORMATS = ["elimination", "timeplay", "dyp_round_robin"] as const;
+// 🏆 best_score: Bots können nicht anstehen (Warteschlange) → nicht erlaubt
+export const BOT_BLOCKED_FORMATS = ["elimination", "timeplay", "dyp_round_robin", "best_score"] as const;
 
 export const BOT_BLOCKED_MESSAGE = "🤖 Bots können in diesem Format nicht mitspielen";
 

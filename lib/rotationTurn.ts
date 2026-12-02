@@ -21,7 +21,14 @@ export type TurnPlayer = {
   player_id: string;
   start_position?: number | null;
   score?: number | string | null;
+  /** 🕐 nicht angetreten (Nachzügler/kommt später): Platz gilt als erledigt, ohne Score (match_players.absent) */
+  absent?: boolean | null;
 };
+
+/** Platz erledigt: Score eingetragen ODER nicht angetreten (dann wartet niemand auf ihn) */
+function isDone(x: { score?: unknown; absent?: boolean | null }): boolean {
+  return x.absent === true || hasScore(x.score);
+}
 
 function hasScore(v: unknown): boolean {
   return v != null && v !== "" && Number.isFinite(Number(v));
@@ -80,22 +87,34 @@ type LevelPlan = {
 function machinesAtLevel(
   ordered: Map<string, TurnPlayer[]>,
   level: number
-): { machinesOf: Map<string, string[]>; doneOf: Map<string, number> } {
+): { machinesOf: Map<string, string[]>; doneOf: Map<string, number>; waves: number; absentKeys: Set<string> } {
   const machinesOf = new Map<string, string[]>();
   const doneOf = new Map<string, number>();
+  // 🕐 nicht angetreten: zählt in der Stufe als "schon erledigt" und steht VORNE in seiner Reihenfolge –
+  // so steigt z. B. ein Neuer, der Durchgang 1 verpasst hat, in Durchgang 2 gleichzeitig mit allen ein.
+  const absentKeys = new Set<string>();
   for (const [id, list] of Array.from(ordered.entries())) {
     const p = list[level];
     if (!p) continue;
     const pid = String(p.player_id);
+    if (p.absent === true) absentKeys.add(id + "|" + pid);
     const arr = machinesOf.get(pid);
     if (arr) arr.push(id);
     else machinesOf.set(pid, [id]);
-    if (hasScore(p.score)) doneOf.set(pid, (doneOf.get(pid) ?? 0) + 1);
+    if (isDone(p)) doneOf.set(pid, (doneOf.get(pid) ?? 0) + 1);
   }
+  let waves = 0;
   for (const [pid, arr] of Array.from(machinesOf.entries())) {
-    arr.sort((a, b) => hash(a + "|" + pid) - hash(b + "|" + pid) || (a < b ? -1 : a > b ? 1 : 0));
+    const ab = (mid: string) => (absentKeys.has(mid + "|" + pid) ? 0 : 1);
+    arr.sort((a, b) => ab(a) - ab(b) || hash(a + "|" + pid) - hash(b + "|" + pid) || (a < b ? -1 : a > b ? 1 : 0));
+    // Durchgänge dieser Stufe: bis zum letzten Flipper, den er wirklich spielt (nur "nicht angetreten" → zählt nicht)
+    let last = -1;
+    arr.forEach((mid, i) => {
+      if (!absentKeys.has(mid + "|" + pid)) last = i;
+    });
+    waves = Math.max(waves, last + 1);
   }
-  return { machinesOf, doneOf };
+  return { machinesOf, doneOf, waves, absentKeys };
 }
 
 function currentLevelPlan(ordered: Map<string, TurnPlayer[]>): LevelPlan {
@@ -103,9 +122,9 @@ function currentLevelPlan(ordered: Map<string, TurnPlayer[]>): LevelPlan {
   let level = Infinity;
   for (const [id, list] of Array.from(ordered.entries())) {
     list.forEach((x) => {
-      if (hasScore(x.score)) scored.add(id + "|" + String(x.player_id));
+      if (isDone(x)) scored.add(id + "|" + String(x.player_id));
     });
-    const i = list.findIndex((x) => !hasScore(x.score));
+    const i = list.findIndex((x) => !isDone(x));
     if (i >= 0) level = Math.min(level, i);
   }
   const isScored = (matchId: string, playerId: string) => scored.has(String(matchId) + "|" + String(playerId));
@@ -262,9 +281,7 @@ function singleProgress(
   for (const list of Array.from(ordered.values())) maxLen = Math.max(maxLen, list.length);
   const wavesAt: number[] = [];
   for (let level = 0; level < maxLen; level++) {
-    let w = 0;
-    for (const arr of Array.from(machinesAtLevel(ordered, level).machinesOf.values())) w = Math.max(w, arr.length);
-    wavesAt.push(w);
+    wavesAt.push(machinesAtLevel(ordered, level).waves);
   }
   const total = wavesAt.reduce((a, b) => a + b, 0);
   const plan = currentLevelPlan(ordered);
@@ -308,13 +325,50 @@ function singleWaveMap(
   const out = new Map<string, number>();
   let offset = start;
   for (let level = 0; level < maxLen; level++) {
-    const { machinesOf } = machinesAtLevel(ordered, level);
-    let w = 0;
+    const { machinesOf, waves, absentKeys } = machinesAtLevel(ordered, level);
     for (const [pid, arr] of Array.from(machinesOf.entries())) {
-      arr.forEach((mid, i) => out.set(mid + "|" + pid, offset + i + 1));
-      w = Math.max(w, arr.length);
+      arr.forEach((mid, i) => {
+        if (!absentKeys.has(mid + "|" + pid)) out.set(mid + "|" + pid, offset + i + 1);
+      });
     }
+    const w = waves;
     offset += w;
   }
   return { map: out, end: offset };
+}
+
+/**
+ * 🕐 Aktuelle Stufe (0-basiert = Index in der Startreihenfolge je Flipper), -1 = alles fertig.
+ * Für "kommt später" / "ist da": Plätze VOR dieser Stufe sind vorbei, ab dieser Stufe wird noch gespielt.
+ */
+export function rotationCurrentLevel(matchIds: readonly string[], players: readonly TurnPlayer[]): number {
+  return currentLevelPlan(orderedByMatch(matchIds, players)).level;
+}
+
+/** 🕐 Aktuelle Stufe + Welle (für den Nachzügler: in Welle > 0 kann er in dieser Stufe nicht mehr einsteigen) */
+export function rotationLevelState(matchIds: readonly string[], players: readonly TurnPlayer[]): { level: number; wave: number } {
+  const plan = currentLevelPlan(orderedByMatch(matchIds, players));
+  return { level: plan.level, wave: plan.wave };
+}
+
+/** Index (Stufe) eines Spielers je Flipper-Match in der Startreihenfolge */
+export function rotationSlotIndex(matchIds: readonly string[], players: readonly TurnPlayer[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const [mid, list] of Array.from(orderedByMatch(matchIds, players).entries())) {
+    list.forEach((x, i) => out.set(mid + "|" + String(x.player_id), i));
+  }
+  return out;
+}
+
+/** 🕐 Match-IDs des laufenden Blocks (erster Block mit offenem Platz); [] = alles fertig */
+export function rotationOpenBlock(
+  matchIds: readonly string[],
+  players: readonly TurnPlayer[],
+  blocks?: RotationBlocks
+): string[] {
+  for (const ids of splitBlocks(matchIds, blocks)) {
+    const set = new Set(ids.map(String));
+    if (players.some((x) => set.has(String(x.match_id)) && !isDone(x))) return ids.map(String);
+  }
+  return [];
 }

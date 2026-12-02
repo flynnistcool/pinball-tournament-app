@@ -62,6 +62,8 @@ import RotationTurnSplash from "@/components/RotationTurnSplash";
 import { type RotationTimerState } from "@/components/RotationTimerBadge";
 import TvRotationTimer from "@/components/TvRotationTimer";
 import { isPremiere, personalForMachine, recordsForMachine, type ShownRecord } from "@/lib/matchRecords";
+import BestScoreTvStrip, { useBestScoreLive } from "@/components/BestScoreTvStrip"; // 🏆 Best-Score
+import { playingAt as bsPlayingAt } from "@/lib/bestScore"; // 🏆 Best-Score
 
 /** Highscore + 30-Tage-Highscore eines Flippers (null = nicht anzeigen, z. B. Timeplay/DYP) */
 type RecLookup = (machineName: string) => { best: ShownRecord | null; month: ShownRecord | null } | null;
@@ -352,6 +354,7 @@ function podium(place: number) {
 
 const FORMAT_LABEL: Record<string, string> = {
   rotation: "Round the Pinball",
+  best_score: "🏆 Best-Score",
   matchplay: "Matchplay",
   timeplay: "Timeplay",
   swiss: "Swiss",
@@ -408,6 +411,9 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
 
   const format = String(data?.tournament?.format ?? "");
   const isRotation = format === "rotation";
+  // 🏆 Best-Score: gleiche Tabelle (Spieler × Flipper) wie Round the Pinball, "dran" = wer gerade spielt
+  const isBestScore = format === "best_score";
+  const bsLive = useBestScoreLive(params.code ? String(params.code).toUpperCase() : "", isBestScore);
   const isFinished = data?.tournament?.status === "finished";
   // 🃏 Spielerkarten im Auto-Wechsel:
   // - preStart: Turnier läuft, aber noch keine Runde → Karten sind die einzige Ansicht
@@ -528,13 +534,15 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
       lastHuman = row;
     }
 
-    // Spalten pro Flipper (nur Rotation), sortiert nach Rundennummer
+    // Spalten pro Flipper (Rotation + Best-Score), sortiert nach Rundennummer
     const columns: Column[] = [];
-    if (isRotation) {
-      const rotationActive = rotationActiveMap(
-        matches.map((m) => m.id),
-        mps
-      );
+    if (isRotation || isBestScore) {
+      const rotationActive: Record<string, string | null> = isRotation
+        ? rotationActiveMap(
+            matches.map((m) => m.id),
+            mps
+          )
+        : Object.fromEntries(matches.map((m) => [m.id, bsLive ? bsPlayingAt(bsLive.games, m.id)?.player_id ?? null : null]));
       const sorted = [...matches].sort(
         (a, b) => (roundById[a.round_id]?.number ?? 0) - (roundById[b.round_id]?.number ?? 0)
       );
@@ -596,7 +604,7 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
     }
 
     return { rows, columns, eloOn };
-  }, [data, isRotation]);
+  }, [data, isRotation, isBestScore, bsLive]);
 
   const tournamentName = data?.tournament?.name ?? "Turnier";
   // 🔵 Round the Pinball: Durchgang X / Y
@@ -1388,7 +1396,7 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
       {/* 🔵 Round the Pinball: kurze Einblendung bei neuem Durchgang / alle fertig */}
       {isRotation && !tvArcade ? <RotationTurnSplash progress={rotProgress} variant="tv" detectStart data={data as any} /> : null}
       {/* 🎲 Runde generiert / ✅ Runde abgeschlossen + Rückblick (alle Formate außer Round the Pinball; im Arcade nur per Schalter) */}
-      {!isRotation && data && !(data as any)?.tournament?.adventure && (!tvArcade || tvArcadeRoundMsgsOn) ? <RoundSplash data={data as any} variant="tv" soundOn={soundOn} /> : null}
+      {!isRotation && !isBestScore && data && !(data as any)?.tournament?.adventure && (!tvArcade || tvArcadeRoundMsgsOn) ? <RoundSplash data={data as any} variant="tv" soundOn={soundOn} /> : null}
       {/* 🎬 Arcade-Overlay (STAGE CLEAR / TRY AGAIN …) – reine Anzeige, schließt von selbst */}
       {tvArcade && tvArcadeDef && tvArcadeMoment ? (
         <ArcadeOverlay
@@ -1537,12 +1545,14 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
                   </button>
                 )}
               </div>
-              {isRotation ? (
+              {isRotation || isBestScore ? (
                 <div className="mt-2 flex items-center justify-end gap-3 text-white/60">
-                  <span className="inline-flex items-center gap-2">
-                    <span className="inline-block h-3.5 w-3.5 rounded bg-emerald-400/25 ring-1 ring-emerald-300/60" />
-                    vorläufig – Flipper läuft noch
-                  </span>
+                  {isRotation ? (
+                    <span className="inline-flex items-center gap-2">
+                      <span className="inline-block h-3.5 w-3.5 rounded bg-emerald-400/25 ring-1 ring-emerald-300/60" />
+                      vorläufig – Flipper läuft noch
+                    </span>
+                  ) : null}
                   {/* 📣 wo steht der Live-Ticker? */}
                   <span className="inline-flex items-center gap-1.5 text-sm">
                     📣
@@ -1765,11 +1775,19 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
                 roundLabels={raceRoundLabels}
                 roundIcons={raceRoundIcons}
               />
-            ) : isRotation ? (
+            ) : isRotation || isBestScore ? (
               (() => {
                 // 📣 Ticker rechts (spart Höhe → alles wird größer) oder unten (bei vielen Flippern)
                 const side = tickerPos === "right" || (tickerPos === "auto" && view.columns.length <= 5);
                 const table = (
+                  <>
+                  {isBestScore && !isFinished ? (
+                    <BestScoreTvStrip
+                      state={bsLive}
+                      machines={view.columns.map((c) => ({ matchId: c.matchId, name: c.machineName }))}
+                      playerName={(pid) => view.rows.find((r) => r.id === pid)?.name ?? "?"}
+                    />
+                  ) : null}
                   <RotationTable
                     rows={rowsTp}
                     columns={view.columns}
@@ -1787,6 +1805,7 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
                       ) : null
                     }
                   />
+                  </>
                 );
                 return side ? (
                   <div className="flex items-start gap-4">

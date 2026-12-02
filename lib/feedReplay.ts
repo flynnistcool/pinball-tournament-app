@@ -449,17 +449,23 @@ function premiereItems(data: MmData, ctx: FeedContext, out: FeedCandidate[], aft
   const nm = nameMap(data);
   const slots = premiereSlots(data, pr);
   const bySlot = new Map(slots.map((x) => [slotKey(x.matchId, x.playerId), x]));
+  const bsFmt = String(data.tournament.format ?? "") === "best_score";
   for (const x of slots) {
     if (!x.active) continue;
+    // 🏆 Best-Score: erst nach dem ersten Score – mit Score im Text
+    const mpX = bsFmt ? data.match_players.find((mp) => String(mp.match_id) === x.matchId && String(mp.player_id) === x.playerId) : null;
+    const sc = mpX && entered(mpX.score) ? Number(mpX.score) : null;
     out.push({
       item: {
         key: `premiere|${x.matchId}|${x.playerId}`,
         kind: "premiere",
         icon: "🌟",
         title: "Flipper-Premiere",
-        body: `${nm.get(x.playerId) ?? "?"} spielt gleich zum ersten Mal ${x.machineName}!`,
+        body: bsFmt
+          ? `${nm.get(x.playerId) ?? "?"} spielt zum ersten Mal ${x.machineName}${sc != null ? ` – ${fmtNum(sc)} Punkte!` : "!"}`
+          : `${nm.get(x.playerId) ?? "?"} spielt gleich zum ersten Mal ${x.machineName}!`,
         players: [x.playerId],
-        data: { player: nm.get(x.playerId) ?? "?", machine: x.machineName, score: null },
+        data: { player: nm.get(x.playerId) ?? "?", machine: x.machineName, score: bsFmt ? sc : null },
       },
       sig: "1",
     });
@@ -570,20 +576,68 @@ function momentItems(data: MmData, ctx: FeedContext, out: FeedCandidate[]) {
   }
 }
 
+// ── 🏆 Best-Score: Start + 👑 neue Führung an einem Flipper ─────────────────────
+// Führung erst, wenn mindestens 2 Spieler dort einen Score haben (allein ist man nicht "vorne").
+// Matchsiege gibt es erst beim Turnierende (winItems) – vorher kann jeder noch überholt werden.
+function bestScoreItems(data: MmData, out: FeedCandidate[]) {
+  const rounds = data.rounds.slice().sort((a, b) => Number(a.number ?? 0) - Number(b.number ?? 0));
+  if (!rounds.length) return;
+  const nm = nameMap(data);
+  out.push({
+    item: {
+      key: `bsStart|${String(rounds[0].id)}`,
+      kind: "roundStart",
+      icon: "🏆",
+      title: "Los geht's! Best-Score gestartet",
+      body: `${data.matches.length} Flipper – jeder spielt, wann und wo er will. Pro Flipper zählt der beste Score. Viel Glück!`,
+    },
+    sig: `${data.matches.length}`,
+  });
+  if (data.tournament.status === "finished") return;
+  const machineName = new Map(data.machines.map((m) => [String(m.id), String(m.name ?? "Flipper")]));
+  const by = mpsByMatch(data);
+  for (const m of data.matches) {
+    const sc = (by.get(String(m.id)) ?? [])
+      .filter((x) => entered(x.score))
+      .map((x) => ({ pid: String(x.player_id), s: Number(x.score) }))
+      .sort((a, b) => b.s - a.s);
+    if (sc.length < 2 || sc[0].s === sc[1].s) continue; // allein oder gleichauf → keine Führung
+    const lead = sc[0];
+    const second = sc[1];
+    const leader = nm.get(lead.pid) ?? "?";
+    const flipper = machineName.get(String(m.machine_id ?? "")) ?? "Flipper";
+    out.push({
+      item: {
+        key: `bsLead|${String(m.id)}|${lead.pid}|${lead.s}`,
+        kind: "bsLead",
+        icon: "👑",
+        title: `Führung an ${flipper}`,
+        body: `${leader} führt an ${flipper} mit ${fmtNum(lead.s)} – vor ${nm.get(second.pid) ?? "?"} (${fmtNum(second.s)})`,
+        players: [lead.pid],
+        data: { player: leader, other: nm.get(second.pid) ?? "?", machine: flipper, score: lead.s },
+      },
+      sig: `${lead.s}|${second.pid}`,
+    });
+  }
+}
+
 /** Alle Meldungen, die nach dem aktuellen Stand im Ticker stehen müssten (Reihenfolge = Eintragsreihenfolge) */
 export function feedCandidates(data: MmData, ctx?: FeedContext | null): FeedCandidate[] {
   const out: FeedCandidate[] = [];
   const done: FeedCandidate[] = []; // Runde abgeschlossen / Durchgang geschafft – nach den Einzelmeldungen
   const rotation = String(data.tournament.format ?? "") === "rotation";
-  if (rotation) rotationItems(data, out, done);
+  const bestScore = String(data.tournament.format ?? "") === "best_score";
+  if (bestScore) bestScoreItems(data, out);
+  else if (rotation) rotationItems(data, out, done);
   else roundItems(data, out, done);
-  if (!rotation) streakItems(data, out);
+  if (!rotation && !bestScore) streakItems(data, out);
   const premiereWins: FeedCandidate[] = [];
   if (ctx) {
     premiereItems(data, ctx, out, premiereWins);
     recordItems(data, ctx, out);
     scoreFormItems(data, ctx, out);
-    winItems(data, ctx, out);
+    // 🏆 Best-Score: Matchsieg-Meilensteine erst, wenn das Turnier beendet ist (Plätze stehen dann fest)
+    if (!bestScore || data.tournament.status === "finished") winItems(data, ctx, out);
     momentItems(data, ctx, out);
   }
   out.push(...premiereWins);
@@ -606,6 +660,11 @@ export function feedFingerprint(data: MmData): string {
 
 /** Alter (Runde bzw. Durchgang) aus der Kennung ableiten, falls nicht schon gesetzt */
 function annotateAge(data: MmData, cands: FeedCandidate[]) {
+  // 🏆 Best-Score: jeder Flipper ist intern eine eigene Runde, gespielt wird aber gleichzeitig → alles aktuell
+  if (String(data.tournament.format ?? "") === "best_score") {
+    for (const c of cands) if (c.age == null) c.age = 0;
+    return;
+  }
   const rotation = String(data.tournament.format ?? "") === "rotation";
   if (rotation) {
     const waveOf = rotationWaveMap(
@@ -640,6 +699,7 @@ function annotateAge(data: MmData, cands: FeedCandidate[]) {
 
 /** aktuelle Runde (bzw. bei Round the Pinball: aktueller Durchgang) */
 export function currentAge(data: MmData): number {
+  if (String(data.tournament.format ?? "") === "best_score") return 0; // 🏆 siehe annotateAge
   if (String(data.tournament.format ?? "") === "rotation") {
     const ids = data.matches.map((m) => String(m.id));
     if (!ids.length) return 0;

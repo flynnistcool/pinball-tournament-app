@@ -22,6 +22,7 @@ export type MomentMode = "none" | "positions" | "scores";
 export function momentMode(format: string | null | undefined): MomentMode {
   const f = String(format ?? "").toLowerCase();
   if (f === "dyp_round_robin" || f === "dyp") return "none";
+  if (f === "best_score") return "none"; // 🏆 kein "fertiges Match" (Favoritensturz/Fotofinish passen nicht)
   if (f === "rotation") return "scores";
   return "positions";
 }
@@ -38,6 +39,8 @@ type MData = {
     player_id: string;
     position?: number | null;
     score?: number | string | null;
+    /** 🕐 nicht angetreten (Round the Pinball) – zählt beim "fertig?" nicht mit */
+    absent?: boolean | null;
   }[];
 };
 
@@ -61,7 +64,8 @@ export function completedMatchIds(data: MData, mode: MomentMode): string[] {
   const mps = byMatch(data);
   const out: string[] = [];
   for (const m of data.matches ?? []) {
-    const list = mps.get(String(m.id)) ?? [];
+    // 🕐 "nicht angetreten" (kommt später/Pause/Nachzügler) zählt nicht – sonst wäre der Flipper nie fertig
+    const list = (mps.get(String(m.id)) ?? []).filter((x) => x.absent !== true);
     if (list.length < 2) continue;
     const done =
       mode === "positions" ? list.every((x) => Number(x.position) > 0) : list.every((x) => entered(x.score));

@@ -1007,6 +1007,7 @@ function RecordCelebrationInner({
         pendingWins.delete(w.key);
         seenWins.set(w.key, w.profileId);
         if (finished) continue;
+        if (String(d.tournament?.format ?? "") === "best_score") continue; // 🏆 Führung ist noch kein Sieg
         if (excludedWinsRef.current.has(String(w.profileId))) continue; // 🤖/🚫 Bots + Platzhalter
         let liveCount = 0;
         for (const pid of Array.from(seenWins.values())) if (pid === w.profileId) liveCount++;

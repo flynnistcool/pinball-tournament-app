@@ -120,14 +120,16 @@ export async function POST(req: Request) {
   // 1) Match-Status (nur dieses Match)
   const { data: mp, error: mpErr } = await sb
     .from("match_players")
-    .select("position, player_id")
+    .select("position, player_id, absent")
     .eq("match_id", matchId);
 
   if (mpErr) {
     return NextResponse.json({ error: mpErr.message ?? "match_players load failed" }, { status: 500 });
   }
 
-  const matchAllSet = (mp ?? []).length > 0 && (mp ?? []).every((r: any) => r.position != null);
+  // 🕐 "nicht angetreten" zählt als erledigt (Nachzügler bei Round the Pinball) – es muss aber jemand gespielt haben
+  const matchAllSet =
+    (mp ?? []).some((r: any) => r.position != null) && (mp ?? []).every((r: any) => r.position != null || r.absent === true);
 
   await sb
     .from("matches")

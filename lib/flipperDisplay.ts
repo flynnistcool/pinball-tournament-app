@@ -611,3 +611,138 @@ export function flipperDisplay(input: DisplayInput): DisplayOutput {
       : { lines: ["SETZ DEN HIGHSCORE!", "---"], lineColors: [YELLOW, GRAY], timerLine: true }),
   };
 }
+
+// ── 🏆 Best-Score (Nutzer 2026-12-02) ────────────────────────────────────────────────────
+// Nur vorhandene Anzeigearten (lobby / mplay / highscore + Wechselanzeige "cycle") → kein neuer Gerätecode nötig.
+// Ältere Geräte nehmen top/bottom, neuere lines bzw. cycle.
+
+export type BestScoreDisplayInput = {
+  flipper: string;
+  tournamentName: string | null;
+  /** Flipper-Matches erzeugt? */
+  started: boolean;
+  locked: boolean;
+  /** läuft hier gerade ein Spiel? */
+  playing: { name: string; attempt: number; maxAttempts: number | null } | null;
+  /** Warteschlange (Namen in Reihenfolge) */
+  queue: string[];
+  /** bester Score des Turniers an diesem Flipper */
+  best: { name: string; score: number } | null;
+  /** Restzeit in ms (null = keine Endzeit) */
+  endMs: number | null;
+};
+
+function bsTimeText(ms: number): string {
+  const min = Math.ceil(ms / 60000);
+  return min >= 60 ? `NOCH ${Math.floor(min / 60)} STD ${min % 60} MIN` : `NOCH ${min} MIN`;
+}
+
+export function bestScoreDisplay(input: BestScoreDisplayInput): DisplayOutput {
+  const flipperName = displayText(input.flipper) || "FLIPPER";
+  if (!input.started) {
+    return {
+      mode: "lobby",
+      top: "BEST-SCORE - GLEICH GEHT'S LOS",
+      bottom: displayText(input.tournamentName) || "TURNIER",
+      topColor: PINK,
+      bottomColor: GREEN,
+    };
+  }
+  const ended = input.endMs != null && input.endMs <= 0;
+  const bestBlock: DisplayCycleBlock | null = input.best
+    ? { lines: ["HIGHSCORE", displayText(input.best.name), displayScore(input.best.score)], lineColors: [ORANGE, WHITE, BLUE], sec: 8 }
+    : null;
+  const timeBlock: DisplayCycleBlock | null =
+    input.endMs != null && !ended && input.endMs < 30 * 60000
+      ? { lines: ["BEST-SCORE", "ENDE IN", bsTimeText(input.endMs).replace("NOCH ", "")], lineColors: [PINK, WHITE, input.endMs < 10 * 60000 ? YELLOW : GREEN], sec: 6 }
+      : null;
+  const q = input.queue.map((n) => displayText(n)).filter(Boolean);
+
+  // 🔧 gesperrt
+  if (input.locked && !input.playing) {
+    return {
+      mode: "mplay",
+      top: `${flipperName} GESPERRT`,
+      bottom: input.best ? displayScore(input.best.score) : "",
+      topColor: GRAY,
+      bottomColor: GRAY,
+      topStatic: true,
+      lines: [flipperName, "GESPERRT", input.best ? displayScore(input.best.score) : ""],
+      lineColors: [GRAY, GRAY, GRAY],
+    };
+  }
+
+  // ▶️ hier läuft ein Spiel
+  if (input.playing) {
+    const name = displayText(input.playing.name) || "?";
+    const tryText = `VERSUCH ${input.playing.attempt}${input.playing.maxAttempts ? `/${input.playing.maxAttempts}` : ""}`;
+    const cycle: DisplayCycleBlock[] = [{ lines: [flipperName, `${name} SPIELT`, tryText], lineColors: [ORANGE, GREEN, WHITE], sec: 10 }];
+    if (q.length) {
+      cycle.push({
+        lines: ["NAECHSTER", q[0], q.length > 1 ? `+${q.length - 1} WARTEN` : ""],
+        lineColors: [YELLOW, WHITE, GRAY],
+        sec: 6,
+      });
+    }
+    if (bestBlock) cycle.push(bestBlock);
+    if (timeBlock) cycle.push(timeBlock);
+    return {
+      mode: "mplay",
+      top: `${name} SPIELT`,
+      bottom: q.length ? `NAECHSTER: ${q[0]}` : tryText,
+      topColor: GREEN,
+      bottomColor: q.length ? YELLOW : WHITE,
+      topStatic: true,
+      bottomScroll: true,
+      lines: [flipperName, `${name} SPIELT`, q.length ? `NAECHSTER: ${q[0]}` : tryText],
+      lineColors: [ORANGE, GREEN, q.length ? YELLOW : WHITE],
+      ...(cycle.length > 1 ? { cycle } : {}),
+    };
+  }
+
+  // ⏰ Endzeit vorbei, hier läuft nichts mehr
+  if (ended) {
+    return {
+      mode: "highscore",
+      top: "BEST-SCORE BEENDET - KEIN NEUER VERSUCH",
+      bottom: input.best ? displayScore(input.best.score) : "",
+      topColor: PINK,
+      bottomColor: BLUE,
+      ...(input.best ? { lines: ["ENDZEIT", displayText(input.best.name), displayScore(input.best.score)], lineColors: [PINK, WHITE, BLUE] } : {}),
+    };
+  }
+
+  // ⏭️ frei, aber jemand steht an → der ist dran
+  if (q.length) {
+    const cycle: DisplayCycleBlock[] = [
+      { lines: [flipperName, "JETZT DRAN", q[0]], lineColors: [ORANGE, YELLOW, WHITE], sec: 10 },
+    ];
+    if (bestBlock) cycle.push(bestBlock);
+    if (timeBlock) cycle.push(timeBlock);
+    return {
+      mode: "mplay",
+      top: "JETZT DRAN",
+      bottom: q[0],
+      topColor: YELLOW,
+      bottomColor: WHITE,
+      topStatic: true,
+      bottomScroll: true,
+      lines: [flipperName, "JETZT DRAN", q[0]],
+      lineColors: [ORANGE, YELLOW, WHITE],
+      ...(cycle.length > 1 ? { cycle } : {}),
+    };
+  }
+
+  // ✅ frei – anstellen
+  const cycle: DisplayCycleBlock[] = [{ lines: [flipperName, "FREI", "ANSTELLEN!"], lineColors: [ORANGE, GREEN, GREEN], sec: 8 }];
+  if (bestBlock) cycle.push(bestBlock);
+  if (timeBlock) cycle.push(timeBlock);
+  return {
+    mode: "highscore",
+    top: input.best ? `FREI - HIGHSCORE ${displayText(input.best.name)}` : "FREI - ANSTELLEN!",
+    bottom: input.best ? displayScore(input.best.score) : flipperName,
+    topColor: GREEN,
+    bottomColor: BLUE,
+    ...(cycle.length > 1 ? { cycle } : { lines: [flipperName, "FREI", "ANSTELLEN!"], lineColors: [ORANGE, GREEN, GREEN] }),
+  };
+}

@@ -73,7 +73,7 @@ export async function GET(req: Request) {
 const { data: matchPlayers, error: mpErr } = matchIds.length
   ? await sb
       .from("match_players")
-      .select("match_id, player_id, position, start_position, score") // score: für Infobildschirm (/s/CODE/tv)
+      .select("match_id, player_id, position, start_position, score, absent") // score: für Infobildschirm (/s/CODE/tv) · absent: 🕐 nicht angetreten
       .in("match_id", matchIds)
       .order("start_position", { ascending: true })
   : { data: [], error: null as any };

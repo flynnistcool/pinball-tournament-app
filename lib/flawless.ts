@@ -17,6 +17,7 @@ export function flawlessMode(format: string | null | undefined): FlawlessMode {
   const f = String(format ?? "").toLowerCase();
   if (f === "rotation") return "leads";
   if (f === "elimination") return "none";
+  if (f === "best_score") return "none"; // 🏆 kein Match ist vor dem Turnierende entschieden
   return "wins";
 }
 
@@ -52,6 +53,8 @@ type RunData = {
     player_id: string;
     position?: number | null;
     score?: number | string | null;
+    /** 🕐 nicht angetreten (Round the Pinball) – zählt beim "alles fertig?" nicht mit */
+    absent?: boolean | null;
   }[];
 };
 
@@ -118,7 +121,8 @@ export function isUnbeaten(run: PlayerRun | undefined, mode: FlawlessMode): bool
 /** Round the Pinball: sind alle Scores eingetragen (alle Durchgänge fertig)? */
 export function rotationAllDone(data: RunData): boolean {
   const mids = new Set((data.matches ?? []).map((m) => String(m.id)));
-  const mps = (data.match_players ?? []).filter((mp) => mids.has(String(mp.match_id)));
+  // 🕐 "nicht angetreten" zählt nicht – sonst wären die Durchgänge nie "alle fertig"
+  const mps = (data.match_players ?? []).filter((mp) => mids.has(String(mp.match_id)) && mp.absent !== true);
   // wie der Durchgangs-Zähler (lib/rotationTurn.ts): auch ein Score von 0 gilt als eingetragen
   const entered = (v: unknown) => v != null && v !== "" && Number.isFinite(Number(v));
   return mps.length > 0 && mps.every((mp) => entered(mp.score));

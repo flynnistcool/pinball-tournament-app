@@ -240,6 +240,18 @@ export const NOTIFICATIONS: readonly NotificationDef[] = [
     },
   },
   {
+    id: "bsLead",
+    icon: "👑",
+    title: "Best-Score: neue Führung",
+    when: "Best-Score: jemand übernimmt (oder baut aus) die Führung an einem Flipper – erst wenn dort mindestens 2 Spieler einen Score haben",
+    devices: {
+      phone: PHONE_ME,
+      ticker: TICKER,
+      tv: { where: "Karte", seconds: 6, sound: { kind: "ding", label: "Ding" } },
+      admin: { where: "Karte", seconds: 5, sound: SILENT, note: "Antippen schließt" },
+    },
+  },
+  {
     id: "premiereWin",
     icon: "🌟",
     title: "Premieren-Sieg",
@@ -780,6 +792,7 @@ export function serverHandlesKind(kind: string, rotation: boolean): boolean {
       "personal",
       "premiere",
       "premiereWin",
+      "bsLead",
       "wins",
       "photo",
       "blowout",

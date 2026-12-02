@@ -17,6 +17,7 @@ import RotationProgressBar from "@/components/RotationProgressBar";
 import PinballScore from "@/components/PinballScore";
 import PhonePodium from "@/components/PhonePodium";
 import { rotationBlocksFrom, rotationProgress } from "@/lib/rotationTurn";
+import BestScorePhone from "@/components/BestScorePhone"; // 🏆 Best-Score
 import { RoundPointsBars } from "@/components/charts";
 import {
   entryMode,
@@ -235,6 +236,19 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
         finished ? (
           // 🏆 Turnier beendet: Siegerpodest statt "Mein Match"
           <PhonePodium data={data} meId={me.playerId} />
+        ) : phFormat === "best_score" ? (
+          // 🏆 Best-Score: Flipper wählen, anstellen, eigenen Score eintragen
+          <BestScorePhone
+            code={code}
+            token={token}
+            meId={String(me.playerId)}
+            machines={(data.matches ?? []).map((m) => ({
+              matchId: String(m.id),
+              name: String(data.machines.find((x) => String(x.id) === String(m.machine_id ?? ""))?.name ?? "Flipper"),
+            }))}
+            playerName={(pid) => String(data.players.find((p) => String(p.id) === String(pid))?.name ?? "?")}
+            onChanged={load}
+          />
         ) : (
           <MatchTab code={code} token={token} me={me} data={data} reload={load} />
         )

@@ -98,7 +98,7 @@ export async function loadMatchDisplay(
     (chunk) =>
       sb
         .from("match_players")
-        .select("match_id, player_id, score, position, start_position")
+        .select("match_id, player_id, score, position, start_position, absent")
         .in("match_id", chunk)
         .order("match_id")
         .order("player_id")

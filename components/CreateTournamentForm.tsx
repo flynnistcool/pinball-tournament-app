@@ -17,7 +17,8 @@ export type TournamentFormat =
   | "round_robin"
   | "dyp_round_robin"
   | "elimination"
-  | "rotation";
+  | "rotation"
+  | "best_score";
 
 const FORMATS: { value: TournamentFormat; icon: string; label: string; hint: string }[] = [
   { value: "matchplay", icon: "🎯", label: "Matchplay", hint: "Standard – Gruppen spielen je einen Flipper" },
@@ -25,6 +26,7 @@ const FORMATS: { value: TournamentFormat; icon: string; label: string; hint: str
   { value: "swiss", icon: "⚖️", label: "Swiss", hint: "Gleich Starke spielen gegeneinander" },
   { value: "round_robin", icon: "🔄", label: "Round Robin", hint: "Jeder gegen jeden (Beta)" },
   { value: "rotation", icon: "🎰", label: "Rotation", hint: "Alle Spieler spielen jede Maschine" },
+  { value: "best_score", icon: "🏆", label: "Best-Score", hint: "Freie Wahl, mehrere Versuche – bester Score zählt" },
   { value: "elimination", icon: "💥", label: "Crazy Elimination", hint: "Alle gegeneinander, −1 pro Runde" },
   { value: "dyp_round_robin", icon: "👥", label: "DYP Round Robin", hint: "2 vs 2, Teams rotieren" },
 ];
@@ -96,7 +98,7 @@ export default function CreateTournamentForm({
   extraball?: boolean;
   onExtraballChange?: (v: boolean) => void;
 }) {
-  const sizeLocked = format === "dyp_round_robin" || format === "elimination";
+  const sizeLocked = format === "dyp_round_robin" || format === "elimination" || format === "best_score";
   const xbLocked = extraballForced(format); // 🎱 RtP / Timeplay: immer mit Extraball
   const fmt = FORMATS.find((f) => f.value === format);
   const locName = locations.find((l) => l.id === locationId)?.name;
@@ -106,7 +108,13 @@ export default function CreateTournamentForm({
 
   const summary = [
     fmt ? `${fmt.icon} ${fmt.label}` : null,
-    format === "elimination" ? "alle in einem Match" : format === "dyp_round_robin" ? "2 vs 2" : `${matchSize} Spieler pro Maschine`,
+    format === "elimination"
+      ? "alle in einem Match"
+      : format === "dyp_round_robin"
+      ? "2 vs 2"
+      : format === "best_score"
+      ? "jeder spielt, wann und wo er will"
+      : `${matchSize} Spieler pro Maschine`,
     locName ? `📍 ${locName}` : "ohne Location-Import",
     extraball || xbLocked ? "🎱 mit Extraball" : null,
     format === "rotation" ? `⏱️ ${playMinutes} min je Flipper` : null,
@@ -203,6 +211,11 @@ export default function CreateTournamentForm({
           )}
           {format === "dyp_round_robin" && (
             <div className="mt-1.5 text-xs text-neutral-500">DYP ist immer 2 vs 2 (4 Spieler pro Maschine).</div>
+          )}
+          {format === "best_score" && (
+            <div className="mt-1.5 text-xs text-neutral-500">
+              Best-Score: Jeder spielt die Flipper einzeln – Versuche und Endzeit stellst du beim Start ein.
+            </div>
           )}
         </div>
 

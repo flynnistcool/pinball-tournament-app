@@ -27,6 +27,14 @@ import { fetchAllIn } from "@/lib/supabaseChunks";
 import { loadMachineRecords } from "@/lib/feedContextServer";
 import { machineKey } from "@/lib/machineStats";
 import { rotationActiveMap, rotationBlocksFrom } from "@/lib/rotationTurn";
+import { loadBestScore } from "@/lib/bestScoreServer"; // 🏆 Best-Score
+import {
+  BEST_SCORE_FORMAT,
+  attemptsUsed as bsAttemptsUsed,
+  bestFromGames as bsBestFromGames,
+  playingAt as bsPlayingAt,
+  queueOf as bsQueueOf,
+} from "@/lib/bestScore";
 import { finalRankingFromResults, loadMatchDisplay, personalRecords } from "@/lib/displayMatchServer";
 import { personalKey } from "@/lib/recordWatch";
 import { loadStatsExclusions } from "@/lib/statsExclusions";
@@ -48,6 +56,8 @@ import {
   type DisplayRecord,
   type DisplayTimer,
   type RankingEntry,
+  bestScoreDisplay, // 🏆 Best-Score
+  type DisplayOutput,
 } from "@/lib/flipperDisplay";
 
 export const dynamic = "force-dynamic";
@@ -354,6 +364,64 @@ async function displayGet(req: Request) {
         );
       }
 
+      // 🏆 Best-Score: wer spielt hier, wer ist dran, frei/gesperrt, Highscore, Restzeit (lib/flipperDisplay.ts bestScoreDisplay)
+      if (t.format === BEST_SCORE_FORMAT && inTournament) {
+        const bs = await loadBestScore(sb, String(t.code));
+        const recLoc = t.location_id ? String(t.location_id) : locationId;
+        const iconB = recLoc ? (await machineIcons(sb, recLoc))[key] ?? null : null;
+        let outB: DisplayOutput;
+        let activeB: string | null = null;
+        if (!bs.ok) {
+          outB = bestScoreDisplay({ flipper, tournamentName: t.name, started: false, locked: false, playing: null, queue: [], best: null, endMs: null });
+        } else {
+          const st = bs.data;
+          const matchId = Object.keys(st.machineOf).find((mid) => mine.has(String(st.machineOf[mid] ?? ""))) ?? null;
+          const { data: pl } = await sb.from("players").select("id, name").eq("tournament_id", t.id);
+          const nameOfB = new Map(((pl ?? []) as { id: string; name: string | null }[]).map((x) => [String(x.id), String(x.name ?? "?")]));
+          const nm = (pid: string) => nameOfB.get(String(pid)) ?? "?";
+          const playing = matchId ? bsPlayingAt(st.games, matchId) : null;
+          const best = matchId ? Array.from(bsBestFromGames(st.games, matchId).entries()).sort((a, b) => b[1] - a[1])[0] : undefined;
+          activeB = playing ? nm(playing.player_id) : null;
+          outB = bestScoreDisplay({
+            flipper,
+            tournamentName: t.name,
+            started: !!matchId,
+            locked: !!matchId && st.machines.find((m) => m.id === matchId)?.locked === true,
+            playing: playing
+              ? {
+                  name: nm(playing.player_id),
+                  attempt: bsAttemptsUsed(st.games, playing.player_id, matchId as string),
+                  maxAttempts: st.settings.attemptsPerMachine,
+                }
+              : null,
+            queue: matchId ? bsQueueOf(st.queue, matchId).map((q) => nm(q.player_id)) : [],
+            best: best ? { name: nm(best[0]), score: best[1] } : null,
+            endMs: st.settings.endAt ? new Date(st.settings.endAt).getTime() - Date.now() : null,
+          });
+        }
+        return NextResponse.json(
+          {
+            ok: true,
+            ...outB,
+            poll: POLL_SEC,
+            tournament: String(t.code),
+            timer: displayTimerInfo(null, 0),
+            active: activeB,
+            scores: [],
+            best: null,
+            events: [],
+            matchId: null,
+            slides: [],
+            blocks: [],
+            ranking: [],
+            tournamentName: null,
+            deleted: deletedCodes,
+            icon: iconB,
+          },
+          { headers: NO_STORE }
+        );
+      }
+
       const { data: rounds, error: rErr } = await sb
         .from("rounds")
         .select("id, created_at, status")
@@ -385,7 +453,7 @@ async function displayGet(req: Request) {
         }>(allMatchIds, (chunk) =>
           sb
             .from("match_players")
-            .select("match_id, player_id, score, start_position")
+            .select("match_id, player_id, score, start_position, absent")
             .in("match_id", chunk)
             .order("match_id")
             .order("player_id")
@@ -523,7 +591,7 @@ async function displayGet(req: Request) {
           finalCode = String(ft.code);
         }
       }
-      if (ft && !final && (ft.format === "rotation" || MATCH_DISPLAY_FORMATS.has(String(ft.format ?? "")))) {
+      if (ft && !final && (ft.format === "rotation" || ft.format === BEST_SCORE_FORMAT || MATCH_DISPLAY_FORMATS.has(String(ft.format ?? "")))) {
         const [{ data: fPlayers, error: fpErr }, { data: fRounds, error: frErr }] = await Promise.all([
           sb.from("players").select("id, name, profile_id").eq("tournament_id", ft.id),
           sb.from("rounds").select("id, format").eq("tournament_id", ft.id),

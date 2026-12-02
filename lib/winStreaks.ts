@@ -21,6 +21,7 @@ export const STREAK_HOT = 5;
 export function streakMode(format: string | null | undefined): StreakMode {
   const f = String(format ?? "");
   if (f === "timeplay") return "none";
+  if (f === "best_score") return "none"; // 🏆 kein Match ist vor dem Turnierende entschieden
   if (f === "rotation") return "leads";
   return "wins";
 }

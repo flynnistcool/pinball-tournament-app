@@ -64,6 +64,11 @@ import {
 } from "@/lib/speechTexts";
 import { findHalfSavedMatches } from "@/lib/halfSaved";
 import RotationRoundsDialog from "@/components/RotationRoundsDialog";
+import BestScoreStartDialog from "@/components/BestScoreStartDialog"; // 🏆 Best-Score
+import BestScoreBoard from "@/components/BestScoreBoard"; // 🏆 Best-Score
+import BestScoreStats from "@/components/BestScoreStats"; // 🏆 Best-Score
+import BestScoreTimeCard from "@/components/BestScoreTimeCard"; // 🏆 Best-Score
+import { bestScoreSettingsText } from "@/lib/bestScore"; // 🏆 Best-Score
 import RotationMoreRoundsConfirm from "@/components/RotationMoreRoundsConfirm";
 import { supabaseBrowser } from "@/lib/supabaseBrowser";
 import LocationsTab from "./LocationsTab";
@@ -974,8 +979,132 @@ function PlayersList({
   eloShieldedByProfile, // ✅ NEU
   code, // 📱 für den QR-Knopf (Handy-Eingabe)
   isAdmin, // 🔐 QR-Codes nur für Admins; Zuschauer sehen beim eigenen Spieler "Meine Eingabe"
+  rotationPresence = false, // 🕐 Round the Pinball mit Runden: "kommt später" / "ist da"
+  presenceKey = "", // ändert sich, wenn sich Scores/Runden ändern → Liste neu laden
 }: any) {
   const active = (players ?? []).filter((p: any) => p.active);
+  // 🕐 wer ist gerade "kommt später" (Server: /api/rotation/presence)
+  const [awayIds, setAwayIds] = useState<string[]>([]);
+  const [playedIds, setPlayedIds] = useState<string[]>([]); // schon gespielt → "pausieren" statt "kommt später"
+  const [missingIds, setMissingIds] = useState<string[]>([]); // 🕐 später hinzugefügt, noch ohne Flipper → Nachzügler
+  const [presenceBusy, setPresenceBusy] = useState<string | null>(null);
+  useEffect(() => {
+    if (!rotationPresence || !code) {
+      setAwayIds([]);
+      return;
+    }
+    let off = false;
+    fetch(`/api/rotation/presence?code=${encodeURIComponent(code)}&ts=${Date.now()}`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((j) => {
+        if (off) return;
+        setAwayIds(j?.ok ? (j.away ?? []).map(String) : []);
+        setPlayedIds(j?.ok ? (j.played ?? []).map(String) : []);
+        setMissingIds(j?.ok ? (j.missing ?? []).map(String) : []);
+      })
+      .catch(() => undefined);
+    return () => {
+      off = true;
+    };
+  }, [rotationPresence, code, presenceKey]);
+  async function setPresence(playerId: string, name: string, present: boolean) {
+    const played = playedIds.includes(playerId);
+    const msg = present
+      ? `${played ? "▶️" : "✅"} ${name} ${played ? "spielt weiter" : "ist da"}?\n\nEr spielt ab dem aktuellen Durchgang mit. Verpasste Flipper bleiben "nicht angetreten" (im Turnier verloren, ohne Elo/Statistik).`
+      : played
+      ? `⏸️ ${name} pausieren?\n\nSeine noch offenen Flipper werden "nicht angetreten" – niemand wartet auf ihn (im Turnier verloren, ohne Elo/Statistik). Ist er zurück, auf "▶️ weiter" tippen.`
+      : `🕐 ${name} kommt später?\n\nSeine noch offenen Flipper werden "nicht angetreten" – niemand wartet auf ihn. Kommt er, auf "✅ ist da" tippen.`;
+    if (!window.confirm(msg)) return;
+    setPresenceBusy(playerId);
+    try {
+      const r = await fetch("/api/rotation/presence", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, playerId, present }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!j.ok) window.alert(j.error ?? "Fehler");
+      else {
+        setAwayIds((prev) => (present ? prev.filter((x) => x !== playerId) : Array.from(new Set([...prev, playerId]))));
+        if (present && j.missed) window.alert(`✅ ${name} spielt ab jetzt mit. ${j.missed} Flipper zählen als "nicht angetreten".`);
+        onReload?.();
+      }
+    } finally {
+      setPresenceBusy(null);
+    }
+  }
+  // 🕐 Nachzügler einplanen (lib/rotationLatecomer.ts): erst Vorschau, dann bestätigen
+  //  • direkt nach dem 1. Durchgang + freier Flipper → ➕ neuer Flipper (niemand pausiert), er ist da oder kommt später
+  //  • sonst → Nachzügler (andere pausieren reihum, am Ende ein Extra-Durchgang)
+  async function planLatecomer(playerId: string, name: string) {
+    setPresenceBusy(playerId);
+    try {
+      const post = (extra: Record<string, unknown>) =>
+        fetch("/api/rotation/latecomer", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code, playerId, ...extra }),
+        }).then((r) => r.json().catch(() => ({})));
+      const missedLine = (v: any) =>
+        v.missed > 0 ? `❌ ${v.missed} Flipper verpasst er (zählen als „nicht angetreten“: im Turnier verloren, ohne Elo/Statistik).` : "";
+      const wavesLine = (v: any) =>
+        Number(v.totalAfter ?? 0) > Number(v.totalBefore ?? 0) ? `➕ Durchgänge: ${v.totalBefore} → ${v.totalAfter}.` : "";
+
+      // ➕ Variante 2: neue Flipper (geht während/direkt nach der ersten Runde, wenn genug Flipper frei sind)
+      const nm = await post({ mode: "newMachine", present: true });
+      if (!nm.ok && !nm.fallback) return void window.alert(nm.error ?? "Fehler");
+      if (nm.ok) {
+        const v = nm.preview ?? {};
+        const names: string[] = v.machineNames ?? [];
+        const flipperText = names.length > 1 ? `${names.length} neue Flipper (${names.join(", ")})` : `neuer Flipper „${names[0] ?? "?"}“`;
+        const here = window.confirm(
+          `➕ ${name}: ${flipperText} ${names.length > 1 ? "kommen" : "kommt"} dazu – niemand muss pausieren.\n\nIst ${name} schon da?\n\nOK = ✅ ja, spielt sofort mit\nAbbrechen = 🕐 kommt später (Flipper werden übersprungen, bis er da ist)`
+        );
+        const lines = [
+          `➕ ${flipperText} für ${name}?`,
+          "",
+          `▶️ Er spielt ${v.plays} Flipper${v.firstWave ? ` – ab Durchgang ${v.firstWave}` : ""}${here ? "" : " (sobald er da ist)"}.`,
+          missedLine(v),
+          `Alle anderen spielen ${names.length > 1 ? "die neuen Flipper" : "den neuen Flipper"} zusätzlich – niemand pausiert.`,
+          wavesLine(v),
+          here ? "" : "🕐 Er steht auf „kommt später“ – wenn er da ist, auf „✅ ist da“ tippen.",
+          "",
+          `(${names.length > 1 ? "Die Flipper kannst" : "Den Flipper kannst"} du danach noch tauschen, solange dort kein Score steht.)`,
+        ].filter((x, i, arr) => x !== "" || (i > 0 && arr[i - 1] !== ""));
+        if (!window.confirm(lines.join("\n"))) return;
+        const k = await post({ mode: "newMachine", present: here, apply: true });
+        if (!k.ok) return void window.alert(k.error ?? "Fehler");
+        setMissingIds((prev) => prev.filter((x) => x !== playerId));
+        if (!here) setAwayIds((prev) => Array.from(new Set([...prev, playerId])));
+        onReload?.();
+        return;
+      }
+
+      // 🕐 Variante 3: Nachzügler
+      const j = await post({});
+      if (!j.ok) return void window.alert(j.error ?? "Fehler");
+      const v = j.preview ?? {};
+      const lines = [
+        `🕐 ${name} als Nachzügler einplanen?`,
+        "",
+        nm.noFree ? `(Mit neuen Flippern ginge es noch glatt – dafür bräuchte es ${nm.needed} freie, frei: ${nm.free}.)` : "",
+        v.plays > 0
+          ? `▶️ Er spielt ${v.plays} Flipper${v.firstWave ? ` – ab Durchgang ${v.firstWave}` : ""}.`
+          : "⚠️ Es ist kein Flipper mehr frei – er würde nur als „nicht angetreten“ geführt.",
+        missedLine(v),
+        v.paused?.length ? `⏸️ Dafür pausieren reihum: ${v.paused.join(", ")}.` : "",
+        v.paused?.length ? (Number(v.totalAfter) - Number(v.totalBefore) > 1 ? `Sie holen ihre Flipper in ${Number(v.totalAfter) - Number(v.totalBefore)} Extra-Durchgängen am Ende nach.` : "Sie holen ihren Flipper im Extra-Durchgang am Ende nach.") : "",
+        wavesLine(v),
+      ].filter((x, i) => x !== "" || i === 1);
+      if (!window.confirm(lines.join("\n"))) return;
+      const k = await post({ apply: true });
+      if (!k.ok) return void window.alert(k.error ?? "Fehler");
+      setMissingIds((prev) => prev.filter((x) => x !== playerId));
+      onReload?.();
+    } finally {
+      setPresenceBusy(null);
+    }
+  }
   const inactive = (players ?? []).filter((p: any) => !p.active);
   const ifpaBadgeOn = useBadgeOn("player:ifpa"); // 🌍 IFPA-Weltrang am Namen
   const profilesById: Record<string, any> = {};
@@ -1110,6 +1239,44 @@ const kBadgeClass =
                 </div>
 
                 <div className="ml-auto flex items-center gap-2">
+                  {/* 🕐 Round the Pinball: kommt später / ist da */}
+                  {rotationPresence && isAdmin && !locked ? (
+                    missingIds.includes(String(p.id)) ? (
+                      <button
+                        type="button"
+                        disabled={presenceBusy === String(p.id)}
+                        onClick={() => planLatecomer(String(p.id), String(p.name ?? "?"))}
+                        className="rounded-full border-2 border-sky-400 bg-sky-50 px-2.5 py-1 text-xs font-bold text-sky-800 hover:bg-sky-100 disabled:opacity-50"
+                        title="Später dazugekommen: direkt nach dem 1. Durchgang mit neuem Flipper, sonst ab dem nächsten Durchgang (andere pausieren reihum, am Ende ein Extra-Durchgang)"
+                      >
+                        🕐 Nachzügler einplanen
+                      </button>
+                    ) : awayIds.includes(String(p.id)) ? (
+                      <button
+                        type="button"
+                        disabled={presenceBusy === String(p.id)}
+                        onClick={() => setPresence(String(p.id), String(p.name ?? "?"), true)}
+                        className="rounded-full border-2 border-amber-400 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                        title="Er ist jetzt da – ab dem aktuellen Durchgang mitspielen"
+                      >
+                        {playedIds.includes(String(p.id)) ? "⏸️ pausiert · ▶️ weiter?" : "🕐 kommt später · ✅ ist da?"}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={presenceBusy === String(p.id)}
+                        onClick={() => setPresence(String(p.id), String(p.name ?? "?"), false)}
+                        className="rounded-full border px-2 py-1 text-xs text-neutral-500 hover:bg-neutral-50 disabled:opacity-50"
+                        title={
+                          playedIds.includes(String(p.id))
+                            ? "Pausieren – seine Flipper werden übersprungen, bis er weiterspielt (ohne Elo/Statistik)"
+                            : "Kommt später – seine Flipper werden übersprungen, bis er da ist (ohne Elo/Statistik)"
+                        }
+                      >
+                        {playedIds.includes(String(p.id)) ? "⏸️" : "🕐"}
+                      </button>
+                    )
+                  ) : null}
                   {code ? (
                     isAdmin ? (
                       // 📱 QR auch bei beendeten Turnieren (Handy zeigt dann Podest/Bilanz, Eintragen sperrt der Server)
@@ -7916,8 +8083,8 @@ try {
   }
 
   async function autoAssignPositionsByScore(matchId: string, mps: any[]) {
-  // nur Teilnehmer mit player_id
-  const rows = mps.filter((x) => x.player_id);
+  // nur Teilnehmer mit player_id – 🕐 "nicht angetreten" (absent) bekommt keinen Platz (0 Punkte, keine Elo/Statistik)
+  const rows = mps.filter((x) => x.player_id && x.absent !== true);
 
   // müssen alle scores haben
   // 🏋️ Solo-Match (nur 1 Spieler: Timeplay allein, Abenteuer-Score-Ziel …): auch er bekommt Platz 1, damit Match
@@ -9317,9 +9484,11 @@ disabled={
 
               // 🔒 Rotation: noch nicht dran (weiß, ohne Score) → Score-Feld gesperrt.
               // Editierbar: wer blau ist und wer schon einen Score hat (bis Turnierende).
+              // 🕐 nicht angetreten (kommt später / Nachzügler): kein Score, keine Platzierung
+              const isAbsentSlot = (mp as any)?.absent === true;
               const rotationWaitLocked =
                 // auch dann gesperrt, wenn an diesem Flipper gerade niemand blau ist (Durchgang läuft woanders weiter)
-                isRotationFormat && !locked && !isActiveAtMachine && !hasSavedScore;
+                (isRotationFormat && !locked && !isActiveAtMachine && !hasSavedScore) || isAbsentSlot;
 
               // 📈 Siegchance + ★ Favorit (lib/favorite.ts): Elo + Flipper-Winrate + Turnierform + Bilanz am Flipper.
               // Solange das Match unberührt ist, werden die Chancen eingefroren (lib/chanceSnapshots.ts → 🧊 Favoritensturz).
@@ -10008,7 +10177,7 @@ return (
       onFocus={() =>
         setScoreFocusKey(k(mp.match_id, mp.player_id))
       }
-      placeholder={rotationWaitLocked ? "noch nicht dran" : "0"}
+      placeholder={(mp as any)?.absent === true ? "nicht angetreten" : rotationWaitLocked ? "noch nicht dran" : "0"}
       className="h-7 rounded-md px-2 py-1 text-xs sm:h-7 sm:px-3 sm:py-2 sm:h-5 max-h-5 w--[115px] max-w-[115px]  text-xs [text-size-adjust:100%] [-webkit-text-size-adjust:100%]"
       disabled={locked || rotationWaitLocked}
       onDigitsChange={(cleaned) => {
@@ -10586,7 +10755,7 @@ if (sessionStorage.getItem("activity_bumped") !== "1") {
   const [newPlayMinutes, setNewPlayMinutes] = useState(10); // ⏱️ RtP: Zeit je Flipper
 
   const [tournamentFormat, setTournamentFormat] =
-    useState<"matchplay" | "timeplay" | "swiss" | "round_robin" | "dyp_round_robin" | "elimination" | "rotation">("matchplay");
+    useState<"matchplay" | "timeplay" | "swiss" | "round_robin" | "dyp_round_robin" | "elimination" | "rotation" | "best_score">("matchplay");
 
   const [templateTournamentId, setTemplateTournamentId] =
     useState<string>("");
@@ -12235,8 +12404,22 @@ const matchSize =
   }
 
   async function finishTournament() {
+    // 🏆 Best-Score: Spieler ohne Score an einem Flipper sind normal (0 Punkte dort) → keine "offene Matches"-Warnung
+    const bsFinish = String(data?.tournament?.format ?? "") === "best_score";
+    if (
+      bsFinish &&
+      !confirm(
+        "🏆 Best-Score beenden?\n\n" +
+          "• Es zählt der beste Score je Spieler und Flipper.\n" +
+          "• Wer einen Flipper nicht gespielt hat, bekommt dort 0 Punkte.\n" +
+          "• Laufende Spiele müssen vorher eingetragen oder abgebrochen sein.\n" +
+          "• Elo wird jetzt einmal je Flipper berechnet.\n\n" +
+          "Danach ist nichts mehr änderbar."
+      )
+    )
+      return;
     // ⚠️ Offene Matches (ohne Ergebnis)? → deutlich warnen, sonst bleiben sie für immer "läuft"
-    const openList = findOpenMatches(data as any);
+    const openList = bsFinish ? [] : findOpenMatches(data as any);
     if (openList.length) {
       const lines = openList
         .slice(0, 6)
@@ -12256,10 +12439,26 @@ const matchSize =
       )
         return;
     }
-    if (!confirm("Turnier wirklich beenden? Danach ist nichts mehr änderbar."))
+    if (!bsFinish && !confirm("Turnier wirklich beenden? Danach ist nichts mehr änderbar."))
       return;
 
     const tvWin = openTvWindowNow();
+    // 🏆 Best-Score: Flipper abschließen (lehnt ab, solange noch Spiele laufen), dann Elo einmal rechnen
+    if (bsFinish) {
+      const cr = await fetch("/api/best-score/close", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      });
+      const cj = await cr.json().catch(() => ({}));
+      if (!cj?.ok) {
+        closeTvWindow(tvWin);
+        alert(cj?.error ?? "Best-Score konnte nicht abgeschlossen werden.");
+        await reloadAll();
+        return;
+      }
+      await recalcElo(); // Runden sind jetzt "finished" → Elo je Flipper (jeder gegen jeden, wie Round the Pinball)
+    }
     if (ADMIN_FINISH_CELEBRATION) playWinnerSounds();
 
     const res = await fetch("/api/tournaments/finish", {
@@ -12474,7 +12673,7 @@ async function registerFinalWin(playerId: string, winnerName: string, tvWin: Win
         const rr = await fetch(`/api/adventure/run?code=${encodeURIComponent(code)}`, { cache: "no-store" });
         const jj = await rr.json().catch(() => ({}));
         const styleName = (t: any) =>
-          t.format === "rotation" ? `🔄 Round the Pinball${t.play_minutes ? ` (${t.play_minutes} Min)` : ""}` : t.format === "timeplay" ? "⏱️ Time-Attack" : "⚔️ Matchplay";
+          t.format === "rotation" ? `🔄 Round the Pinball${t.play_minutes ? ` (${t.play_minutes} Min)` : ""}` : t.format === "timeplay" ? "⏱️ Time-Attack" : t.format === "best_score" ? "🏆 Best-Score" : "⚔️ Matchplay";
         list = (jj?.tournaments ?? []).map((t: any) => `• ${styleName(t)} – ${t.code}`).join("\n");
       } catch {
         /* Liste ist nur Zusatz */
@@ -13339,30 +13538,41 @@ async function reloadAll() {
   }
 
 
-  async function toggleMachine(machineId: string) {
+  // ⚡ Flipper aktiv/inaktiv (Nutzer 2026-12-02): Schalter springt SOFORT um, Speichern im Hintergrund,
+  // mehrere Flipper schnell hintereinander möglich; neu geladen wird erst 1,5 s nach dem letzten Klick.
+  const machineReloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  function toggleMachine(machineId: string) {
     if (locked) return;
-    setBusy(true);
     setNotice(null);
-
-    try {
-      const res = await fetch("/api/machines/toggle", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code, machineId }),
-      });
-
-      const j = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setNotice(j.error ?? "Fehler beim Aktualisieren der Maschine");
-        return;
-      }
-
-      await reloadAll();
-    } catch (e) {
-      setNotice("Netzwerkfehler beim Aktualisieren der Maschine");
-    } finally {
-      setBusy(false);
-    }
+    // sofort anzeigen
+    setData((prev: any) =>
+      prev
+        ? {
+            ...prev,
+            machines: (prev.machines ?? []).map((m: any) =>
+              String(m.id) === String(machineId) ? { ...m, active: !m.active } : m
+            ),
+          }
+        : prev
+    );
+    const scheduleReload = () => {
+      if (machineReloadTimerRef.current) clearTimeout(machineReloadTimerRef.current);
+      machineReloadTimerRef.current = setTimeout(() => {
+        machineReloadTimerRef.current = null;
+        void reloadAll();
+      }, 1500);
+    };
+    fetch("/api/machines/toggle", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, machineId }),
+    })
+      .then(async (res) => {
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok) setNotice(j.error ?? "Fehler beim Aktualisieren der Maschine");
+      })
+      .catch(() => setNotice("Netzwerkfehler beim Aktualisieren der Maschine"))
+      .finally(scheduleReload); // bei Fehler zeigt das Neuladen wieder den echten Stand
   }
 
   async function addMachine() {
@@ -13410,6 +13620,8 @@ async function reloadAll() {
 }, [rounds]);
 
   const isRotationFormat = String(data?.tournament?.format ?? "") === "rotation";
+  // 🏆 Best-Score: eigenes Startfenster + eigene Flipper-Übersicht (components/BestScore*.tsx)
+  const isBestScoreFormat = String(data?.tournament?.format ?? "") === "best_score";
   // ⚔️ Round the Pinball: "Duelle des Abends" einmal oben (statt pro Flipper) – einmal pro Runde laden
   const rtpRivalryOn = isRotationFormat && data?.tournament?.status !== "finished";
   // 🎉 Gegner-Ereignisse nach Matches (Serie gerissen / Erzfeind besiegt / Jubiläum) – alle Formate außer Timeplay/DYP
@@ -14592,6 +14804,7 @@ if (rotEndTimeoutRef.current != null) {
 
   // 🎰 Round the Pinball: Fenster "Anzahl Flipper" vor dem Erzeugen (components/RotationRoundsDialog.tsx)
   const [rotRoundsDialogOpen, setRotRoundsDialogOpen] = useState(false);
+  const [bsStartOpen, setBsStartOpen] = useState(false); // 🏆 Best-Score: Startfenster
   // 🧱 Rückfrage "Alle Durchgänge gespielt – weitermachen?" vor dem Nachlegen
   const [rotMoreConfirmOpen, setRotMoreConfirmOpen] = useState(false);
   const [rotStartSignal, setRotStartSignal] = useState<number | null>(null);
@@ -14710,6 +14923,15 @@ if (rotEndTimeoutRef.current != null) {
     if (pbArcade) return arcadeNextStage(); // 🕹️
     if (pbAdventure) {
       alert("🗺️ Im Abenteuer startest du Kämpfe auf der Karte oben (⚔️ Kämpfen).");
+      return;
+    }
+    // 🏆 Best-Score: einmal starten (Fenster mit Einstellungen), danach keine weiteren Runden
+    if (isBestScoreFormat) {
+      if ((rounds ?? []).length > 0) {
+        setNotice("🏆 Best-Score läuft schon – alle Flipper sind erzeugt.");
+        return;
+      }
+      setBsStartOpen(true);
       return;
     }
     const rotationMachineCount: number | null =
@@ -15252,6 +15474,35 @@ const tasksById = useMemo(() => {
             body: JSON.stringify({ code, weight: w }),
           }).catch(() => {});
           void createRound({ dypWeight: w });
+        }}
+      />
+      <BestScoreStartDialog
+        open={bsStartOpen}
+        players={(data?.players ?? []).filter((p: any) => p?.active !== false).length}
+        machineNames={(data?.machines ?? []).filter((m: any) => m?.active).map((m: any) => String(m?.name ?? "Flipper"))}
+        busy={busy}
+        onCancel={() => setBsStartOpen(false)}
+        onConfirm={async (settings) => {
+          setBusy(true);
+          setNotice(null);
+          try {
+            const r = await fetch("/api/best-score/start", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ code, settings, useElo }),
+            });
+            const j = await r.json().catch(() => ({}));
+            if (!j.ok) {
+              setNotice(j.error ?? "Fehler beim Start");
+              return;
+            }
+            setBsStartOpen(false);
+            await reloadAll();
+          } catch {
+            setNotice("Netzwerkfehler – Turnier wurde nicht gestartet.");
+          } finally {
+            setBusy(false);
+          }
         }}
       />
       <RotationRoundsDialog
@@ -15858,7 +16109,7 @@ const tasksById = useMemo(() => {
                       : ""
                   }
                 >
-                  Runde erzeugen + Maschinen zuweisen
+                  {isBestScoreFormat ? "🏆 Turnier starten" : "Runde erzeugen + Maschinen zuweisen"}
                 </Button>
               </div>
                   <Button
@@ -15989,7 +16240,7 @@ const tasksById = useMemo(() => {
             : ""
         }
       >
-        Runde erzeugen + Maschinen zuweisen
+        {isBestScoreFormat ? "🏆 Turnier starten" : "Runde erzeugen + Maschinen zuweisen"}
       </Button>
       
       <Button
@@ -16099,6 +16350,8 @@ const tasksById = useMemo(() => {
         eloShieldedByProfile={eloShieldedByProfile}  // ✅ HIER
         code={code}
         isAdmin={isAdmin}
+        rotationPresence={String(data?.tournament?.format ?? "") === "rotation" && (data?.rounds ?? []).length > 0 && data?.tournament?.status !== "finished"}
+        presenceKey={`${(data?.players ?? []).length}|${(data?.rounds ?? []).length}|${(data?.match_players ?? []).filter((x: any) => x?.score != null || x?.absent).length}`}
       />
       <div ref={tournamentLeaderboardRef} />
       <Stats code={code} tournamentName={tournamentName} />
@@ -16119,7 +16372,35 @@ const tasksById = useMemo(() => {
         onTower={() => setArcadeMoment("tower")}
       />
     ) : null}
-    {pbAdventure && !advLastRound ? (
+    {isBestScoreFormat ? (
+      <div className="space-y-4">
+      <BestScoreBoard
+        code={code}
+        isAdmin={!!isAdmin && data?.tournament?.status !== "finished"}
+        matches={matches ?? []}
+        machinesInfoById={machinesInfoById}
+        players={(data?.players ?? [])
+          .filter((p: any) => p?.active !== false)
+          .map((p: any) => ({ id: String(p.id), name: String(p.name ?? "?") }))
+          .sort((a: any, b: any) => a.name.localeCompare(b.name, "de"))}
+        onChanged={() => void reloadAll()}
+        settingsText={bestScoreSettingsText({
+          attemptsPerMachine: data?.tournament?.bs_attempts_per_machine ?? null,
+          attemptsTotal: data?.tournament?.bs_attempts_total ?? null,
+          endAt: data?.tournament?.bs_end_at ?? null,
+        })}
+      />
+      {/* 📊 Statistik des Abends (lib/bestScoreStats.ts) */}
+      <BestScoreStats
+        code={code}
+        machines={(matches ?? []).map((m: any) => ({
+          matchId: String(m.id),
+          name: String(machinesInfoById?.[String(m.machine_id ?? "")]?.name ?? "Flipper"),
+        }))}
+        players={(data?.players ?? []).map((p: any) => ({ id: String(p.id), name: String(p.name ?? "?") }))}
+      />
+      </div>
+    ) : pbAdventure && !advLastRound ? (
       <div className="rounded-2xl border border-dashed bg-white p-4 text-center text-sm text-neutral-500">
         ⚔️ Noch kein Kampf – starte ihn oben auf der Karte.
       </div>
@@ -16147,6 +16428,8 @@ const tasksById = useMemo(() => {
   <div className="sticky top-4">
     {!pbAdventure ? (
     <>
+    {/* 🏆 Best-Score: Restzeit immer im Blick */}
+    {isBestScoreFormat ? <BestScoreTimeCard code={code} finished={data?.tournament?.status === "finished"} /> : null}
     <MiniLeaderboard
       code={code}
       rotation={isRotationFormat}
@@ -16821,7 +17104,7 @@ const tasksById = useMemo(() => {
               : "Neue Runde erzeugen und Flipper zuweisen"
           }
         >
-          {pbArcade ? "▶ Nächste Stufe" : "🎲 Neue Runde"}
+          {pbArcade ? "▶ Nächste Stufe" : isBestScoreFormat ? "🏆 Turnier starten" : "🎲 Neue Runde"}
         </Button>
         ) : null}
 

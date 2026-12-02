@@ -104,7 +104,7 @@ export async function POST(req: Request) {
 
   const { data: mpsRaw, error: mpErr } = await sb
     .from("match_players")
-    .select("player_id, score, position, start_position")
+    .select("player_id, score, position, start_position, absent")
     .eq("match_id", matchId);
   if (mpErr) return fail(mpErr.message, 500);
   const mps = (mpsRaw ?? []) as {
@@ -124,7 +124,7 @@ export async function POST(req: Request) {
       : { data: [] as { id: string }[] };
     const allIds = (allMatches ?? []).map((x: { id: string }) => String(x.id));
     const { data: allMps } = allIds.length
-      ? await sb.from("match_players").select("match_id, player_id, start_position, score").in("match_id", allIds)
+      ? await sb.from("match_players").select("match_id, player_id, start_position, score, absent").in("match_id", allIds)
       : { data: [] };
     const active = rotationActiveMap(allIds, allMps ?? []);
     if (active[matchId] !== String(myId)) return fail("Du bist an diesem Flipper gerade nicht dran", 403);

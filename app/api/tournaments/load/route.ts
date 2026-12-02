@@ -38,6 +38,17 @@ async function handle(codeRaw: string) {
   // ⏱️ Spielzeit je Flipper (supabase_play_minutes.sql) – eigene Abfrage
   const { data: pmRow } = await sb.from("tournaments").select("play_minutes").eq("id", t.id).maybeSingle();
   (t as any).play_minutes = (pmRow as any)?.play_minutes ?? null;
+  // 🏆 Best-Score-Einstellungen (supabase_best_score.sql) – eigene Abfrage, fehlen die Spalten: unbegrenzt
+  if ((t as any).format === "best_score") {
+    const { data: bs } = await sb
+      .from("tournaments")
+      .select("bs_attempts_per_machine, bs_attempts_total, bs_end_at")
+      .eq("id", t.id)
+      .maybeSingle();
+    (t as any).bs_attempts_per_machine = (bs as any)?.bs_attempts_per_machine ?? null;
+    (t as any).bs_attempts_total = (bs as any)?.bs_attempts_total ?? null;
+    (t as any).bs_end_at = (bs as any)?.bs_end_at ?? null;
+  }
   // 🕹️ Arcade-Lauf (supabase_arcade.sql) – eigene Abfrage: fehlen die Spalten, ist es einfach kein Arcade-Lauf
   const { data: ar } = await sb
     .from("tournaments")
@@ -166,7 +177,7 @@ async function handle(codeRaw: string) {
     ? await sb
         .from("match_players")
         // 👇 team ist wichtig für DYP (2vs2)
-        .select("match_id, player_id, position, start_position, score, time_ms, team")
+        .select("match_id, player_id, position, start_position, score, time_ms, team, absent")
         .in("match_id", matchIds)
         .order("start_position", { ascending: true })
     : { data: [] as any[], error: null };

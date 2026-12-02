@@ -452,6 +452,14 @@ export async function POST(req: Request) {
     );
   }
 
+  // 🏆 Best-Score hat einen eigenen Start (/api/best-score/start) – hier nie als Matchplay behandeln
+  if (t.format === "best_score") {
+    return NextResponse.json(
+      { ok: false, error: "Best-Score: Turnier über „🏆 Turnier starten“ beginnen (eigenes Fenster)." },
+      { status: 400 }
+    );
+  }
+
   const locationId = String((t as any)?.location_id ?? "").trim();
 
   const tournamentFormat: "matchplay" | "timeplay" | "swiss" | "round_robin" | "dyp_round_robin" | "elimination" | "rotation" =

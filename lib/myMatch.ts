@@ -22,6 +22,8 @@ export type MmMatchPlayer = {
   position: number | null;
   start_position?: number | null;
   score: number | string | null;
+  /** 🕐 nicht angetreten (Round the Pinball, Nachzügler) */
+  absent?: boolean | null;
 };
 export type MmData = {
   tournament: { format?: string | null; status?: string | null; name?: string | null };

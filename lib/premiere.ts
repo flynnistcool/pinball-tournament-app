@@ -35,6 +35,8 @@ type PData = {
     start_position?: number | null;
     score?: number | string | null;
     position?: number | null;
+    /** 🕐 nicht angetreten – keine Premiere ankündigen */
+    absent?: boolean | null;
   }[];
 };
 
@@ -46,6 +48,8 @@ export function premiereSlots(data: PData, prior: PPrior): PremiereSlot[] {
   const mps = data.match_players ?? [];
   if (!matches.length || !mps.length) return [];
   const rotation = String(data.tournament?.format ?? "") === "rotation";
+  // 🏆 Best-Score: alle stehen bei allen Flippern in der Wertung → Premiere erst, wenn dort ein Score steht
+  const bestScore = String(data.tournament?.format ?? "") === "best_score";
   const profOf = new Map((data.players ?? []).map((p) => [String(p.id), p.profile_id ? String(p.profile_id) : null]));
   const machineName = new Map((data.machines ?? []).map((m) => [String(m.id), m.name ?? null]));
   const machineOfMatch = new Map(matches.map((m) => [String(m.id), String(m.machine_id ?? "")]));
@@ -74,6 +78,7 @@ export function premiereSlots(data: PData, prior: PPrior): PremiereSlot[] {
   const seen = new Set<string>();
   const out: PremiereSlot[] = [];
   for (const mp of sorted) {
+    if (mp.absent === true) continue; // 🕐 nicht angetreten: er spielt diesen Flipper (noch) nicht
     const pid = String(mp.player_id);
     const prof = profOf.get(pid);
     if (!prof) continue;
@@ -84,7 +89,11 @@ export function premiereSlots(data: PData, prior: PPrior): PremiereSlot[] {
     if (seen.has(pk)) continue;
     seen.add(pk);
     if (pk in prior.personal || played.has(pk) || excluded.has(prof)) continue;
-    const active = waveOf ? (waveOf.get(`${mp.match_id}|${pid}`) ?? 9999) <= curWave : true;
+    const active = bestScore
+      ? (mp as { score?: unknown }).score != null && (mp as { score?: unknown }).score !== ""
+      : waveOf
+      ? (waveOf.get(`${mp.match_id}|${pid}`) ?? 9999) <= curWave
+      : true;
     out.push({ matchId: String(mp.match_id), playerId: pid, profileId: prof, machineName: mName ?? "?", active });
   }
   return out;

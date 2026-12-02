@@ -6,6 +6,7 @@ const FORMAT_LABELS: Record<string, string> = {
   swiss: "⚖️ Swiss",
   round_robin: "🔄 Round Robin",
   rotation: "🎰 Round the Pinball",
+  best_score: "🏆 Best-Score",
   elimination: "💥 Elimination",
   dyp_round_robin: "👥 DYP",
 };

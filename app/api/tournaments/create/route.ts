@@ -19,7 +19,8 @@ export async function POST(req: Request) {
     rawFormat === "dyp_round_robin" ||
     rawFormat === "elimination" ||
     rawFormat === "rotation" ||
-    rawFormat === "timeplay"
+    rawFormat === "timeplay" ||
+    rawFormat === "best_score" // 🏆 Best-Score (supabase_best_score.sql)
       ? rawFormat
       : "matchplay";
 
@@ -32,8 +33,8 @@ const matchSizeRaw = Number(body.matchSize ?? body.match_size ?? 4);
 
 // ✅ Default: alle Formate außer rotation bleiben streng 2|3|4
 let match_size: number =
-  format === "rotation"
-    ? Math.max(2, Math.floor(matchSizeRaw || 4)) // ✅ Rotation: beliebig ab 2
+  format === "rotation" || format === "best_score"
+    ? Math.max(2, Math.floor(matchSizeRaw || 4)) // ✅ Rotation/Best-Score: beliebig ab 2 (alle spielen jeden Flipper)
     : ([2, 3, 4] as const).includes(matchSizeRaw as any)
     ? (matchSizeRaw as 2 | 3 | 4)
     : 4;

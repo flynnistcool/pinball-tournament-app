@@ -95,7 +95,7 @@ export async function POST(req: Request) {
     ? await fetchAllIn<MmData["match_players"][number]>(matchIds, (chunk) =>
         sb
           .from("match_players")
-          .select("match_id, player_id, position, start_position, score")
+          .select("match_id, player_id, position, start_position, score, absent")
           .in("match_id", chunk)
           .order("match_id")
           .order("player_id")
