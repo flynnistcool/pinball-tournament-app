@@ -5,7 +5,7 @@
 // useBestScoreLive lädt den Stand (öffentlich, /api/public/best-score) alle 5 s.
 
 import { useEffect, useState } from "react";
-import { bestScoreEnded, bestScoreSettingsText, playingAt, queueOf, type BsState } from "@/lib/bestScore";
+import { bestScoreEnded, bestScoreRestText, bestScoreSettingsText, playingAt, queueOf, type BsState } from "@/lib/bestScore";
 
 export function useBestScoreLive(code: string, on: boolean): BsState | null {
   const [state, setState] = useState<BsState | null>(null);
@@ -46,7 +46,7 @@ export default function BestScoreTvStrip({
 }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 15000);
+    const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
   if (!state) return null;
@@ -61,7 +61,7 @@ export default function BestScoreTvStrip({
         <span className="text-lg font-bold text-amber-300">🏆 Best-Score</span>
         {endMs != null ? (
           <span className={"rounded-full px-3 py-0.5 font-semibold " + (ended ? "bg-red-500/20 text-red-300" : endMs < 600000 ? "bg-amber-400/20 text-amber-200" : "bg-white/10")}>
-            {ended ? "⏰ Endzeit erreicht – laufende Spiele noch fertig" : `⏳ noch ${Math.floor(endMs / 3600000) > 0 ? `${Math.floor(endMs / 3600000)} h ` : ""}${Math.ceil((endMs % 3600000) / 60000)} min`}
+            {ended ? "⏰ Endzeit erreicht – laufende Spiele noch fertig" : `⏳ noch ${bestScoreRestText(endMs)}`}
           </span>
         ) : null}
         <span>

@@ -118,6 +118,14 @@ export function queueOf(queue: readonly BsQueueEntry[], matchId: string): BsQueu
     .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || String(a.id).localeCompare(String(b.id)));
 }
 
+/** Restzeit als Text: "1 h 5 min", "9 min" – in der letzten Minute in Sekunden ("42 s") */
+export function bestScoreRestText(ms: number): string {
+  if (ms < 60000) return `${Math.max(0, Math.ceil(ms / 1000))} s`;
+  const totalMin = Math.ceil(ms / 60000);
+  if (totalMin >= 60) return `${Math.floor(totalMin / 60)} h ${totalMin % 60} min`;
+  return `${totalMin} min`;
+}
+
 /** Endzeit erreicht? */
 export function bestScoreEnded(settings: BestScoreSettings, now: number = Date.now()): boolean {
   return !!settings.endAt && new Date(settings.endAt).getTime() <= now;

@@ -41,6 +41,8 @@ import { loadStatsExclusions } from "@/lib/statsExclusions";
 import { effectiveMinutes } from "@/lib/playMinutes";
 import { adventureDisplay } from "@/lib/adventureDisplay";
 import { loadRunByCode } from "@/lib/adventureServer";
+import { isInfoDisplay } from "@/lib/infoDisplay";
+import { loadInfoDisplay } from "@/lib/infoDisplayServer";
 import {
   displayText,
   displayPinList,
@@ -152,6 +154,32 @@ async function displayGet(req: Request) {
       const loc = (locs ?? []).find((l: { name: string | null }) => machineKey(l.name) === machineKey(locationName));
       if (!loc) return fail("Location nicht gefunden", 404);
       locationId = String((loc as { id: string }).id);
+    }
+
+    // 📟 Info-Display (FLIPPER = "Info", an keinem Flipper): Leaderboard, Stand, Highscores, Ticker – lib/infoDisplay.ts
+    if (isInfoDisplay(flipper)) {
+      const info = await loadInfoDisplay(sb, { locationId, locationName: locationName || null, allTime: (id) => allTimeRecords(sb, id) });
+      return NextResponse.json(
+        {
+          ok: true,
+          ...info.out,
+          poll: info.poll,
+          tournament: info.tournament,
+          timer: displayTimerInfo(null, 0),
+          active: null,
+          scores: [],
+          best: null,
+          events: [],
+          matchId: null,
+          slides: [],
+          blocks: [],
+          ranking: info.ranking,
+          tournamentName: info.tournamentName,
+          deleted: [],
+          icon: null,
+        },
+        { headers: NO_STORE }
+      );
     }
 
     type TRow = {

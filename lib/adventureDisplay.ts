@@ -138,7 +138,7 @@ export function adventureDisplay(input: {
 }
 
 /** Gegner des laufenden Kampfs (Weg-Gegner oder aktueller Gegner am Ort) – für Boss-Erkennung */
-function fightEnemy(map: AdvMapData, st: AdvState): AdvEnemy | null {
+export function fightEnemy(map: AdvMapData, st: AdvState): AdvEnemy | null {
   const f = st.fight;
   if (!f) return null;
   if (f.pathEnemy) return f.pathEnemy;

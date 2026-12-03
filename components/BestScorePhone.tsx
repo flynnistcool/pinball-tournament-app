@@ -10,6 +10,7 @@ import {
   attemptsUsed,
   bestFromGames,
   bestScoreEnded,
+  bestScoreRestText,
   canQueueReason,
   canStartReason,
   placesFromScores,
@@ -70,6 +71,12 @@ export default function BestScorePhone({
     }, 5000);
     return () => clearInterval(t);
   }, [load]);
+
+  // ⏳ Restzeit jede Sekunde neu (in der letzten Minute in Sekunden)
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
 
   async function act(action: string, matchId: string, extra: Record<string, unknown> = {}) {
     setBusy(true);
@@ -134,7 +141,7 @@ export default function BestScorePhone({
       <div className="flex flex-wrap gap-2 text-sm">
         {endMs != null ? (
           <span className={"rounded-full px-3 py-1 font-semibold " + (ended ? "bg-red-100 text-red-700" : endMs < 600000 ? "bg-amber-100 text-amber-800" : "bg-white text-neutral-700")}>
-            {ended ? "⏰ Endzeit erreicht" : `⏳ noch ${Math.floor(endMs / 3600000) > 0 ? `${Math.floor(endMs / 3600000)} h ` : ""}${Math.ceil((endMs % 3600000) / 60000)} min`}
+            {ended ? "⏰ Endzeit erreicht" : `⏳ noch ${bestScoreRestText(endMs)}`}
           </span>
         ) : null}
         <span className="rounded-full bg-white px-3 py-1 text-neutral-700">

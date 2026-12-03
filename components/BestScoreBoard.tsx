@@ -11,6 +11,7 @@ import {
   attemptsUsed,
   bestFromGames,
   bestScoreEnded,
+  bestScoreRestText,
   canQueueReason,
   canStartReason,
   placesFromScores,
@@ -81,6 +82,12 @@ export default function BestScoreBoard({
     return () => clearInterval(t);
   }, [load]);
 
+  // ⏳ Restzeit jede Sekunde neu (in der letzten Minute in Sekunden)
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
   const [note, setNote] = useState<string | null>(null); // kurze Bestätigung (z. B. "verlängert bis …")
   async function act(key: string, body: Record<string, unknown>, after?: () => void, showMessage = false): Promise<boolean> {
     setBusy(key);
@@ -130,7 +137,7 @@ export default function BestScoreBoard({
         <div className={"mt-1 text-sm font-semibold " + (ended ? "text-red-600" : endMs < 10 * 60000 ? "text-amber-600" : "text-neutral-600")}>
           {ended
             ? "⏰ Endzeit erreicht – nur noch laufende Spiele zu Ende spielen"
-            : `⏳ noch ${Math.floor(endMs / 3600000) > 0 ? `${Math.floor(endMs / 3600000)} h ` : ""}${Math.ceil((endMs % 3600000) / 60000)} min`}
+            : `⏳ noch ${bestScoreRestText(endMs)}`}
         </div>
       ) : null}
       {/* ⏰ Endzeit verlängern / ändern (nur Admin) */}

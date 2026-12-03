@@ -132,6 +132,7 @@ import { liveMachineSigFromData } from "@/lib/titleDefender";
 import { DefenderBadge, LastWinnerBadge, TitleDefenderWatcher, defenderFor, lastWinnerFor } from "@/components/TitleDefender";
 import DisplayResetButton from "@/components/DisplayResetButton";
 import DisplayWaveButton from "@/components/DisplayWaveButton";
+import LightControlButton from "@/components/LightControlButton";
 import MatchRecordsLine, { PersonalBestLine } from "@/components/MatchRecordsLine";
 import PlayerMachineHistory from "@/components/PlayerMachineHistory";
 import ScoreFormWatcher from "@/components/ScoreFormWatcher";
@@ -10922,6 +10923,7 @@ if (joined)
         {/* 📟 Notschalter ganz links: alle LED-Displays zurück auf Allzeit-Highscore */}
         {isAdmin ? <DisplayResetButton className="mr-auto" /> : null}
         {isAdmin ? <DisplayWaveButton /> : null}
+        {isAdmin ? <LightControlButton /> : null}
         <ThemeToggle />
         <div className="inline-flex items-center gap-2 rounded-lg border px-2 py-1 bg-white/60 text-xs text-neutral-600 shadow-sm">
           <span className="flex items-center gap-1 px-1">
@@ -11137,6 +11139,7 @@ if (joined)
   {/* 📟 Notschalter ganz links: alle LED-Displays zurück auf Allzeit-Highscore */}
   {isAdmin ? <DisplayResetButton className="mr-auto" /> : null}
         {isAdmin ? <DisplayWaveButton /> : null}
+        {isAdmin ? <LightControlButton /> : null}
   <ThemeToggle />
   <div className="inline-flex items-center gap-2 rounded-lg border px-2 py-1 bg-white/60 text-xs text-neutral-600 shadow-sm">
     <span className="flex items-center gap-1 px-1">

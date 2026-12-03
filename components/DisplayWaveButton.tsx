@@ -3,6 +3,7 @@
 // + Reihenfolge der Flipper im Raum festlegen (für die Welle). Server: /api/display-fx
 
 import { useEffect, useState } from "react";
+import { INFO_DISPLAY_NAME } from "@/lib/infoDisplay";
 
 type Loc = { id: string; name: string };
 
@@ -38,6 +39,7 @@ export default function DisplayWaveButton({ className = "" }: { className?: stri
         const names = ((m.machines ?? []) as { name: string | null; active?: boolean | null; is_pinball?: boolean | null }[])
           .filter((x) => x.name && x.is_pinball !== false)
           .map((x) => String(x.name));
+        names.push(INFO_DISPLAY_NAME); // 📟 Info-Display (FLIPPER = "Info") macht bei der Welle mit
         const saved = ((f?.order ?? []) as string[]).filter((n) => names.includes(n));
         setOrder([...saved, ...names.filter((n) => !saved.includes(n))]);
       })

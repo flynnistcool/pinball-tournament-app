@@ -6,14 +6,7 @@
 
 import { useEffect, useState } from "react";
 import { useBestScoreLive } from "@/components/BestScoreTvStrip";
-import { bestScoreEnded } from "@/lib/bestScore";
-
-function restText(ms: number): string {
-  const totalMin = Math.ceil(ms / 60000);
-  if (totalMin >= 60) return `${Math.floor(totalMin / 60)} h ${totalMin % 60} min`;
-  if (ms < 60000) return `${Math.max(0, Math.ceil(ms / 1000))} s`;
-  return `${totalMin} min`;
-}
+import { bestScoreEnded, bestScoreRestText } from "@/lib/bestScore";
 
 export default function BestScoreTimeCard({ code, finished }: { code: string; finished?: boolean }) {
   const state = useBestScoreLive(code, !finished);
@@ -41,7 +34,7 @@ export default function BestScoreTimeCard({ code, finished }: { code: string; fi
     <div className={`mb-2 rounded-2xl border-2 px-3 py-2 ${tone}`}>
       <div className="text-xs font-semibold uppercase tracking-wide opacity-70">🏆 Best-Score</div>
       <div className="text-2xl font-black tabular-nums leading-tight">
-        {!endAt ? "∞ ohne Endzeit" : ended ? "⏰ Zeit um" : `⏳ noch ${restText(ms as number)}`}
+        {!endAt ? "∞ ohne Endzeit" : ended ? "⏰ Zeit um" : `⏳ noch ${bestScoreRestText(ms as number)}`}
       </div>
       <div className="text-xs opacity-80">
         {endAt

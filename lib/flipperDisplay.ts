@@ -93,7 +93,9 @@ export type DisplayMode =
   // Matchplay / Swiss / Round Robin
   | "mplay"
   | "mwin"
-  | "slides";
+  | "slides"
+  // 📟 Info-Display (kein Flipper, lib/infoDisplay.ts)
+  | "info";
 
 /** 🎯 Formate mit Runden + Paarungen (je Flipper ein Match pro Runde) */
 export const MATCH_DISPLAY_FORMATS = new Set(["matchplay", "swiss", "round_robin"]);
