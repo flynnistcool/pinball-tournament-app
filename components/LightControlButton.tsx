@@ -1,7 +1,7 @@
 "use client";
 // 💡 Admin: LED-Streifen (WLED) – aktuelle Szene sehen, Preset von Hand schalten (eine Weile oder fest),
 // zurück zur Automatik, Zuordnung Situation → Preset einstellen. Server: /api/light (Logik lib/lightScene.ts).
-// Der Streifen selbst wird über eine Brücke im WLAN (Matrix Portal S3) geschaltet – sie fragt /api/public/light.
+// Der Streifen selbst wird über eine Brücke im WLAN (PC an der Location, led-bruecke.ps1) geschaltet – sie fragt /api/public/light.
 
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -13,6 +13,9 @@ import {
 } from "@/lib/lightScene";
 
 type Loc = { id: string; name: string };
+
+/** Location mit LED-Streifen + Brücke – im Fenster immer vorausgewählt */
+const LIGHT_HOME_LOCATION = "Flo";
 
 const DURATIONS: { label: string; sec: number | null }[] = [
   { label: "30 s", sec: 30 },
@@ -44,7 +47,10 @@ export default function LightControlButton({ className = "" }: { className?: str
     fetch("/api/locations/list", { cache: "no-store" })
       .then((r) => r.json())
       .then((j) => {
-        const l = ((j.locations ?? []) as Loc[]).filter((x) => x?.name);
+        // Licht gibt es (bisher) nur bei der Heim-Location → die steht oben und ist vorausgewählt
+        const l = ((j.locations ?? []) as Loc[])
+          .filter((x) => x?.name)
+          .sort((a, b) => Number(b.name === LIGHT_HOME_LOCATION) - Number(a.name === LIGHT_HOME_LOCATION));
         setLocs(l);
         if (l.length && !loc) setLoc(l[0]);
       })
@@ -120,7 +126,15 @@ export default function LightControlButton({ className = "" }: { className?: str
     <>
       <button
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          // beim Öffnen immer wieder die Heim-Location (steht als erste in der Liste)
+          if (locs.length && loc?.id !== locs[0].id) {
+            setLoc(locs[0]);
+            setSettings(null);
+            setDecision(null);
+          }
+          setOpen(true);
+        }}
         className={"rounded-lg border bg-white/60 px-2 py-1 text-xs font-semibold text-amber-700 shadow-sm hover:bg-amber-50 " + className}
         title="LED-Streifen (WLED): Szene von Hand oder Automatik"
       >
@@ -273,7 +287,7 @@ export default function LightControlButton({ className = "" }: { className?: str
             </div>
 
             <div className="text-[11px] text-neutral-500">
-              Der Streifen schaltet über die Brücke im WLAN (Matrix Portal S3), die alle 3 s nachfragt – ohne Brücke ändert sich hier nur die Anzeige.
+              Der Streifen schaltet über die LED-Brücke (PC an der Location), die alle 3 s nachfragt – ohne Brücke ändert sich hier nur die Anzeige.
             </div>
             {msg ? <div className="text-sm">{msg}</div> : null}
           </div>
