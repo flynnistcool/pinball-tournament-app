@@ -4,7 +4,8 @@
 // Dauer wählen → Start → Vorlauf (15 s, "Macht euch bereit", 5-4-3-2-1) → Gong + "Los geht's" →
 // Haupttimer mit Musik, Halbzeit- und 1-Minuten-Ansage, letzte 10 s runterzählen → Gong + "Zeit ist um".
 // Vollbild-Uhr (dieselbe wie im Admin) öffnet beim Start von selbst.
-// Läuft NUR auf diesem Gerät (nicht mit dem Admin-iPad geteilt) und übersteht ein Neuladen (localStorage).
+// Läuft auf diesem Gerät (übersteht ein Neuladen per localStorage) und meldet jeden Schritt an den Server
+// (/api/tournaments/rotation-timer, braucht Admin-Login) → Flipper-Displays + LED-Licht laufen mit.
 // Läuft am TV kein eigener Timer, zeigt das Badge den Timer vom Admin-iPad.
 
 import { useEffect, useRef, useState } from "react";
@@ -109,6 +110,19 @@ export default function TvRotationTimer({
     saveLocal(key, v);
   };
 
+  // 📟💡 Timer-Schritte an den Server melden (wie der Admin-Timer) → Flipper-Displays + LED-Licht laufen mit.
+  // Braucht am TV einen Admin-Login; sonst Hinweis im Bedienfeld.
+  const [syncFail, setSyncFail] = useState(false);
+  const sync = (state: "prestart" | "running" | "paused" | "off", remainingMs: number, durationSec: number) => {
+    fetch("/api/tournaments/rotation-timer", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, state, remainingMs: Math.max(0, Math.round(remainingMs)), durationSec }),
+    })
+      .then((r) => setSyncFail(!r.ok))
+      .catch(() => setSyncFail(true));
+  };
+
   // ── Ton: Musik, Gong, Sprache ──
   const musicVol = (v: number) => {
     if (musicRef.current) musicRef.current.volume = Math.max(0, Math.min(1, v));
@@ -187,6 +201,7 @@ export default function TvRotationTimer({
             speak(rotationSpeech.letsGo(langRef.current));
           });
           update({ ...local, phase: "running", prestartEndAt: null, endAt: n + local.durationSec * 1000, remainingMs: local.durationSec * 1000 });
+          sync("running", local.durationSec * 1000, local.durationSec);
         }
       } else if (local.phase === "running" && local.endAt != null) {
         const left = local.endAt - n;
@@ -201,6 +216,8 @@ export default function TvRotationTimer({
             if (a.timesUp) window.setTimeout(() => speak(rotationSpeech.timesUp(langRef.current)), 1200);
           });
           update({ ...local, phase: "done", endAt: n, remainingMs: 0 });
+          // wie beim Admin: kurz nach Ablauf ausblenden
+          window.setTimeout(() => sync("off", 0, local.durationSec), 1500);
         }
       } else if (local.phase === "done" && local.endAt != null && n >= local.endAt + DONE_SHOW_MS) {
         update(null);
@@ -241,15 +258,19 @@ export default function TvRotationTimer({
       durationSec: minutes * 60,
       prestartSec: s.prestartSec,
     });
+    sync("prestart", s.prestartSec * 1000, minutes * 60);
     setPanel(false);
     setFull(true);
   };
   const pauseToggle = () => {
     if (!local) return;
     if (local.phase === "running" && local.endAt != null) {
-      update({ ...local, phase: "paused", endAt: null, remainingMs: Math.max(0, local.endAt - Date.now()) });
+      const rem = Math.max(0, local.endAt - Date.now());
+      update({ ...local, phase: "paused", endAt: null, remainingMs: rem });
+      sync("paused", rem, local.durationSec);
     } else if (local.phase === "paused") {
       update({ ...local, phase: "running", endAt: Date.now() + local.remainingMs });
+      sync("running", local.remainingMs, local.durationSec);
     }
   };
   const reset = () => {
@@ -259,6 +280,7 @@ export default function TvRotationTimer({
     } catch {
       /* ignore */
     }
+    if (local && local.phase !== "done") sync("off", 0, local.durationSec);
     update(null);
     setFull(false);
   };
@@ -325,7 +347,7 @@ export default function TvRotationTimer({
             type="button"
             onClick={() => setPanel((p) => !p)}
             className="rounded-full px-2.5 py-0.5 text-xs font-semibold text-white/60 ring-1 ring-white/15 transition hover:bg-white/10"
-            title="Timer hier am TV starten (läuft nur auf diesem Bildschirm)"
+            title="Timer hier am TV starten (Flipper-Displays laufen mit)"
           >
             ⏱️ Timer
           </button>
@@ -415,8 +437,13 @@ export default function TvRotationTimer({
             <option value="off">🔇 Musik: Aus</option>
           </select>
           <span className="mt-2 block text-[11px] leading-snug text-white/40">
-            Läuft nur auf diesem Bildschirm. Ansagen, Musik und Gong wie beim Admin-Timer.
+            Ansagen, Musik und Gong wie beim Admin-Timer. Flipper-Displays und LED-Licht laufen mit.
           </span>
+          {syncFail ? (
+            <span className="mt-1.5 block rounded-lg bg-amber-400/15 px-2 py-1 text-[11px] leading-snug text-amber-200 ring-1 ring-amber-300/40">
+              ⚠️ Timer konnte nicht an die Flipper-Displays gemeldet werden – an diesem TV als Admin einloggen.
+            </span>
+          ) : null}
         </span>
       ) : null}
 
