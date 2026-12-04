@@ -3,13 +3,14 @@
 // POST { location, manual: { preset, sec | null } }   → Preset von Hand (sec = für so lange, null = fest)
 // POST { location, auto: true }                        → zurück zur Automatik
 // POST { location, map, names }                        → Zuordnung Situation → Preset + eigene Namen speichern
+// POST { location, leadSec }                            → Vorlauf (s) für Timer-Wechsel/La-Ola speichern
 // Logik: lib/lightScene.ts, Lage: lib/lightServer.ts
 
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { machineKey } from "@/lib/machineStats";
 import { currentLight, findLocation, loadLightSettings, setSetting } from "@/lib/lightServer";
-import { LIGHT_KEY, LIGHT_MAX_PRESET, lightPresetName, normalizeLightSettings } from "@/lib/lightScene";
+import { LIGHT_KEY, LIGHT_MAX_PRESET, lightPresetName, normalizeLeadSec, normalizeLightSettings } from "@/lib/lightScene";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -58,6 +59,8 @@ export async function POST(req: Request) {
       const next = normalizeLightSettings({ map: body.map, names: body.names ?? settings.names, manual: settings.manual });
       settings.map = next.map;
       settings.names = next.names;
+    } else if (body.leadSec !== undefined && body.leadSec !== null && body.leadSec !== "") {
+      settings.leadSec = normalizeLeadSec(body.leadSec);
     } else {
       return fail("Nichts zu tun", 400);
     }

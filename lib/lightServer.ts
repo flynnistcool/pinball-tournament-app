@@ -12,6 +12,7 @@ import { fightEnemy } from "@/lib/adventureDisplay";
 import {
   LIGHT_KEY,
   LIGHT_STATE_KEY,
+  LIGHT_TIMER_KEY,
   decideLight,
   newTournamentBest,
   normalizeLightSettings,
@@ -84,9 +85,36 @@ function waveWindow(fx: DisplayFxState | null, order: unknown): { from: number; 
   return { from: fx.startAt, to: fx.startAt + steps * fx.stepMs + fx.durMs };
 }
 
+/** "Timer abgelaufen": Ende des laufenden Timers merken – die App löscht den Timer ~1,5 s nach Ablauf ("off"),
+ *  danach gilt das gemerkte Ende noch für die Einblendung. Wurde der Timer vorzeitig gestoppt → vergessen. */
+async function timerEnd(sb: Sb, locName: string, code: string, timer: LightFacts["timer"], now: number): Promise<number | null> {
+  const key = LIGHT_TIMER_KEY(machineKey(locName));
+  const memoRaw = (await getSetting(sb, key)) as { code?: string; endAt?: number } | null;
+  const memo = memoRaw && memoRaw.code === code && Number.isFinite(Number(memoRaw.endAt)) ? Number(memoRaw.endAt) : null;
+  if (timer?.state === "running" && timer.endAt != null) {
+    if (memo !== timer.endAt) await setSetting(sb, key, { code, endAt: timer.endAt });
+    return timer.endAt;
+  }
+  if (timer) return null; // pausiert / Countdown vor dem Start
+  if (memo == null) return null;
+  if (memo > now) {
+    await setSetting(sb, key, null); // vorzeitig gestoppt
+    return null;
+  }
+  return memo;
+}
+
 export async function loadLightFacts(sb: Sb, loc: { id: string; name: string }): Promise<LightFacts> {
   const now = Date.now();
-  const facts: LightFacts = { tournament: false, finishedRecently: false, timer: null, boss: false, events: [], wave: null };
+  const facts: LightFacts = {
+    tournament: false,
+    finishedRecently: false,
+    timer: null,
+    timerEndAt: null,
+    boss: false,
+    events: [],
+    wave: null,
+  };
 
   const [fxRaw, orderRaw] = await Promise.all([getSetting(sb, FX_KEY(loc.name)), getSetting(sb, ORDER_KEY(loc.name))]);
   facts.wave = waveWindow(fxRaw as DisplayFxState | null, orderRaw);
@@ -123,6 +151,7 @@ export async function loadLightFacts(sb: Sb, loc: { id: string; name: string }):
       totalMs: total,
     };
   }
+  if (t.format === "rotation") facts.timerEndAt = await timerEnd(sb, loc.name, String(t.code), facts.timer, now);
 
   // 🗺️ Abenteuer: Boss-Kampf, frische Sieg-/Game-Over-Meldungen
   const { data: adv } = await sb.from("tournaments").select("adventure_run_id").eq("id", t.id).maybeSingle();

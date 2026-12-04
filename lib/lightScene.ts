@@ -11,6 +11,7 @@ export type LightSituation =
   | "timerGreen"
   | "timerOrange"
   | "timerRed"
+  | "timerEnd"
   | "tournamentHighscore"
   | "allTimeRecord"
   | "winner"
@@ -38,6 +39,7 @@ export const LIGHT_SITUATIONS: readonly LightSituationInfo[] = [
   { id: "gameOver", label: "🗺️ Abenteuer: Game Over", preset: 9, presetName: "Game Over", flashSec: 15 },
   { id: "tournamentHighscore", label: "⭐ Turnier-Highscore", preset: 4, presetName: "Turnier-Highscore", flashSec: 12 },
   { id: "winner", label: "🥇 Turnier beendet (10 Min.)", preset: 6, presetName: "Turniersieger" },
+  { id: "timerEnd", label: "⏱️ Timer abgelaufen", preset: 13, presetName: "Zeit abgelaufen", flashSec: 10 },
   { id: "timerRed", label: "⏱️ Timer: letzte Minute", preset: 3, presetName: "Letzte Minute" },
   { id: "timerOrange", label: "⏱️ Timer: ab Halbzeit", preset: 12, presetName: "Timer orange" },
   { id: "timerGreen", label: "⏱️ Timer: 1. Hälfte", preset: 11, presetName: "Timer grün" },
@@ -47,6 +49,9 @@ export const LIGHT_SITUATIONS: readonly LightSituationInfo[] = [
 ];
 
 export const LIGHT_MAX_PRESET = 250;
+/** Vorlauf: vorhersehbare Wechsel (Timer, La-Ola) so viele Sekunden früher schalten (Brücke + WLED brauchen etwas) */
+export const LIGHT_DEFAULT_LEAD_SEC = 3;
+export const LIGHT_MAX_LEAD_SEC = 15;
 
 export type LightManual = {
   preset: number;
@@ -60,11 +65,22 @@ export type LightSettings = {
   manual: LightManual | null;
   /** eigene Namen für Preset-Nummern (Knöpfe im Admin) */
   names: Record<string, string>;
+  /** Vorlauf in Sekunden für vorhersehbare Wechsel (Timer-Farben, Timer abgelaufen, La-Ola) */
+  leadSec: number;
 };
 
 export const LIGHT_KEY = (locationKey: string) => `light:${locationKey}`;
 /** interner Merkzettel (bisherige Turnier-Highscores je Flipper) */
 export const LIGHT_STATE_KEY = (locationKey: string) => `light_state:${locationKey}`;
+/** interner Merkzettel: Ende des letzten Round-the-Pinball-Timers (die App löscht den Timer kurz nach Ablauf) */
+export const LIGHT_TIMER_KEY = (locationKey: string) => `light_timer:${locationKey}`;
+
+/** Vorlauf prüfen (fehlend/ungültig → Standard) */
+export function normalizeLeadSec(v: unknown): number {
+  if (v === null || v === undefined || v === "") return LIGHT_DEFAULT_LEAD_SEC;
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? Math.min(LIGHT_MAX_LEAD_SEC, Math.max(0, n)) : LIGHT_DEFAULT_LEAD_SEC;
+}
 
 function presetOrNull(v: unknown): number | null {
   if (v === null || v === undefined || v === "") return null;
@@ -98,7 +114,7 @@ export function normalizeLightSettings(raw: unknown): LightSettings {
     const t = String(v ?? "").trim().slice(0, 30);
     if (n != null && t) names[String(n)] = t;
   }
-  return { map, manual, names };
+  return { map, manual, names, leadSec: normalizeLeadSec(r.leadSec) };
 }
 
 /** Name einer Preset-Nummer (eigener Name, sonst Standard-Name aus der Tabelle) */
@@ -114,6 +130,8 @@ export type LightFacts = {
   finishedRecently: boolean;
   /** Round the Pinball: Timer des aktuellen Durchgangs */
   timer: { state: string | null; endAt: number | null; remainingMs: number | null; totalMs: number } | null;
+  /** Round the Pinball: Ende des laufenden bzw. gerade abgelaufenen Timers (ms) – für "Timer abgelaufen" */
+  timerEndAt: number | null;
   /** Abenteuer: gerade Kampf gegen einen Boss */
   boss: boolean;
   /** frische Ereignisse (Zeitpunkt in ms) */
@@ -142,16 +160,22 @@ export function timerSituation(timer: LightFacts["timer"], now: number): "timerG
   return "timerGreen";
 }
 
-/** Welche Situationen gerade zutreffen (in Vorrang-Reihenfolge wie LIGHT_SITUATIONS) */
-export function activeSituations(facts: LightFacts, now: number): Set<LightSituation> {
+/** Welche Situationen gerade zutreffen (in Vorrang-Reihenfolge wie LIGHT_SITUATIONS).
+ *  leadMs = Vorlauf: vorhersehbare Wechsel (La-Ola, Timer) werden so viel früher erkannt. */
+export function activeSituations(facts: LightFacts, now: number, leadMs = 0): Set<LightSituation> {
   const on = new Set<LightSituation>();
-  if (facts.wave && now >= facts.wave.from && now <= facts.wave.to) on.add("wave");
+  const ahead = now + Math.max(0, leadMs);
+  if (facts.wave && ahead >= facts.wave.from && ahead <= facts.wave.to) on.add("wave");
   for (const e of facts.events) {
     const sec = LIGHT_SITUATIONS.find((s) => s.id === e.situation)?.flashSec ?? 10;
     if (now >= e.at && now - e.at <= sec * 1000) on.add(e.situation);
   }
   if (facts.finishedRecently) on.add("winner");
-  const ts = timerSituation(facts.timer, now);
+  if (facts.timerEndAt != null) {
+    const sec = LIGHT_SITUATIONS.find((s) => s.id === "timerEnd")?.flashSec ?? 10;
+    if (ahead >= facts.timerEndAt && ahead - facts.timerEndAt <= sec * 1000) on.add("timerEnd");
+  }
+  const ts = timerSituation(facts.timer, ahead);
   if (ts) on.add(ts);
   if (facts.boss) on.add("boss");
   if (facts.tournament) on.add("tournament");
@@ -162,7 +186,7 @@ export function activeSituations(facts: LightFacts, now: number): Set<LightSitua
 export function decideLight(settings: LightSettings, facts: LightFacts, now: number): LightDecision {
   const m = settings.manual;
   if (m && (m.until == null || m.until > now)) return { preset: m.preset, situation: "manual", manualUntil: m.until };
-  const on = activeSituations(facts, now);
+  const on = activeSituations(facts, now, settings.leadSec * 1000);
   for (const s of LIGHT_SITUATIONS) {
     if (!on.has(s.id)) continue;
     const p = settings.map[s.id];

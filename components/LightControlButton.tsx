@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
+  LIGHT_MAX_LEAD_SEC,
   LIGHT_SITUATIONS,
   lightPresetName,
   type LightDecision,
@@ -39,6 +40,7 @@ export default function LightControlButton({ className = "" }: { className?: str
   const [showMap, setShowMap] = useState(false);
   const [mapDraft, setMapDraft] = useState<Record<string, string>>({});
   const [nameDraft, setNameDraft] = useState<Record<string, string>>({});
+  const [leadDraft, setLeadDraft] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -64,6 +66,7 @@ export default function LightControlButton({ className = "" }: { className?: str
       if (fillDrafts) {
         setMapDraft(Object.fromEntries(Object.entries(j.settings.map).map(([k, v]) => [k, v == null ? "" : String(v)])));
         setNameDraft({ ...j.settings.names });
+        setLeadDraft(String(j.settings.leadSec));
       }
     }
   }, []);
@@ -232,6 +235,40 @@ export default function LightControlButton({ className = "" }: { className?: str
                 ))}
               </div>
             </div>
+
+            {/* Vorlauf */}
+            {settings ? (
+              <div className="rounded-xl border px-3 py-2">
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="font-semibold text-neutral-600">⏩ Vorlauf</span>
+                  <input
+                    inputMode="numeric"
+                    className="h-7 w-12 rounded border px-1 text-center tabular-nums"
+                    value={leadDraft}
+                    onChange={(e) => setLeadDraft(e.target.value.replace(/\D/g, "").slice(0, 2))}
+                  />
+                  <span className="text-neutral-600">Sekunden</span>
+                  <button
+                    type="button"
+                    disabled={busy || leadDraft === "" || Number(leadDraft) === settings.leadSec}
+                    onClick={async () => {
+                      const j = await post({ leadSec: Number(leadDraft) });
+                      if (j?.ok) {
+                        setLeadDraft(String(j.settings?.leadSec ?? leadDraft));
+                        setMsg("✅ Vorlauf gespeichert");
+                      }
+                    }}
+                    className="ml-auto rounded-lg border px-2 py-0.5 font-semibold disabled:opacity-40"
+                  >
+                    💾 speichern
+                  </button>
+                </div>
+                <div className="mt-1 text-[11px] text-neutral-500">
+                  So viel früher schalten die vorhersehbaren Wechsel (Timer grün/orange/rot, Timer abgelaufen, La-Ola), weil Brücke + WLED
+                  ein paar Sekunden brauchen. 0–{LIGHT_MAX_LEAD_SEC} s. Highscores &amp; Co. kommen weiter sofort.
+                </div>
+              </div>
+            ) : null}
 
             {/* Zuordnung */}
             <div>
