@@ -1277,12 +1277,12 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
   // Reiter "Tabelle" (Rotation & Co.): innen 📋 Tabelle ⇄ 📈 Verlauf – Umschalter sitzt oben in der Kopfzeile
   const showTableSub = !isMatchFormat && hasRace && activeTab === "table";
   const [tableSub, setTableSub] = useState<"table" | "race">("table");
-  // 📣 Round the Pinball: Live-Ticker rechts neben oder unter der Tabelle (Standard: rechts; Auto: bis 5 Flipper rechts)
-  const [tickerPos, setTickerPos] = useState<"auto" | "right" | "below">("right");
+  // 📣 Round the Pinball: Live-Ticker rechts neben oder unter der Tabelle (Standard: rechts; Auto: bis 5 Flipper rechts; Aus: ausgeblendet)
+  const [tickerPos, setTickerPos] = useState<"auto" | "right" | "below" | "off">("right");
   useEffect(() => {
     try {
       const v = window.localStorage.getItem("pb_tvTickerPos");
-      if (v === "auto" || v === "right" || v === "below") setTickerPos(v);
+      if (v === "auto" || v === "right" || v === "below" || v === "off") setTickerPos(v);
     } catch {
       /* ignore */
     }
@@ -1325,7 +1325,7 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
       return !on;
     });
   };
-  const chooseTickerPos = (v: "auto" | "right" | "below") => {
+  const chooseTickerPos = (v: "auto" | "right" | "below" | "off") => {
     setTickerPos(v);
     try {
       window.localStorage.setItem("pb_tvTickerPos", v);
@@ -1562,13 +1562,20 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
                           ["auto", "Auto"],
                           ["right", "Rechts"],
                           ["below", "Unten"],
+                          ["off", "Aus"],
                         ] as const
                       ).map(([v, label]) => (
                         <button
                           key={v}
                           type="button"
                           onClick={() => chooseTickerPos(v)}
-                          title={v === "auto" ? "bis 5 Flipper rechts, ab 6 Flippern unten" : `Live-Ticker ${label.toLowerCase()}`}
+                          title={
+                            v === "auto"
+                              ? "bis 5 Flipper rechts, ab 6 Flippern unten"
+                              : v === "off"
+                                ? "Live-Ticker ausblenden (mehr Platz für die Tabelle)"
+                                : `Live-Ticker ${label.toLowerCase()}`
+                          }
                           className={
                             "px-2.5 py-0.5 font-semibold transition " +
                             (tickerPos === v ? "bg-white/20 text-white" : "text-white/50 hover:bg-white/10")
@@ -1578,7 +1585,8 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
                         </button>
                       ))}
                     </span>
-                    {/* 📜 Auto-Scroll an/aus */}
+                    {/* 📜 Auto-Scroll an/aus (nicht bei ausgeblendetem Ticker) */}
+                    {tickerPos !== "off" ? (
                     <button
                       type="button"
                       onClick={toggleTickerAutoScroll}
@@ -1591,6 +1599,7 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
                     >
                       ↕ Auto-Scroll {tickerAutoScroll ? "an" : "aus"}
                     </button>
+                    ) : null}
                   </span>
                 </div>
               ) : null}
@@ -1807,6 +1816,8 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
                   />
                   </>
                 );
+                // 📣 Ticker ausgeblendet → nur die Tabelle
+                if (tickerPos === "off") return <div className="space-y-3">{table}</div>;
                 return side ? (
                   <div className="flex items-start gap-4">
                     <div className="min-w-0 flex-1 space-y-3">{table}</div>
