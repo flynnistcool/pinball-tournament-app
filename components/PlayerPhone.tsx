@@ -986,7 +986,7 @@ function InfoTab({ code, data, meId }: { code: string; data: MmData; meId: strin
         <PhoneRoundsList data={data} meId={meId} />
       </InfoSection>
       <InfoSection title="📣 Live-Ticker">
-        <LiveTicker code={code} variant="phone" maxItems={15} refreshMs={15_000} title={false} />
+        <LiveTicker code={code} variant="phone" maxItems={10} refreshMs={15_000} title={false} />
       </InfoSection>
       <InfoSection title="🃏 Spielerkarten">
         <PlayerCardsSwipe code={code} meId={meId} order={order} />

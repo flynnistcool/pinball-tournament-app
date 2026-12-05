@@ -94,7 +94,7 @@ export default function PhoneRoundsList({ data, meId }: { data: MmData; meId: st
     return out;
   }, [data, meId]);
 
-  // aufgeklappt: laufende Runden automatisch, fertige zu; Antippen merkt sich die Auswahl
+  // laufende Runden immer offen; fertige zu, per Antippen auf-/zuklappbar
   const [open, setOpen] = useState<Record<string, boolean>>({});
 
   if (!rounds.length) {
@@ -104,17 +104,25 @@ export default function PhoneRoundsList({ data, meId }: { data: MmData; meId: st
   return (
     <div className="space-y-2">
       {rounds.map((r) => {
-        const isOpen = open[r.id] ?? !r.done; // laufende Runden offen, fertige zu (Antippen ändert es)
+        const isOpen = r.done ? open[r.id] ?? false : true;
+        // nur ein Flipper in der Runde → Flipper oben in die Runden-Zeile (statt eigener Kopfzeile im Kasten)
+        const single = r.matches.length === 1 ? r.matches[0] : null;
         return (
           <div key={r.id} className="overflow-hidden rounded-2xl bg-white shadow-sm">
             <button
               type="button"
-              onClick={() => setOpen((o) => ({ ...o, [r.id]: !isOpen }))}
-              className="flex w-full items-center justify-between px-4 py-2.5 text-left"
+              onClick={() => r.done && setOpen((o) => ({ ...o, [r.id]: !isOpen }))}
+              className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left"
             >
-              <span className="font-black">
-                <span className="mr-1.5 text-neutral-400">{isOpen ? "▾" : "▸"}</span>
+              <span className="min-w-0 truncate font-black">
+                {r.done ? <span className="mr-1.5 text-neutral-400">{isOpen ? "▾" : "▸"}</span> : null}
                 Runde {r.number || "?"}
+                {single ? (
+                  <span className="ml-2 font-bold text-neutral-700">
+                    {single.icon ? <span className="mr-1">{single.icon}</span> : null}
+                    {single.machine}
+                  </span>
+                ) : null}
               </span>
               {r.done ? (
                 <span className="text-[11px] font-semibold text-neutral-400">fertig</span>
@@ -129,6 +137,7 @@ export default function PhoneRoundsList({ data, meId }: { data: MmData; meId: st
               <div className="space-y-2 px-3 pb-3">
                 {r.matches.map((m) => (
                   <div key={m.id} className="rounded-xl bg-neutral-50 ring-1 ring-neutral-100">
+                    {single ? null : (
                     <div className="flex items-center justify-between gap-2 px-3 pb-1 pt-2">
                       <span className="truncate text-sm font-bold">
                         {m.icon ? <span className="mr-1">{m.icon}</span> : null}
@@ -138,6 +147,7 @@ export default function PhoneRoundsList({ data, meId }: { data: MmData; meId: st
                         {m.done ? "fertig" : "läuft"}
                       </span>
                     </div>
+                    )}
                     {m.lines.map((l) => {
                       const isMe = l.playerId === String(meId);
                       return (
