@@ -7,6 +7,8 @@
 //   Round the Pinball: Durchgang + Restzeit, Best-Score: Restzeit) · Turnier-Highscores je Flipper
 //   (Allzeit-Rekord geknackt → "NEUER REKORD!") · neueste Ticker-Meldungen · Maskottchen
 // Ohne Turnier: letzter Turniersieger · Allzeit-Highscores der Location · Maskottchen
+// ⏱️ Round the Pinball, Timer läuft/pausiert (Nutzer 2026-12-05): Zeile 3 = Restzeit + Balken wie an den
+//    Flipper-Displays (timerLine) → alle Blöcke nur zweizeilig, Leaderboard 2 Plätze je Seite.
 // Reine Logik – Daten lädt lib/infoDisplayServer.ts.
 
 import { bestScoreRestText } from "@/lib/bestScore";
@@ -67,11 +69,11 @@ function restText(ms: number): string {
   return `NOCH ${bestScoreRestText(ms).toUpperCase()}`;
 }
 
-function leaderboardBlocks(standings: RankingEntry[]): DisplayCycleBlock[] {
+function leaderboardBlocks(standings: RankingEntry[], perPage: number): DisplayCycleBlock[] {
   const out: DisplayCycleBlock[] = [];
   const list = standings.slice(0, MAX_LEADER_PAGES * 3);
-  for (let i = 0; i < list.length; i += 3) {
-    const page = list.slice(i, i + 3);
+  for (let i = 0; i < list.length; i += perPage) {
+    const page = list.slice(i, i + perPage);
     out.push({
       lines: page.map((e) => `${e.place} ${e.name} ${e.points}`),
       lineColors: page.map((e) => PLACE_COLOR[e.place] ?? WHITE),
@@ -80,6 +82,24 @@ function leaderboardBlocks(standings: RankingEntry[]): DisplayCycleBlock[] {
     });
   }
   return out;
+}
+
+/** ⏱️ RtP: Timer läuft, pausiert oder zählt zum Start → Zeile 3 zeichnet das Gerät (Restzeit + Balken) */
+export function infoTimerLine(input: Pick<InfoTournamentInput, "rtp" | "now">): boolean {
+  const r = input.rtp;
+  if (!r || r.done || !r.timer) return false;
+  const st = r.timer.state;
+  if (st === "paused" || st === "prestart") return true;
+  const end = Number(r.timer.endAt);
+  return st === "running" && Number.isFinite(end) && end > input.now;
+}
+
+/** Zeile 3 frei für den Balken: zwei Zeilen behalten (dritte Zeile, falls sinnvoll, an die zweite hängen) */
+function twoLines(b: DisplayCycleBlock, join: boolean): DisplayCycleBlock {
+  if (!("lines" in b) || !b.lines) return b;
+  const [a = "", c = "", d = ""] = b.lines;
+  const colors = b.lineColors ?? [];
+  return { ...b, lines: [a, join && d ? (c ? `${c} ${d}` : d) : c], lineColors: [colors[0] ?? WHITE, colors[1] ?? WHITE] };
 }
 
 function statusBlocks(input: InfoTournamentInput): DisplayCycleBlock[] {
@@ -180,16 +200,31 @@ export function infoTournamentDisplay(input: InfoTournamentInput): DisplayOutput
       ],
     };
   }
+  const timerLine = infoTimerLine(input);
   const cycle: DisplayCycleBlock[] = [];
   if (input.standings.length) {
     cycle.push({ lines: ["LEADERBOARD", name, `${input.playerCount} SPIELER`], lineColors: [YELLOW, ORANGE, GRAY], sec: 4, waitScroll: true });
-    cycle.push(...leaderboardBlocks(input.standings));
+    cycle.push(...leaderboardBlocks(input.standings, timerLine ? 2 : 3));
   }
-  cycle.push(...statusBlocks(input));
-  cycle.push(...machineBestBlocks(input));
-  cycle.push(...newsBlocks(input.news));
-  cycle.push({ mascot: true });
-  return { ...head, cycle };
+  const status = statusBlocks(input);
+  const bests = machineBestBlocks(input);
+  const news = newsBlocks(input.news);
+  if (!timerLine) {
+    cycle.push(...status, ...bests, ...news, { mascot: true });
+    return { ...head, cycle };
+  }
+  // ⏱️ Zeile 3 = Balken: Titel/Leaderboard/Durchgang behalten 2 Zeilen, Highscores + News hängen Zeile 3 an Zeile 2
+  return {
+    ...head,
+    timerLine: true,
+    cycle: [
+      ...cycle.map((b) => twoLines(b, false)),
+      ...status.map((b) => twoLines(b, false)),
+      ...bests.map((b) => twoLines(b, true)),
+      ...news.map((b) => twoLines(b, true)),
+      { mascot: true },
+    ],
+  };
 }
 
 /** 📟 Info-Display ohne laufendes Turnier (Ruhe-Anzeige: Gerät fragt seltener nach) */

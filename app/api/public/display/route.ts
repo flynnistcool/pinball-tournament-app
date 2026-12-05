@@ -165,7 +165,8 @@ async function displayGet(req: Request) {
           ...info.out,
           poll: info.poll,
           tournament: info.tournament,
-          timer: displayTimerInfo(null, 0),
+          // ⏱️ RtP-Timer läuft → Gerät zeichnet Zeile 3 als Restzeit + Balken (lib/infoDisplay.ts timerLine)
+          timer: info.timer ?? displayTimerInfo(null, 0),
           active: null,
           scores: [],
           best: null,

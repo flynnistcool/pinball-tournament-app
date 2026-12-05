@@ -12,13 +12,16 @@ import { finalRankingFromResults } from "@/lib/displayMatchServer";
 import {
   displayPinList,
   displayText,
+  displayTimerInfo,
   displayTournamentKey,
   tournamentRanking,
   type DisplayOutput,
   type DisplayTimer,
+  type DisplayTimerInfo,
   type RankingEntry,
 } from "@/lib/flipperDisplay";
-import { infoIdleDisplay, infoTournamentDisplay, type InfoMachineBest, type InfoMatch } from "@/lib/infoDisplay";
+import { infoIdleDisplay, infoTimerLine, infoTournamentDisplay, type InfoMachineBest, type InfoMatch } from "@/lib/infoDisplay";
+import { effectiveMinutes } from "@/lib/playMinutes";
 
 type Sb = ReturnType<typeof supabaseAdmin>;
 type AllTimeRecords = Record<string, { score: number; holder: string | null }>;
@@ -43,6 +46,8 @@ export type InfoResult = {
   ranking: RankingEntry[];
   tournamentName: string | null;
   poll: number;
+  /** ⏱️ RtP-Timer für Zeile 3 (Restzeit + Balken), nur wenn out.timerLine */
+  timer?: DisplayTimerInfo;
 };
 
 function toScore(v: unknown): number | null {
@@ -308,6 +313,14 @@ export async function loadInfoDisplay(
   }
 
   const news = await loadNews(sb, String(t.id));
+  const now = Date.now();
+  // ⏱️ Timer für den Balken in Zeile 3 (wie an den Flipper-Displays: Restzeit + ganze Spielzeit)
+  let timer: DisplayTimerInfo | undefined;
+  if (infoTimerLine({ rtp, now })) {
+    timer = displayTimerInfo(t.rotation_timer ?? null, now);
+    const { data: pmRow } = await sb.from("tournaments").select("play_minutes").eq("id", t.id).maybeSingle();
+    timer.total = effectiveMinutes(t.format ?? null, (pmRow as { play_minutes?: number | null } | null)?.play_minutes ?? null) * 60;
+  }
   const out = infoTournamentDisplay({
     tournamentName: t.name,
     format: t.format,
@@ -319,7 +332,7 @@ export async function loadInfoDisplay(
     bestScore,
     machineBests,
     news,
-    now: Date.now(),
+    now,
   });
-  return { out, tournament: String(t.code), ranking: [], tournamentName: null, poll: 15 };
+  return { out, tournament: String(t.code), ranking: [], tournamentName: null, poll: 15, timer };
 }
