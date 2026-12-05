@@ -40,6 +40,7 @@ import { RivalryEventPhone, useRivalryEvents } from "@/components/RivalryEvents"
 import LiveTicker from "@/components/LiveTicker";
 import PhoneFeedCards from "@/components/PhoneFeedCards";
 import PhoneScoreBalance from "@/components/PhoneScoreBalance";
+import PhoneRoundsList from "@/components/PhoneRoundsList"; // 🎰 alle Runden mit Flipper + Plätzen
 import ArcadeTower, { arcadeViewOf } from "@/components/ArcadeTower";
 import ArcadeOverlay, { ArcadeBar, useArcadeMoment } from "@/components/ArcadeOverlay";
 import { arcadeModeDef } from "@/lib/arcade";
@@ -980,6 +981,9 @@ function InfoTab({ code, data, meId }: { code: string; data: MmData; meId: strin
     <div>
       <InfoSection title="🏆 Leaderboard">
         <BoardTab data={data} meId={meId} />
+      </InfoSection>
+      <InfoSection title="🎰 Runden">
+        <PhoneRoundsList data={data} meId={meId} />
       </InfoSection>
       <InfoSection title="📣 Live-Ticker">
         <LiveTicker code={code} variant="phone" maxItems={15} refreshMs={15_000} title={false} />

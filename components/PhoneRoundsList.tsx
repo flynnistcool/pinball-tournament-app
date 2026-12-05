@@ -1,0 +1,193 @@
+"use client";
+
+// 📱 Handy, Reiter "📊 Turnier": alle Runden mit ihren Flippern und den Plätzen je Match.
+// - Platz eingetragen → endgültiger Platz
+// - sonst Platz nach den bisherigen Scores ("vorl."), wer noch keinen Score hat, steht unten mit "–"
+// Neueste Runde oben und offen, ältere zugeklappt. Reine Anzeige aus den Daten, die das Handy ohnehin lädt.
+
+import { useMemo, useState } from "react";
+import { toScore, type MmData, type MmMatchPlayer } from "@/lib/myMatch";
+
+const fmt = new Intl.NumberFormat("de-DE");
+
+type Line = {
+  playerId: string;
+  name: string;
+  place: number | null;
+  provisional: boolean;
+  score: number | null;
+  absent: boolean;
+};
+type MatchView = { id: string; machine: string; icon: string | null; done: boolean; lines: Line[] };
+type RoundView = { id: string; number: number; done: boolean; hasMe: boolean; matches: MatchView[] };
+
+function matchLines(list: MmMatchPlayer[], nameOf: (id: string) => string): { done: boolean; lines: Line[] } {
+  const present = list.filter((mp) => !mp.absent);
+  const done = present.length > 0 && present.every((mp) => mp.position != null);
+  // vorläufiger Platz nach Score (nur Spieler mit Score; Gleichstand = gleicher Platz)
+  const scored = present
+    .map((mp) => ({ pid: String(mp.player_id), s: toScore(mp.score) }))
+    .filter((x): x is { pid: string; s: number } => x.s != null)
+    .sort((a, b) => b.s - a.s);
+  const provPlace = new Map<string, number>();
+  scored.forEach((x, i) => provPlace.set(x.pid, i > 0 && scored[i - 1].s === x.s ? provPlace.get(scored[i - 1].pid)! : i + 1));
+
+  const lines: Line[] = list.map((mp) => {
+    const pid = String(mp.player_id);
+    const score = toScore(mp.score);
+    const absent = !!mp.absent;
+    const real = mp.position != null ? Number(mp.position) : null;
+    const prov = absent ? null : provPlace.get(pid) ?? null;
+    return {
+      playerId: pid,
+      name: nameOf(pid),
+      place: real ?? prov,
+      provisional: real == null && prov != null,
+      score,
+      absent,
+    };
+  });
+  const rank = (l: Line) => (l.absent ? 2_000_000 : l.place == null ? 1_000_000 : l.place);
+  lines.sort((a, b) => rank(a) - rank(b) || (b.score ?? -1) - (a.score ?? -1) || a.name.localeCompare(b.name));
+  return { done, lines };
+}
+
+export default function PhoneRoundsList({ data, meId }: { data: MmData; meId: string }) {
+  const rounds = useMemo<RoundView[]>(() => {
+    const names = new Map(data.players.map((p) => [String(p.id), String(p.name ?? "?")]));
+    const nameOf = (id: string) => names.get(id) ?? "?";
+    const machines = new Map(data.machines.map((m) => [String(m.id), m]));
+    const byMatch = new Map<string, MmMatchPlayer[]>();
+    for (const mp of data.match_players) {
+      const k = String(mp.match_id);
+      const l = byMatch.get(k);
+      if (l) l.push(mp);
+      else byMatch.set(k, [mp]);
+    }
+    const out: RoundView[] = [];
+    for (const r of data.rounds) {
+      const matches: MatchView[] = [];
+      for (const m of data.matches.filter((x) => String(x.round_id) === String(r.id))) {
+        const list = byMatch.get(String(m.id)) ?? [];
+        if (!list.length) continue;
+        const mach = m.machine_id ? machines.get(String(m.machine_id)) : undefined;
+        const { done, lines } = matchLines(list, nameOf);
+        const st = String(m.status ?? "");
+        matches.push({
+          id: String(m.id),
+          machine: String(mach?.name ?? "Flipper offen"),
+          icon: (mach?.icon_emoji ?? "").trim() || null,
+          done: done || st === "finished" || st === "complete",
+          lines,
+        });
+      }
+      if (!matches.length) continue;
+      matches.sort((a, b) => a.machine.localeCompare(b.machine));
+      out.push({
+        id: String(r.id),
+        number: Number(r.number) || 0,
+        done: matches.every((m) => m.done),
+        hasMe: matches.some((m) => m.lines.some((l) => l.playerId === String(meId))),
+        matches,
+      });
+    }
+    out.sort((a, b) => b.number - a.number);
+    return out;
+  }, [data, meId]);
+
+  // aufgeklappt: neueste Runde automatisch, weitere per Antippen (merkt sich die Auswahl)
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const newestId = rounds[0]?.id;
+
+  if (!rounds.length) {
+    return <div className="rounded-2xl bg-white px-4 py-6 text-center text-neutral-500 shadow-sm">Noch keine Runde gestartet.</div>;
+  }
+
+  return (
+    <div className="space-y-2">
+      {rounds.map((r) => {
+        const isOpen = open[r.id] ?? r.id === newestId;
+        return (
+          <div key={r.id} className="overflow-hidden rounded-2xl bg-white shadow-sm">
+            <button
+              type="button"
+              onClick={() => setOpen((o) => ({ ...o, [r.id]: !isOpen }))}
+              className="flex w-full items-center justify-between px-4 py-2.5 text-left"
+            >
+              <span className="font-black">
+                <span className="mr-1.5 text-neutral-400">{isOpen ? "▾" : "▸"}</span>
+                Runde {r.number || "?"}
+                {r.hasMe ? <span className="ml-1.5 text-[11px] font-semibold text-indigo-600">mit dir</span> : null}
+              </span>
+              {r.done ? (
+                <span className="text-[11px] font-semibold text-neutral-400">fertig</span>
+              ) : (
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600">
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
+                  läuft
+                </span>
+              )}
+            </button>
+            {isOpen ? (
+              <div className="space-y-2 px-3 pb-3">
+                {r.matches.map((m) => (
+                  <div key={m.id} className="rounded-xl bg-neutral-50 ring-1 ring-neutral-100">
+                    <div className="flex items-center justify-between gap-2 px-3 pb-1 pt-2">
+                      <span className="truncate text-sm font-bold">
+                        {m.icon ? <span className="mr-1">{m.icon}</span> : null}
+                        {m.machine}
+                      </span>
+                      <span className={"shrink-0 text-[10px] font-semibold " + (m.done ? "text-neutral-400" : "text-emerald-600")}>
+                        {m.done ? "fertig" : "läuft"}
+                      </span>
+                    </div>
+                    {m.lines.map((l) => {
+                      const isMe = l.playerId === String(meId);
+                      return (
+                        <div
+                          key={l.playerId}
+                          className={"flex items-center gap-2 border-t border-neutral-100 px-3 py-1.5 " + (isMe ? "bg-indigo-50" : "")}
+                        >
+                          <span
+                            className={
+                              "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-extrabold tabular-nums " +
+                              (l.place === 1 && !l.provisional
+                                ? "bg-amber-400 text-amber-950"
+                                : l.place != null
+                                  ? "bg-neutral-200 text-neutral-700"
+                                  : "bg-neutral-100 text-neutral-400")
+                            }
+                          >
+                            {l.place ?? "–"}
+                          </span>
+                          <span className={"min-w-0 flex-1 truncate text-sm " + (isMe ? "font-black" : "font-semibold")}>
+                            {l.name}
+                            {isMe ? (
+                              <span className="ml-1.5 rounded-full bg-indigo-100 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">du</span>
+                            ) : null}
+                          </span>
+                          <span className="shrink-0 text-right text-sm tabular-nums">
+                            {l.absent ? (
+                              <span className="text-xs text-neutral-400">nicht da</span>
+                            ) : l.score != null ? (
+                              <span className="font-bold">{fmt.format(l.score)}</span>
+                            ) : l.place != null ? null : ( // z. B. Platz ohne Score eingetragen
+                              <span className="text-xs text-neutral-400">noch offen</span>
+                            )}
+                            {l.provisional && !m.done ? (
+                              <span className="block text-[9px] leading-none text-neutral-400">vorl.</span>
+                            ) : null}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
