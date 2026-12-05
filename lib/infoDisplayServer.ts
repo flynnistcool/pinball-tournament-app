@@ -162,6 +162,8 @@ export async function loadInfoDisplay(
     locationName: string | null;
     /** Allzeit-Rekorde der Location (Zwischenspeicher der Display-Route) */
     allTime: (locationId: string) => Promise<AllTimeRecords>;
+    /** 📟 volle Turnier-Ansicht (Gerät mit viel Speicher, S3: &gross=1), sonst schlank (M4) */
+    full?: boolean;
   }
 ): Promise<InfoResult> {
   const { t, final } = await pickTournament(sb, opts.locationId);
@@ -333,6 +335,7 @@ export async function loadInfoDisplay(
     machineBests,
     news,
     now,
+    full: !!opts.full,
   });
   return { out, tournament: String(t.code), ranking: [], tournamentName: null, poll: 15, timer };
 }

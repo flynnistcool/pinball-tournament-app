@@ -27,6 +27,12 @@ const MAX_MATCHES = 6;
 const MAX_MACHINES = 8;
 const MAX_NEWS = 3;
 
+/** 📟 Umfang der Turnier-Ansicht: M4 (Standard) schlank – sonst zerstückelt der Speicher und Abrufe scheitern
+ *  ("640 Bytes", Nutzer 2026-12-05). Der S3 meldet sich mit &gross=1 und bekommt alles. */
+export type InfoLimits = { leaders: number; machines: number; news: number; newsLen: number };
+export const INFO_LIMITS_FULL: InfoLimits = { leaders: MAX_LEADER_PAGES * 3, machines: MAX_MACHINES, news: MAX_NEWS, newsLen: 90 };
+export const INFO_LIMITS_COMPACT: InfoLimits = { leaders: 6, machines: 4, news: 1, newsLen: 40 };
+
 const ORANGE = 0xff6600;
 const BLUE = 0x0088ff;
 const GREEN = 0x00cc44;
@@ -55,6 +61,8 @@ export type InfoTournamentInput = {
   machineBests: InfoMachineBest[];
   news: { title: string; body: string }[];
   now: number;
+  /** true = volle Ansicht (S3), sonst schlank (M4) */
+  full?: boolean;
 };
 
 export type InfoIdleInput = {
@@ -69,9 +77,9 @@ function restText(ms: number): string {
   return `NOCH ${bestScoreRestText(ms).toUpperCase()}`;
 }
 
-function leaderboardBlocks(standings: RankingEntry[], perPage: number): DisplayCycleBlock[] {
+function leaderboardBlocks(standings: RankingEntry[], perPage: number, max: number): DisplayCycleBlock[] {
   const out: DisplayCycleBlock[] = [];
-  const list = standings.slice(0, MAX_LEADER_PAGES * 3);
+  const list = standings.slice(0, max);
   for (let i = 0; i < list.length; i += perPage) {
     const page = list.slice(i, i + perPage);
     out.push({
@@ -159,8 +167,8 @@ function statusBlocks(input: InfoTournamentInput): DisplayCycleBlock[] {
   return out;
 }
 
-function machineBestBlocks(input: InfoTournamentInput): DisplayCycleBlock[] {
-  const list = input.machineBests.slice(0, MAX_MACHINES);
+function machineBestBlocks(input: InfoTournamentInput, max: number): DisplayCycleBlock[] {
+  const list = input.machineBests.slice(0, max);
   if (!list.length) return [];
   const out: DisplayCycleBlock[] = [];
   const bs = !!input.bestScore;
@@ -178,11 +186,11 @@ function machineBestBlocks(input: InfoTournamentInput): DisplayCycleBlock[] {
   return out;
 }
 
-function newsBlocks(news: { title: string; body: string }[]): DisplayCycleBlock[] {
+function newsBlocks(news: { title: string; body: string }[], lim: InfoLimits): DisplayCycleBlock[] {
   return news
-    .map((n) => ({ title: displayText(n.title).slice(0, 40), body: displayText(n.body).slice(0, 90) }))
+    .map((n) => ({ title: displayText(n.title).slice(0, 40), body: displayText(n.body).slice(0, lim.newsLen) }))
     .filter((n) => n.title || n.body)
-    .slice(0, MAX_NEWS)
+    .slice(0, lim.news)
     .map((n) => ({ lines: ["NEWS", n.title, n.body], lineColors: [PINK, YELLOW, WHITE], sec: 6, waitScroll: true }));
 }
 
@@ -201,14 +209,15 @@ export function infoTournamentDisplay(input: InfoTournamentInput): DisplayOutput
     };
   }
   const timerLine = infoTimerLine(input);
+  const lim = input.full ? INFO_LIMITS_FULL : INFO_LIMITS_COMPACT;
   const cycle: DisplayCycleBlock[] = [];
   if (input.standings.length) {
     cycle.push({ lines: ["LEADERBOARD", name, `${input.playerCount} SPIELER`], lineColors: [YELLOW, ORANGE, GRAY], sec: 4, waitScroll: true });
-    cycle.push(...leaderboardBlocks(input.standings, timerLine ? 2 : 3));
+    cycle.push(...leaderboardBlocks(input.standings, timerLine ? 2 : 3, lim.leaders));
   }
   const status = statusBlocks(input);
-  const bests = machineBestBlocks(input);
-  const news = newsBlocks(input.news);
+  const bests = machineBestBlocks(input, lim.machines);
+  const news = newsBlocks(input.news, lim);
   if (!timerLine) {
     cycle.push(...status, ...bests, ...news, { mascot: true });
     return { ...head, cycle };

@@ -158,7 +158,12 @@ async function displayGet(req: Request) {
 
     // 📟 Info-Display (FLIPPER = "Info", an keinem Flipper): Leaderboard, Stand, Highscores, Ticker – lib/infoDisplay.ts
     if (isInfoDisplay(flipper)) {
-      const info = await loadInfoDisplay(sb, { locationId, locationName: locationName || null, allTime: (id) => allTimeRecords(sb, id) });
+      const info = await loadInfoDisplay(sb, {
+        locationId,
+        locationName: locationName || null,
+        allTime: (id) => allTimeRecords(sb, id),
+        full: url.searchParams.get("gross") === "1", // S3: volle Ansicht, M4: schlank
+      });
       return NextResponse.json(
         {
           ok: true,
