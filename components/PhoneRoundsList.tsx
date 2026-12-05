@@ -3,7 +3,7 @@
 // 📱 Handy, Reiter "📊 Turnier": alle Runden mit ihren Flippern und den Plätzen je Match.
 // - Platz eingetragen → endgültiger Platz
 // - sonst Platz nach den bisherigen Scores ("vorl."), wer noch keinen Score hat, steht unten mit "–"
-// Neueste Runde oben und offen, ältere zugeklappt. Reine Anzeige aus den Daten, die das Handy ohnehin lädt.
+// Neueste Runde oben; laufende Runden offen, fertige zugeklappt. Reine Anzeige aus den Daten, die das Handy ohnehin lädt.
 
 import { useMemo, useState } from "react";
 import { toScore, type MmData, type MmMatchPlayer } from "@/lib/myMatch";
@@ -19,7 +19,7 @@ type Line = {
   absent: boolean;
 };
 type MatchView = { id: string; machine: string; icon: string | null; done: boolean; lines: Line[] };
-type RoundView = { id: string; number: number; done: boolean; hasMe: boolean; matches: MatchView[] };
+type RoundView = { id: string; number: number; done: boolean; matches: MatchView[] };
 
 function matchLines(list: MmMatchPlayer[], nameOf: (id: string) => string): { done: boolean; lines: Line[] } {
   const present = list.filter((mp) => !mp.absent);
@@ -87,7 +87,6 @@ export default function PhoneRoundsList({ data, meId }: { data: MmData; meId: st
         id: String(r.id),
         number: Number(r.number) || 0,
         done: matches.every((m) => m.done),
-        hasMe: matches.some((m) => m.lines.some((l) => l.playerId === String(meId))),
         matches,
       });
     }
@@ -95,9 +94,8 @@ export default function PhoneRoundsList({ data, meId }: { data: MmData; meId: st
     return out;
   }, [data, meId]);
 
-  // aufgeklappt: neueste Runde automatisch, weitere per Antippen (merkt sich die Auswahl)
+  // aufgeklappt: laufende Runden automatisch, fertige zu; Antippen merkt sich die Auswahl
   const [open, setOpen] = useState<Record<string, boolean>>({});
-  const newestId = rounds[0]?.id;
 
   if (!rounds.length) {
     return <div className="rounded-2xl bg-white px-4 py-6 text-center text-neutral-500 shadow-sm">Noch keine Runde gestartet.</div>;
@@ -106,7 +104,7 @@ export default function PhoneRoundsList({ data, meId }: { data: MmData; meId: st
   return (
     <div className="space-y-2">
       {rounds.map((r) => {
-        const isOpen = open[r.id] ?? r.id === newestId;
+        const isOpen = open[r.id] ?? !r.done; // laufende Runden offen, fertige zu (Antippen ändert es)
         return (
           <div key={r.id} className="overflow-hidden rounded-2xl bg-white shadow-sm">
             <button
@@ -117,7 +115,6 @@ export default function PhoneRoundsList({ data, meId }: { data: MmData; meId: st
               <span className="font-black">
                 <span className="mr-1.5 text-neutral-400">{isOpen ? "▾" : "▸"}</span>
                 Runde {r.number || "?"}
-                {r.hasMe ? <span className="ml-1.5 text-[11px] font-semibold text-indigo-600">mit dir</span> : null}
               </span>
               {r.done ? (
                 <span className="text-[11px] font-semibold text-neutral-400">fertig</span>
