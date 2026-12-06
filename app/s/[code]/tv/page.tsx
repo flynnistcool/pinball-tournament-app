@@ -396,16 +396,31 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
         setError("");
         setData(j);
         setUpdatedAt(new Date());
+        // 🏁 Turnier beendet → nichts ändert sich mehr: Abfragen stoppen (spart Server-Rechenzeit)
+        if (j?.tournament?.status === "finished") {
+          done = true;
+          clearInterval(t);
+        }
       } catch {
         if (!cancelled) setError("Keine Verbindung – neuer Versuch in wenigen Sekunden …");
       }
     }
 
+    // 💤 Tab im Hintergrund / Bildschirm aus → keine Abfragen; beim Zurückkommen sofort laden
+    let done = false;
+    const visible = () => document.visibilityState === "visible";
     load();
-    const t = setInterval(load, REFRESH_MS);
+    const t = setInterval(() => {
+      if (!done && visible()) load();
+    }, REFRESH_MS);
+    const onVis = () => {
+      if (!done && visible()) load();
+    };
+    document.addEventListener("visibilitychange", onVis);
     return () => {
       cancelled = true;
       clearInterval(t);
+      document.removeEventListener("visibilitychange", onVis);
     };
   }, [code]);
 
@@ -625,6 +640,8 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
   // Turnierserie (gleiche Kategorie) + Turnierpunkte von heute
   const [series, setSeries] = useState<SeriesData | null>(null);
   useEffect(() => {
+    // 🏁 nach Turnierende lädt der Effekt darunter einmal neu, danach keine Abfragen mehr
+    if (isFinished) return;
     let cancelled = false;
     async function loadSeries() {
       try {
@@ -638,12 +655,14 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
       }
     }
     loadSeries();
-    const t = setInterval(loadSeries, SERIES_REFRESH_MS);
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible") loadSeries(); // 💤 Hintergrund → Pause
+    }, SERIES_REFRESH_MS);
     return () => {
       cancelled = true;
       clearInterval(t);
     };
-  }, [code]);
+  }, [code, isFinished]);
 
   // Bei Turnierende sofort neu laden (Turnierpunkte gibt es erst danach)
   useEffect(() => {
@@ -703,12 +722,17 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
       }
     }
     loadWr();
-    const t = setInterval(loadWr, MACHINE_WR_REFRESH_MS);
+    // 🏁 Turnier beendet → einmal laden reicht; 💤 Hintergrund → Pause
+    const t = isFinished
+      ? null
+      : setInterval(() => {
+          if (document.visibilityState === "visible") loadWr();
+        }, MACHINE_WR_REFRESH_MS);
     return () => {
       cancelled = true;
-      clearInterval(t);
+      if (t) clearInterval(t);
     };
-  }, [code, isMatchFormat]);
+  }, [code, isMatchFormat, isFinished]);
 
   // ── Match-Ansicht (Matchplay / Swiss / Round Robin) ───────────────────────
   // ★ Favorit: direkte Bilanz am Flipper (pairMachine) – geteilte Duell-Daten

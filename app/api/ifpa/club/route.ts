@@ -3,6 +3,7 @@
 
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
+import { avatarOrIfpa } from "@/lib/ifpaShared";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -16,6 +17,9 @@ export async function GET() {
     .not("ifpa_id", "is", null)
     .order("name");
   if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
-  const players = ((data ?? []) as { is_bot?: boolean | null }[]).filter((p) => p.is_bot !== true);
+  // 📸 kein eigenes Bild → IFPA-Foto (wie im Reiter Spieler und auf der öffentlichen IFPA-Seite)
+  const players = ((data ?? []) as { is_bot?: boolean | null; avatar_url?: string | null; ifpa_data?: unknown }[])
+    .filter((p) => p.is_bot !== true)
+    .map((p) => ({ ...p, avatar_url: avatarOrIfpa(p.avatar_url, p.ifpa_data) }));
   return NextResponse.json({ ok: true, players });
 }
