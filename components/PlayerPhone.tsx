@@ -96,18 +96,22 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
       }
       setLoadError(null);
       setData(j as MmData);
+      // 🏁 Turnier beendet → nichts ändert sich mehr, regelmäßige Abfragen stoppen (spart Server-Rechenzeit)
+      finishedRef.current = String(j.tournament?.status ?? "") === "finished";
     } catch {
       setLoadError("Keine Verbindung – versuche es gleich wieder");
     }
   }, [code]);
+  const finishedRef = useRef(false);
 
   useEffect(() => {
     if (!me) return;
     load();
+    const poll = () => !finishedRef.current && document.visibilityState === "visible";
     const id = window.setInterval(() => {
-      if (document.visibilityState === "visible") load();
+      if (poll()) load();
     }, POLL_MS);
-    const onVis = () => document.visibilityState === "visible" && load();
+    const onVis = () => poll() && load();
     document.addEventListener("visibilitychange", onVis);
     return () => {
       window.clearInterval(id);
