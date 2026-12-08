@@ -153,6 +153,7 @@ import { usePersistentOpen } from "@/components/usePersistentOpen";
 import FlawlessCelebration from "@/components/FlawlessCelebration";
 import { useFeedSync } from "@/components/useFeedSync";
 import FeedPopups from "@/components/FeedPopups";
+import ScorePhotosDialog from "@/components/ScorePhotosDialog"; // 📷 Score-Fotos ansehen
 import ShortNewsWatcher from "@/components/ShortNewsWatcher";
 import CloseMatchWatcher from "@/components/CloseMatchWatcher";
 import RotationCloseWatcher from "@/components/RotationCloseWatcher";
@@ -12045,6 +12046,31 @@ function getScrollParent(el: HTMLElement | null): HTMLElement | null {
   // ⭐ ENDE NEU
 
   // 🔊 Sprachausgabe pro Runde (DB-Flag)
+  // 📷 Foto-Pflicht am Handy (tournaments.photo_required)
+const [photoRequiredUi, setPhotoRequiredUi] = useState<boolean>(false);
+const [scorePhotosOpen, setScorePhotosOpen] = useState(false);
+useEffect(() => {
+  setPhotoRequiredUi(data?.tournament?.photo_required === true);
+}, [data?.tournament?.photo_required]);
+
+async function setPhotoRequired(next: boolean) {
+  if (!isAdmin) return;
+  setPhotoRequiredUi(next);
+  const res = await fetch("/api/tournaments/set-photo-required", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    cache: "no-store",
+    body: JSON.stringify({ code, enabled: next }),
+  });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok || !j?.ok) {
+    setPhotoRequiredUi(!next);
+    alert(j?.error ?? "Konnte die Foto-Pflicht nicht speichern.");
+  } else {
+    await reloadAll();
+  }
+}
+
 const [speechRoundEnabledUi, setSpeechRoundEnabledUi] = useState<boolean>(false);
 
 useEffect(() => {
@@ -15864,6 +15890,36 @@ const tasksById = useMemo(() => {
           disabled={!isAdmin}
           title={!isAdmin ? "Nur Admins können das ändern" : ""}
         />
+      {/* 📷 Foto-Pflicht: Handy speichert Scores nur mit Foto vom Display */}
+      <label
+        className="inline-flex items-center gap-2 text-sm text-neutral-700"
+        title="Spieler müssen am Handy das Display fotografieren, bevor sie ihren Score speichern können (Fotos werden 30 Tage nach Turnierende gelöscht)"
+      >
+        <input
+          type="checkbox"
+          checked={photoRequiredUi}
+          onChange={(e) => setPhotoRequired(e.target.checked)}
+          disabled={!isAdmin}
+        />
+        <span>📷 Foto-Pflicht</span>
+      </label>
+      <button
+        type="button"
+        onClick={() => setScorePhotosOpen(true)}
+        className="rounded-lg border border-neutral-200 bg-white px-2 py-1 text-sm text-neutral-700"
+        title="Beweisfotos der Spieler ansehen"
+      >
+        🖼️ Score-Fotos
+      </button>
+      {scorePhotosOpen ? (
+        <ScorePhotosDialog
+          url={`/api/score-photos/list?code=${encodeURIComponent(code)}`}
+          title="🖼️ Score-Fotos"
+          allowPlayerFilter
+          onClose={() => setScorePhotosOpen(false)}
+        />
+      ) : null}
+
         <span>🔊 Sprachausgabe pro Runde</span>
       </label>
 

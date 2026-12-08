@@ -35,6 +35,9 @@ async function handle(codeRaw: string) {
   // 🎱 DYP-Flipper-Gewicht (supabase_dyp_pinball_weight.sql) – fehlt die Spalte: Standard 3
   const { data: pw } = await sb.from("tournaments").select("dyp_pinball_weight").eq("id", t.id).maybeSingle();
   (t as any).dyp_pinball_weight = (pw as any)?.dyp_pinball_weight ?? 3;
+  // 📷 Foto-Pflicht (supabase_score_photos.sql) – eigene Abfrage, fehlt die Spalte: aus
+  const { data: phr } = await sb.from("tournaments").select("photo_required").eq("id", t.id).maybeSingle();
+  (t as any).photo_required = (phr as any)?.photo_required === true;
   // ⏱️ Spielzeit je Flipper (supabase_play_minutes.sql) – eigene Abfrage
   const { data: pmRow } = await sb.from("tournaments").select("play_minutes").eq("id", t.id).maybeSingle();
   (t as any).play_minutes = (pmRow as any)?.play_minutes ?? null;

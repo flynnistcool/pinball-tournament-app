@@ -1,15 +1,15 @@
 "use client";
-// 📷 Handy: Score per Foto (OCR) ins Score-Feld übernehmen.
-// Foto wird verkleinert an /api/ocr geschickt (nicht gespeichert). Eine Zahl → sofort übernehmen,
-// mehrere → Auswahl "Welcher ist deiner?". Gespeichert wird erst mit dem normalen 💾-Knopf.
+// 📷 Handy: Score per Foto – das Foto wird als Beweis gespeichert (/api/public/me/photo, privater Speicher)
+// und per Texterkennung ausgelesen. Eine Zahl → sofort ins Score-Feld, mehrere → Auswahl "Welcher ist deiner?".
+// Gespeichert wird der Score erst mit dem normalen 💾-Knopf (photo_id wird dort mitgeschickt).
 
 import { useRef, useState } from "react";
 import { extractScoreCandidates } from "@/lib/ocrScores";
 
 const fmt = new Intl.NumberFormat("de-DE");
 
-/** Bild verkleinern (kleinere Übertragung, schnellere Erkennung) */
-async function fileToDownscaledBase64(file: File, maxW = 1400, quality = 0.85): Promise<string> {
+/** Bild verkleinern (kleinere Übertragung, schnellere Erkennung, wenig Speicher) */
+async function fileToDownscaledBase64(file: File, maxW = 1400, quality = 0.8): Promise<string> {
   const dataUrl: string = await new Promise((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(String(r.result || ""));
@@ -26,7 +26,7 @@ async function fileToDownscaledBase64(file: File, maxW = 1400, quality = 0.85): 
   const w = img.naturalWidth || img.width;
   const h = img.naturalHeight || img.height;
   if (w && h) {
-    const scale = Math.min(1, maxW / w);
+    const scale = Math.min(1, maxW / Math.max(w, h));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(w * scale));
     canvas.height = Math.max(1, Math.round(h * scale));
@@ -41,11 +41,20 @@ async function fileToDownscaledBase64(file: File, maxW = 1400, quality = 0.85): 
 }
 
 export default function PhoneOcrButton({
+  code,
+  token,
+  matchId,
   onScore,
+  onPhoto,
   disabled,
 }: {
+  code: string;
+  token: string;
+  matchId: string;
   /** erkannte Ziffern (ohne Trenner) ins Score-Feld */
   onScore: (digits: string) => void;
+  /** Foto wurde gespeichert → Id fürs Speichern merken */
+  onPhoto: (photoId: string) => void;
   disabled?: boolean;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -60,19 +69,24 @@ export default function PhoneOcrButton({
     setChoices(null);
     try {
       const imageBase64 = await fileToDownscaledBase64(file);
-      const res = await fetch(`/api/ocr?t=${Date.now()}`, {
+      const res = await fetch(`/api/public/me/photo?ts=${Date.now()}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         cache: "no-store",
-        body: JSON.stringify({ imageBase64 }),
+        body: JSON.stringify({ code, t: token, match_id: matchId, imageBase64 }),
       });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setErr("Erkennung fehlgeschlagen – bitte nochmal versuchen oder eintippen.");
+      if (!res.ok || !j?.ok) {
+        setErr(String(j?.error ?? "Foto konnte nicht gespeichert werden – bitte nochmal versuchen."));
         return;
       }
-      const found = extractScoreCandidates(String(j?.text ?? ""));
-      if (found.length === 0) setErr("Kein Score erkannt – bitte näher ran und ohne Spiegelung fotografieren.");
+      onPhoto(String(j.photo_id));
+      if (!j.ocr_ok) {
+        setErr("Foto gespeichert ✓ – Score bitte eintippen (Erkennung nicht möglich).");
+        return;
+      }
+      const found = extractScoreCandidates(String(j.text ?? ""));
+      if (found.length === 0) setErr("Foto gespeichert ✓ – kein Score erkannt, bitte eintippen (oder näher ran, ohne Spiegelung).");
       else if (found.length === 1) onScore(String(found[0]));
       else setChoices(found);
     } catch {

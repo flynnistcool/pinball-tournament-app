@@ -21,6 +21,7 @@ import { POST as setScorePost } from "@/app/api/match_players/set-score/route";
 import { POST as setPositionPost } from "@/app/api/match_players/set-position/route";
 import { scoreNudgeAfterPhoneSave } from "@/lib/scoreNudgeServer";
 import { pinDisplayTournament } from "@/lib/displayPinServer";
+import { SCORE_PHOTO_MAX_AGE_MS } from "@/lib/scorePhotos";
 
 export const dynamic = "force-dynamic";
 // Datenbank-Antworten NIE zwischenspeichern (sonst liefert Next.js alte Stände aus)
@@ -154,6 +155,29 @@ export async function POST(req: Request) {
   }
   if (!entries.length) return fail("Nichts zu speichern", 400);
 
+  // 📷 Score-Foto: gültig nur, wenn ICH es für DIESES Match vor kurzem hochgeladen habe
+  const photoIdRaw = String(body.photo_id ?? "").trim();
+  let photoId: string | null = null;
+  if (photoIdRaw) {
+    const { data: ph } = await sb
+      .from("score_photos")
+      .select("id, created_at")
+      .eq("id", photoIdRaw)
+      .eq("match_id", matchId)
+      .eq("uploaded_by", myId)
+      .maybeSingle();
+    const age = ph ? Date.now() - new Date(String(ph.created_at)).getTime() : Infinity;
+    if (ph && age <= SCORE_PHOTO_MAX_AGE_MS) photoId = String(ph.id);
+  }
+  // 📷 Foto-Pflicht (tournaments.photo_required) – eigene Abfrage: fehlt die Spalte, gilt "aus"
+  const hasScoreEntry = entries.some((e) => "score" in e && e.score != null);
+  if (hasScoreEntry && !photoId) {
+    const { data: pr, error: prErr } = await sb.from("tournaments").select("photo_required").eq("id", t.id).maybeSingle();
+    if (!prErr && (pr as { photo_required?: boolean } | null)?.photo_required === true) {
+      return fail("📷 Foto-Pflicht: Bitte zuerst ein Foto vom Display machen", 400, { needPhoto: true });
+    }
+  }
+
   // Gleichstand (gleicher Score bei zwei Spielern) ist nicht erlaubt – Handy soll erst korrigieren
   if (mode === "full" || mode === "score") {
     const finalScores = mps
@@ -275,5 +299,14 @@ export async function POST(req: Request) {
     if (pin && !pin.ok) console.warn("Display-Turnier merken fehlgeschlagen:", pin.error);
   }
 
-  return NextResponse.json({ ok: true, auto });
+  // 📷 Foto den gespeicherten Scores zuordnen (für Anzeige beim Admin / beim Spieler; Fehler egal)
+  if (photoId) {
+    const pids = entries.filter((e) => "score" in e && e.score != null).map((e) => e.player_id);
+    if (pids.length) {
+      const { error: phErr } = await sb.from("score_photos").update({ player_ids: pids }).eq("id", photoId);
+      if (phErr) console.warn("Score-Foto zuordnen fehlgeschlagen:", phErr.message);
+    }
+  }
+
+  return NextResponse.json({ ok: true, auto, photo: !!photoId });
 }

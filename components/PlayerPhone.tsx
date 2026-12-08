@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ScoreInput from "@/components/ScoreInput";
 import PhoneOcrButton from "@/components/PhoneOcrButton"; // 📷 Score per Foto
+import ScorePhotosDialog from "@/components/ScorePhotosDialog"; // 🖼️ eigene Score-Fotos
 import StreakFire from "@/components/StreakFire";
 import PlayerCardsSwipe from "@/components/PlayerCardsSwipe";
 import PhoneTournamentInfo from "@/components/PhoneTournamentInfo";
@@ -52,7 +53,7 @@ const POLL_MS = 6000;
 const SAVE_COOLDOWN_MS = 10_000;
 const fmt = new Intl.NumberFormat("de-DE");
 
-type Me = { playerId: string; name: string };
+type Me = { playerId: string; name: string; photoRequired?: boolean };
 type Draft = { score?: string; position?: number | null };
 type Seen = { score: number | null; position: number | null };
 type Conflict = { player_id: string; field: "score" | "position"; current: number | null };
@@ -76,7 +77,7 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
       .then((r) => r.json())
       .then((j) => {
         if (!alive) return;
-        if (j?.ok) setMe({ playerId: String(j.playerId), name: String(j.name ?? "?") });
+        if (j?.ok) setMe({ playerId: String(j.playerId), name: String(j.name ?? "?"), photoRequired: j.photoRequired === true });
         else setMeError(String(j?.error ?? "QR-Code ungültig"));
       })
       .catch(() => alive && setMeError("Keine Verbindung"));
@@ -294,7 +295,39 @@ function TabBtn({ active, onClick, children }: { active: boolean; onClick: () =>
 
 // ───────────────────────── Reiter "Mein Match" ─────────────────────────
 
-function MatchTab({
+/** 🖼️ eigene Score-Fotos (lädt erst beim Öffnen) */
+function MyScorePhotosButton({ code, token }: { code: string; token: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="w-full rounded-xl bg-white/70 px-3 py-2 text-sm text-neutral-600 shadow-sm"
+      >
+        🖼️ Meine Score-Fotos
+      </button>
+      {open ? (
+        <ScorePhotosDialog
+          url={`/api/public/me/photos?code=${encodeURIComponent(code)}&t=${encodeURIComponent(token)}`}
+          title="🖼️ Meine Score-Fotos"
+          onClose={() => setOpen(false)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function MatchTab(props: { code: string; token: string; me: Me; data: MmData; reload: () => Promise<void> }) {
+  return (
+    <div className="space-y-3">
+      <MatchTabInner {...props} />
+      <MyScorePhotosButton code={props.code} token={props.token} />
+    </div>
+  );
+}
+
+function MatchTabInner({
   code,
   token,
   me,
@@ -531,6 +564,9 @@ function EntryCard({
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ kind: "ok" | "warn" | "err"; text: string } | null>(null);
   const [conflicts, setConflicts] = useState<Conflict[] | null>(null);
+  // 📷 Score-Foto (Beweis) für dieses Match – wird beim Speichern mitgeschickt
+  const [photoId, setPhotoId] = useState<string | null>(null);
+  useEffect(() => setPhotoId(null), [info.match.id]);
   // Sperrzeit nach dem Speichern (mit Fortschrittsbalken im Knopf)
   const [cooldownUntil, setCooldownUntil] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -655,8 +691,12 @@ function EntryCard({
     return null;
   })();
 
+  /** 📷 Foto-Pflicht: neuer Score ohne Foto → Speichern gesperrt */
+  const needPhoto =
+    !!me.photoRequired && !photoId && changed.some(([, d]) => d.score !== undefined && d.score !== "");
+
   async function save(force = false) {
-    if (!changed.length || saving || cooling || blockedByTie || mismatch) return;
+    if (!changed.length || saving || cooling || blockedByTie || mismatch || needPhoto) return;
     const entries = changed.map(([pid, d]) => {
       const saved = savedOf(pid);
       const e: { player_id: string; score?: number | null; position?: number | null } = { player_id: pid };
@@ -674,7 +714,7 @@ function EntryCard({
       const res = await fetch("/api/public/me/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code, t: token, match_id: info.match.id, entries, expected, force }),
+        body: JSON.stringify({ code, t: token, match_id: info.match.id, entries, expected, force, photo_id: photoId }),
       });
       const j = await res.json().catch(() => ({}));
       if (res.status === 409 && Array.isArray(j?.conflicts)) {
@@ -688,6 +728,7 @@ function EntryCard({
       setDrafts({});
       seenRef.current = {};
       setConflicts(null);
+      setPhotoId(null);
       const t0 = Date.now();
       setNow(t0);
       setCooldownUntil(t0 + SAVE_COOLDOWN_MS);
@@ -710,6 +751,7 @@ function EntryCard({
   }
 
   function discard() {
+    setPhotoId(null);
     setDrafts({});
     seenRef.current = {};
     setConflicts(null);
@@ -763,7 +805,14 @@ function EntryCard({
                       />
                     </div>
                     {/* 📷 Score per Foto (OCR) */}
-                    <PhoneOcrButton onScore={(v) => edit(pid, { score: v })} disabled={saving} />
+                    <PhoneOcrButton
+                      code={code}
+                      token={token}
+                      matchId={String(info.match.id)}
+                      onScore={(v) => edit(pid, { score: v })}
+                      onPhoto={(id) => setPhotoId(id)}
+                      disabled={saving}
+                    />
                   </div>
                 ) : null}
 
@@ -807,6 +856,20 @@ function EntryCard({
           })}
         </div>
       </div>
+
+      {/* 📷 Foto-Status / Foto-Pflicht */}
+      {mode !== "none" && (photoId || me.photoRequired) ? (
+        <div
+          className={
+            "rounded-xl px-3 py-2 text-xs " +
+            (photoId ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900")
+          }
+        >
+          {photoId
+            ? "📷 Foto gespeichert ✓ – wird mit deinem Score als Beweis abgelegt."
+            : "📷 Foto-Pflicht: Fotografiere das Display mit 📷 – erst dann kannst du speichern."}
+        </div>
+      ) : null}
 
       {mode === "none" ? (
         <div className="rounded-xl bg-neutral-200/70 px-3 py-2 text-sm text-neutral-600">
@@ -893,10 +956,10 @@ function EntryCard({
           <button
             type="button"
             onClick={() => save(false)}
-            disabled={!changed.length || saving || !!conflicts || cooling || blockedByTie || !!mismatch}
+            disabled={!changed.length || saving || !!conflicts || cooling || blockedByTie || !!mismatch || needPhoto}
             className={
               "relative flex-1 overflow-hidden rounded-2xl px-4 py-3 text-lg font-black shadow transition " +
-              (changed.length && !conflicts && !cooling && !blockedByTie && !mismatch
+              (changed.length && !conflicts && !cooling && !blockedByTie && !mismatch && !needPhoto
                 ? "bg-emerald-600 text-white"
                 : "bg-neutral-300 text-neutral-500")
             }
@@ -913,6 +976,8 @@ function EntryCard({
                 ? "Speichere …"
                 : cooling
                 ? `✅ Gespeichert – wieder in ${Math.ceil(coolLeftMs / 1000)} s`
+                : needPhoto
+                ? "📷 Erst Foto machen"
                 : "💾 Speichern"}
             </span>
           </button>

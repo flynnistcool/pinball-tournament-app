@@ -29,5 +29,15 @@ export async function GET(req: Request) {
   if (pErr) return NextResponse.json({ ok: false, error: pErr.message }, { status: 500 });
   if (!p) return NextResponse.json({ ok: false, error: "Spieler gehört nicht zu diesem Turnier" }, { status: 404 });
 
-  return NextResponse.json({ ok: true, playerId: String(p.id), name: p.name ?? "?", profileId: p.profile_id ?? null });
+  // 📷 Foto-Pflicht – eigene Abfrage: fehlt die Spalte (SQL noch nicht ausgeführt), gilt "aus"
+  const { data: pr, error: prErr } = await sb.from("tournaments").select("photo_required").eq("id", t.id).maybeSingle();
+  const photoRequired = !prErr && (pr as { photo_required?: boolean } | null)?.photo_required === true;
+
+  return NextResponse.json({
+    ok: true,
+    playerId: String(p.id),
+    name: p.name ?? "?",
+    profileId: p.profile_id ?? null,
+    photoRequired,
+  });
 }
