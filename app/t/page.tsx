@@ -12045,7 +12045,6 @@ function getScrollParent(el: HTMLElement | null): HTMLElement | null {
   }, [data?.tournament?.superfinal_elo_enabled]);
   // ⭐ ENDE NEU
 
-  // 🔊 Sprachausgabe pro Runde (DB-Flag)
   // 📷 Foto-Pflicht am Handy (tournaments.photo_required)
 const [photoRequiredUi, setPhotoRequiredUi] = useState<boolean>(false);
 const [scorePhotosOpen, setScorePhotosOpen] = useState(false);
@@ -12071,6 +12070,7 @@ async function setPhotoRequired(next: boolean) {
   }
 }
 
+  // 🔊 Sprachausgabe pro Runde (DB-Flag)
 const [speechRoundEnabledUi, setSpeechRoundEnabledUi] = useState<boolean>(false);
 
 useEffect(() => {
@@ -15890,6 +15890,9 @@ const tasksById = useMemo(() => {
           disabled={!isAdmin}
           title={!isAdmin ? "Nur Admins können das ändern" : ""}
         />
+        <span>🔊 Sprachausgabe pro Runde</span>
+      </label>
+
       {/* 📷 Foto-Pflicht: Handy speichert Scores nur mit Foto vom Display */}
       <label
         className="inline-flex items-center gap-2 text-sm text-neutral-700"
@@ -15919,9 +15922,6 @@ const tasksById = useMemo(() => {
           onClose={() => setScorePhotosOpen(false)}
         />
       ) : null}
-
-        <span>🔊 Sprachausgabe pro Runde</span>
-      </label>
 
       {/* 🔊 Sprache der Sprachausgabe (pro Turnier) */}
       <div
