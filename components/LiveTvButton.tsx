@@ -31,11 +31,19 @@ export default function LiveTvButton() {
       }
     }
 
+    // 💤 Tab im Hintergrund → nicht abfragen; wieder sichtbar → sofort neu laden (spart Vercel-CPU)
+    const onVisible = () => {
+      if (!document.hidden) void load();
+    };
     void load();
-    const timer = window.setInterval(load, REFRESH_MS);
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void load();
+    }, REFRESH_MS);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       disposed = true;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
 
