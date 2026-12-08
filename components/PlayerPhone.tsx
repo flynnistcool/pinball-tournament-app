@@ -9,6 +9,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ScoreInput from "@/components/ScoreInput";
+import PhoneOcrButton from "@/components/PhoneOcrButton"; // 📷 Score per Foto
 import StreakFire from "@/components/StreakFire";
 import PlayerCardsSwipe from "@/components/PlayerCardsSwipe";
 import PhoneTournamentInfo from "@/components/PhoneTournamentInfo";
@@ -752,13 +753,17 @@ function EntryCard({
                 </div>
 
                 {editable ? (
-                  <div className="mt-2 pl-7">
-                    <ScoreInput
-                      digits={digits}
-                      onDigitsChange={(v) => edit(pid, { score: v })}
-                      placeholder="Score"
-                      className="bg-white text-lg font-semibold"
-                    />
+                  <div className="mt-2 flex flex-wrap items-center gap-2 pl-7">
+                    <div className="min-w-0 flex-1">
+                      <ScoreInput
+                        digits={digits}
+                        onDigitsChange={(v) => edit(pid, { score: v })}
+                        placeholder="Score"
+                        className="bg-white text-lg font-semibold"
+                      />
+                    </div>
+                    {/* 📷 Score per Foto (OCR) */}
+                    <PhoneOcrButton onScore={(v) => edit(pid, { score: v })} disabled={saving} />
                   </div>
                 ) : null}
 
