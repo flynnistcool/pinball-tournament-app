@@ -15882,6 +15882,36 @@ const tasksById = useMemo(() => {
         </Button>
       ) : null}
 
+      {/* 📷 Foto-Pflicht: Handy speichert Scores nur mit Foto vom Display */}
+      <label
+        className="inline-flex items-center gap-2 text-sm text-neutral-700"
+        title="Spieler müssen am Handy das Display fotografieren, bevor sie ihren Score speichern können (Fotos werden 30 Tage nach Turnierende gelöscht)"
+      >
+        <input
+          type="checkbox"
+          checked={photoRequiredUi}
+          onChange={(e) => setPhotoRequired(e.target.checked)}
+          disabled={!isAdmin}
+        />
+        <span>📷 Foto-Pflicht</span>
+      </label>
+      <button
+        type="button"
+        onClick={() => setScorePhotosOpen(true)}
+        className="rounded-lg border border-neutral-200 bg-white px-2 py-1 text-sm text-neutral-700"
+        title="Beweisfotos der Spieler ansehen"
+      >
+        🖼️ Score-Fotos
+      </button>
+      {scorePhotosOpen ? (
+        <ScorePhotosDialog
+          url={`/api/score-photos/list?code=${encodeURIComponent(code)}`}
+          title="🖼️ Score-Fotos"
+          allowPlayerFilter
+          onClose={() => setScorePhotosOpen(false)}
+        />
+      ) : null}
+
       <label className="inline-flex items-center gap-2 text-sm text-neutral-700">
         <input
           type="checkbox"
@@ -15916,36 +15946,6 @@ const tasksById = useMemo(() => {
           </button>
         ))}
       </div>
-
-      {/* 📷 Foto-Pflicht: Handy speichert Scores nur mit Foto vom Display */}
-      <label
-        className="inline-flex items-center gap-2 text-sm text-neutral-700"
-        title="Spieler müssen am Handy das Display fotografieren, bevor sie ihren Score speichern können (Fotos werden 30 Tage nach Turnierende gelöscht)"
-      >
-        <input
-          type="checkbox"
-          checked={photoRequiredUi}
-          onChange={(e) => setPhotoRequired(e.target.checked)}
-          disabled={!isAdmin}
-        />
-        <span>📷 Foto-Pflicht</span>
-      </label>
-      <button
-        type="button"
-        onClick={() => setScorePhotosOpen(true)}
-        className="rounded-lg border border-neutral-200 bg-white px-2 py-1 text-sm text-neutral-700"
-        title="Beweisfotos der Spieler ansehen"
-      >
-        🖼️ Score-Fotos
-      </button>
-      {scorePhotosOpen ? (
-        <ScorePhotosDialog
-          url={`/api/score-photos/list?code=${encodeURIComponent(code)}`}
-          title="🖼️ Score-Fotos"
-          allowPlayerFilter
-          onClose={() => setScorePhotosOpen(false)}
-        />
-      ) : null}
     </div>
 
     <div className="ml-auto flex flex-col items-end gap-1">
