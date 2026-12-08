@@ -15893,6 +15893,30 @@ const tasksById = useMemo(() => {
         <span>🔊 Sprachausgabe pro Runde</span>
       </label>
 
+      {/* 🔊 Sprache der Sprachausgabe (pro Turnier) */}
+      <div
+        className="inline-flex overflow-hidden rounded-lg border border-neutral-200 bg-white text-xs"
+        title={!isAdmin ? "Nur Admins können das ändern" : "Sprache der Sprachausgabe für dieses Turnier"}
+      >
+        {([
+          ["en", "EN"],
+          ["de", "DE"],
+        ] as [SpeechLang, string][]).map(([l, label]) => (
+          <button
+            key={l}
+            type="button"
+            disabled={!isAdmin}
+            onClick={() => setSpeechLang(l)}
+            className={
+              "px-2.5 py-1.5 font-semibold disabled:cursor-not-allowed " +
+              (speechLangUi === l ? "bg-neutral-900 text-white" : "text-neutral-600 hover:bg-neutral-50")
+            }
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
       {/* 📷 Foto-Pflicht: Handy speichert Scores nur mit Foto vom Display */}
       <label
         className="inline-flex items-center gap-2 text-sm text-neutral-700"
@@ -15922,30 +15946,6 @@ const tasksById = useMemo(() => {
           onClose={() => setScorePhotosOpen(false)}
         />
       ) : null}
-
-      {/* 🔊 Sprache der Sprachausgabe (pro Turnier) */}
-      <div
-        className="inline-flex overflow-hidden rounded-lg border border-neutral-200 bg-white text-xs"
-        title={!isAdmin ? "Nur Admins können das ändern" : "Sprache der Sprachausgabe für dieses Turnier"}
-      >
-        {([
-          ["en", "EN"],
-          ["de", "DE"],
-        ] as [SpeechLang, string][]).map(([l, label]) => (
-          <button
-            key={l}
-            type="button"
-            disabled={!isAdmin}
-            onClick={() => setSpeechLang(l)}
-            className={
-              "px-2.5 py-1.5 font-semibold disabled:cursor-not-allowed " +
-              (speechLangUi === l ? "bg-neutral-900 text-white" : "text-neutral-600 hover:bg-neutral-50")
-            }
-          >
-            {label}
-          </button>
-        ))}
-      </div>
     </div>
 
     <div className="ml-auto flex flex-col items-end gap-1">
