@@ -207,7 +207,11 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
             // 🔧 Round the Pinball: nur wenn ich gerade an einem Flipper dran bin und nichts läuft
             if (finished || entryMode(data.tournament?.format) !== "own") return null;
             const rr = normalizeRepairs((data as { rotation_repairs?: unknown }).rotation_repairs ?? null);
-            if (rr.extra || rr.items.some((it) => it.active && it.playerId === String(me.playerId))) return null;
+            if (
+              extraSlotFor(rr, me.playerId, Date.now()) ||
+              rr.items.some((it) => it.active && it.playerId === String(me.playerId))
+            )
+              return null;
             if (!findMyMatch(data, me.playerId).current) return null;
             const iAmAdmin = !!rr.adminPlayerId && rr.adminPlayerId === String(me.playerId);
             return (

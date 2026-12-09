@@ -88,7 +88,7 @@ export function PhoneRepairBox({
     }
   }, [pendingSig]);
 
-  if (repairs.extra) return null; // Nachspielzeit läuft → eigene Anzeige (PhoneExtraTime)
+  if (extraSlotFor(repairs, meId, now)) return null; // ⏱️ meine Nachspielzeit → eigene Anzeige (PhoneExtraTime)
 
   const lastMine = repairs.items.filter((it) => it.playerId === String(meId)).slice(-1)[0] ?? null;
   const rejected = lastMine && !lastMine.active && lastMine.status === "rejected" ? lastMine : null;
@@ -206,8 +206,8 @@ export function PhoneRepairBox({
       {credit.length ? (
         <div className="rounded-xl bg-indigo-50 px-3 py-2 text-xs text-indigo-900">
           🔧 Gutschrift:{" "}
-          {credit.map((s) => `${fmtRepairMs(s.ms)} an ${s.machineName ?? "Flipper"}`).join(", ")} – du spielst sie am Ende als
-          Nachspielzeit nach.
+          {credit.map((s) => `${fmtRepairMs(s.ms)} an ${s.machineName ?? "Flipper"}`).join(", ")} – wird dir als ⏱️
+          Nachspielzeit an diesem Flipper angehängt.
         </div>
       ) : null}
       {canReport ? (
@@ -265,9 +265,22 @@ export function PhoneExtraTime({
   serverNow?: number | null;
 }) {
   const repairs = normalizeRepairs(raw);
-  const now = useServerNow(serverNow, !!repairs.extra);
+  const now = useServerNow(serverNow, true);
   const mine = extraSlotFor(repairs, meId, now);
   if (!mine) return null;
+  // ⏳ nahtlos: beginnt erst, wenn der Durchgangs-Timer abläuft
+  if (!mine.started) {
+    return (
+      <div className="rounded-2xl bg-indigo-50 p-3 text-center text-indigo-950 shadow-sm ring-1 ring-indigo-200">
+        <div className="text-xs font-semibold uppercase tracking-wide opacity-80">⏱️ Nachspielzeit · {mine.slot.machineName ?? "dein Flipper"}</div>
+        <div className="font-mono text-4xl font-black tabular-nums">{fmtRepairMs(mine.slot.ms)}</div>
+        <div className="mt-1 text-xs">
+          Wenn der Timer abläuft, spielst du einfach weiter – noch {fmtRepairMs(mine.slot.ms)} länger. Erst danach deinen Score
+          eintragen.
+        </div>
+      </div>
+    );
+  }
   const over = mine.leftMs <= 0;
   return (
     <div
@@ -278,7 +291,7 @@ export function PhoneExtraTime({
       <div className="text-xs font-semibold uppercase tracking-wide opacity-80">⏱️ Nachspielzeit · {mine.slot.machineName ?? "dein Flipper"}</div>
       <div className="font-mono text-4xl font-black tabular-nums">{over ? "0:00" : fmtRepairMs(mine.leftMs)}</div>
       <div className="mt-1 text-xs opacity-90">
-        {over ? "⏰ Zeit vorbei – trag jetzt deinen Score ein." : "Spiel an deinem Flipper weiter."} Nur ein höherer Score ersetzt deinen bisherigen.
+        {over ? "⏰ Zeit vorbei – trag jetzt deinen Score ein." : "Spiel weiter!"} Es zählt dein höchster Score.
       </div>
     </div>
   );

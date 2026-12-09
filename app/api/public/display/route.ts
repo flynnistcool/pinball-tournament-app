@@ -39,6 +39,7 @@ import { finalRankingFromResults, loadMatchDisplay, personalRecords } from "@/li
 import { personalKey } from "@/lib/recordWatch";
 import { loadStatsExclusions } from "@/lib/statsExclusions";
 import { effectiveMinutes } from "@/lib/playMinutes";
+import { extraWindows, normalizeRepairs } from "@/lib/rotationRepairs"; // ⏱️ Nachspielzeit nach Reparaturen
 import { adventureDisplay } from "@/lib/adventureDisplay";
 import { loadRunByCode } from "@/lib/adventureServer";
 import { isInfoDisplay } from "@/lib/infoDisplay";
@@ -282,6 +283,8 @@ async function displayGet(req: Request) {
     let inTournament = false;
     let hasRounds = false;
     let activePlayer: string | null = null;
+    // ⏱️ Matches dieses Flippers im aktuellen Block (für die Nachspielzeit nach Reparaturen)
+    let flipperMatchIds = new Set<string>();
     let tournamentBest: DisplayRecord | null = null;
     let scores: { name: string; score: number }[] = [];
     let blocksDone: BlockHighscore[] | null = null;
@@ -529,6 +532,7 @@ async function displayGet(req: Request) {
         const myMatches = new Set(
           blockMatches.filter((m) => m.machine_id && mine.has(String(m.machine_id))).map((m) => String(m.id))
         );
+        flipperMatchIds = myMatches;
         // Flipper spielt im aktuellen Block nicht mit → wie "nicht im Turnier" (Allzeit-Highscore)
         if (!myMatches.size) inTournament = false;
 
@@ -699,6 +703,25 @@ async function displayGet(req: Request) {
       const { data: pmRow } = await sb.from("tournaments").select("play_minutes").eq("id", t.id).maybeSingle();
       timer.total = effectiveMinutes(t.format ?? null, (pmRow as { play_minutes?: number | null } | null)?.play_minutes ?? null) * 60;
     }
+    // ⏱️ Nachspielzeit (Reparatur) an diesem Flipper: Display zählt wie beim normalen Timer weiter runter
+    let extraPlayer: string | null = null;
+    if (rtp && t && timer.phase !== "running" && flipperMatchIds.size) {
+      const { data: rrRow, error: rrErr } = await sb.from("tournaments").select("rotation_repairs").eq("id", t.id).maybeSingle();
+      if (!rrErr && (rrRow as { rotation_repairs?: unknown } | null)?.rotation_repairs) {
+        const nowMs = Date.now();
+        const w = extraWindows(normalizeRepairs((rrRow as { rotation_repairs?: unknown }).rotation_repairs), nowMs, 0).find(
+          (x) => flipperMatchIds.has(x.matchId) && nowMs >= x.startAt && nowMs < x.endsAt
+        );
+        if (w) {
+          timer.phase = "running";
+          timer.toStart = null;
+          timer.toEnd = Math.round((w.endsAt - nowMs) / 100) / 10;
+          timer.total = Math.round(w.ms / 1000);
+          const { data: pl } = await sb.from("players").select("name").eq("id", w.playerId).maybeSingle();
+          extraPlayer = (pl as { name?: string | null } | null)?.name ?? null;
+        }
+      }
+    }
 
     return NextResponse.json(
       {
@@ -707,7 +730,7 @@ async function displayGet(req: Request) {
         poll: POLL_SEC,
         tournament: t ? String(t.code) : finalCode,
         timer,
-        active: rtp && activePlayer ? displayText(activePlayer) : null,
+        active: rtp && (extraPlayer ?? activePlayer) ? displayText(extraPlayer ?? activePlayer) : null,
         scores: rtp ? scores : [],
         // 🏆 Turnier-Highscore an diesem Flipper (Zahl) – steigt er, fährt das Maskottchen
         best: rtp ? tournamentBest?.score ?? null : null,

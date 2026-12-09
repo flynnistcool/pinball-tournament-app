@@ -32,6 +32,7 @@ import MusicPreviewButton from "@/components/MusicPreviewButton";
 import RefreshCountdown, { type RecheckInfo } from "@/components/RefreshCountdown";
 import SideFloatingWindow from "@/components/FloatingWindow"; // 📋 rechte Spalte als schwebendes Fenster
 import BodyPortal from "@/components/BodyPortal";
+import ExtraTimeAnnouncer from "@/components/ExtraTimeAnnouncer"; // 🔊 Nachspielzeit-Ansagen
 import RivalryBadge, { RivalryBar, rtpRefreshKey, useRivalry, useRivalryData, useRivalryDataShared } from "@/components/RivalryBadge";
 import { RivalryEventToasts, useRivalryEvents } from "@/components/RivalryEvents";
 import LiveTicker, { postFeedItems } from "@/components/LiveTicker";
@@ -16770,6 +16771,16 @@ const tasksById = useMemo(() => {
     />
     {/* 🔧 Flipper-Reparaturen (Zeit-Gutschrift) + ⏱️ Nachspielzeit – nur Admin, nicht im Abenteuer */}
     {/*    eigenes schwebendes Fenster; ✕ → steht wieder hier in der Turnier-Info */}
+    {/* 🔊 Sprachansagen der ⏱️ Nachspielzeit (mit Namen) – nur Admin-Gerät, wie die Timer-Ansagen */}
+    {isAdmin && !pbAdventure && data?.tournament?.status !== "finished" ? (
+      <ExtraTimeAnnouncer
+        raw={(data as any)?.tournament?.rotation_repairs ?? null}
+        serverNow={(data as any)?.tournament?.rotation_repairs_server_now ?? null}
+        players={((data as any)?.players ?? []).map((p: any) => ({ id: String(p.id), name: p.name ?? null }))}
+        speak={rotSpeak}
+        getSettings={() => ({ announce: soundRef.current.announce, lang: speechLangRef.current })}
+      />
+    ) : null}
     {isAdmin && !pbAdventure && data?.tournament?.status !== "finished" ? (() => {
       const repairsPanel = (bare: boolean) => (
         <RotationRepairsPanel

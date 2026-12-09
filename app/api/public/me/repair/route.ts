@@ -17,6 +17,7 @@ import {
   loadRepairs,
   repairFeed,
   saveRepairs,
+  timerOf,
 } from "@/lib/rotationRepairsServer";
 
 export const dynamic = "force-dynamic";
@@ -75,7 +76,8 @@ export async function POST(req: Request) {
     if (!iAmAdmin) return fail("Die Reparatur beendet der Admin, sobald der Flipper wieder läuft", 403);
     const it = iAmAdmin && id ? loaded.repairs.items.find((x) => x.id === id && x.active) : activeRepairOf(loaded.repairs, myId);
     if (!it) return fail("Keine laufende Reparatur", 400);
-    const next = stopRepair(loaded.repairs, it.id, now);
+    // ⏱️ Nachspielzeit: Timer läuft → nahtlos ab Timer-Ende, Timer aus → sofort
+    const next = stopRepair(loaded.repairs, it.id, now, await timerOf(sb, String(t.id)));
     const sv = await saveRepairs(sb, String(t.id), next);
     if (!sv.ok) return fail(sv.error, 500);
     return NextResponse.json({ ok: true, repairs: next, server_now: now });

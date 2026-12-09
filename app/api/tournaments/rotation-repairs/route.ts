@@ -5,18 +5,18 @@
 //           "stop" | "confirm" | "reject" (id)
 //           "confirm_self" (id – bestätigen + 👑 Admin-Spieler repariert selbst)
 //           "set_admin" (player_id oder leer – 👑 welcher Spieler der Admin ist)
-//           "extra_start" | "extra_end"
+//           "extra_start" (id – ⏱️ Nachspielzeit einer beendeten Reparatur jetzt starten, wenn sie keinen Beginn hat)
+//   Nachspielzeit sonst automatisch: "stop" bei laufendem Timer → nahtlos ab Timer-Ende, nach Timer-Ende → sofort
 
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import {
   adjustRepair,
   applyTimerChange,
-  endExtraTime,
   fmtRepairMs,
   setAdminPlayer,
   setRepairStatus,
-  startExtraTime,
+  startExtraNow,
   startRepair,
   stopRepair,
 } from "@/lib/rotationRepairs";
@@ -27,6 +27,7 @@ import {
   loadRepairs,
   repairFeed,
   saveRepairs,
+  timerOf,
 } from "@/lib/rotationRepairsServer";
 
 /** Weg vom Admin-PC zum Flipper */
@@ -81,6 +82,24 @@ export async function POST(req: Request) {
     const { data } = await sb.from("players").select("name").eq("id", pid).maybeSingle();
     return String((data as { name?: string | null } | null)?.name ?? "Spieler");
   };
+  // 📣 Ticker: Nachspielzeit festgelegt (für die beendete Reparatur id + ggf. verknüpfte)
+  const extraFeed = async (rs: typeof repairs, id: string) => {
+    const t0 = rs.items.find((x) => x.id === id);
+    const its = rs.items.filter(
+      (it) => (it.id === id || it.linkedTo === id || it.id === t0?.linkedTo) && it.status === "confirmed" && it.extraMs && it.extraMs >= 1000 && (it.extraAt != null || it.extraWait)
+    );
+    for (const it of its) {
+      const when = it.extraWait || (it.extraAt != null && it.extraAt > now + 1000) ? "ab Timer-Ende" : "ab jetzt";
+      await repairFeed(
+        sb,
+        tid,
+        `repair-extra:${it.id}`,
+        `⏱️ Nachspielzeit ${fmtRepairMs(it.extraMs ?? 0)}`,
+        `${await nameOf(it.playerId)} spielt an ${it.machineName ?? "seinem Flipper"} ${when} ${fmtRepairMs(it.extraMs ?? 0)} länger.`,
+        [it.playerId]
+      );
+    }
+  };
 
   if (action === "start") {
     const pid = String(body.player_id ?? "");
@@ -131,7 +150,9 @@ export async function POST(req: Request) {
     repairs = adjustRepair(repairs, id, delta, now);
   } else if (action === "stop") {
     if (!id) return fail("id fehlt", 400);
-    repairs = stopRepair(repairs, id, now);
+    // ⏱️ Nachspielzeit hängt vom Timer ab (läuft → ab Timer-Ende, aus → sofort)
+    repairs = stopRepair(repairs, id, now, await timerOf(sb, tid));
+    await extraFeed(repairs, id);
   } else if (action === "confirm" || action === "reject") {
     if (!id) return fail("id fehlt", 400);
     if (!repairs.items.some((it) => it.id === id)) return fail("Meldung nicht gefunden", 404);
@@ -151,21 +172,11 @@ export async function POST(req: Request) {
     }
     repairs = setAdminPlayer(repairs, pid || null);
   } else if (action === "extra_start") {
-    const r = startExtraTime(repairs, now);
+    if (!id) return fail("id fehlt", 400);
+    const r = startExtraNow(repairs, id, now);
     if (!r.ok) return fail(r.error, 400);
     repairs = r.repairs;
-    const slots = repairs.extra?.slots ?? [];
-    const names = await Promise.all(slots.map(async (s) => `${await nameOf(s.playerId)} (${s.machineName ?? "?"} ${fmtRepairMs(s.ms)})`));
-    await repairFeed(
-      sb,
-      tid,
-      `repair-extra:${now}`,
-      "⏱️ Nachspielzeit läuft",
-      `Wegen Flipper-Reparaturen spielen noch: ${names.join(", ")}.`,
-      slots.map((s) => s.playerId)
-    );
-  } else if (action === "extra_end") {
-    repairs = endExtraTime(repairs);
+    await extraFeed(repairs, id);
   } else {
     return fail("Unbekannte Aktion", 400);
   }

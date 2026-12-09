@@ -8,8 +8,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useMyProfileId } from "@/components/useMyProfileId";
 import {
-  creditTotals,
+  extraWindows,
   fmtRepairMs,
+  needsExtraStart,
   normalizeRepairs,
   pendingRepairs,
   repairCreditMs,
@@ -81,7 +82,8 @@ export default function RotationRepairsPanel({
   const [, setTick] = useState(0);
 
   const now = Date.now() + offset;
-  const counting = repairs.items.some((it) => it.active && it.since != null) || !!repairs.extra;
+  const windows = extraWindows(repairs, now); // ⏱️ festgelegte Nachspielzeiten
+  const counting = repairs.items.some((it) => it.active && it.since != null) || windows.length > 0;
   useEffect(() => {
     if (!counting) return;
     const id = window.setInterval(() => setTick((x) => x + 1), 1000);
@@ -109,7 +111,8 @@ export default function RotationRepairsPanel({
   const [startWithAdmin, setStartWithAdmin] = useState(true); // 👑 beim Start am PC: ich repariere (Standard an)
   const [headStart, setHeadStart] = useState(0); // ⏪ "Flipper steht schon seit …" beim Start am PC
 
-  const hasAny = repairs.items.length > 0 || !!repairs.extra;
+  const hasAny = repairs.items.length > 0 || windows.length > 0;
+  const extraRunning = windows.some((w) => now >= w.startAt && now < w.endsAt);
   const pending = pendingRepairs(repairs);
 
   // 🔔 neue Meldung → Ton (einmal je Meldung; beim ersten Laden der Seite still, Overlay kommt trotzdem)
@@ -128,7 +131,6 @@ export default function RotationRepairsPanel({
   }, [pendingSig]);
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
-  const totals = creditTotals(repairs, now);
 
   async function act(action: string, extra: Record<string, unknown> = {}) {
     setBusy(true);
@@ -155,16 +157,6 @@ export default function RotationRepairsPanel({
     }
   }
 
-  function startExtra() {
-    if (pending.length) {
-      const ok = window.confirm(
-        `Noch ${pending.length} offene Meldung(en) – die zählen nur, wenn du sie vorher bestätigst.\n\nTrotzdem jetzt die Nachspielzeit starten?`
-      );
-      if (!ok) return;
-    }
-    void act("extra_start");
-  }
-
   const statusChip = (s: string) =>
     s === "confirmed" ? (
       <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">✅ bestätigt</span>
@@ -185,11 +177,11 @@ export default function RotationRepairsPanel({
       }
     >
       {bare ? (
-        pending.length || repairs.extra ? (
+        pending.length || extraRunning ? (
           <div className="text-sm font-bold text-neutral-800">
             {pending.length ? `⚠️ ${pending.length} Meldung${pending.length > 1 ? "en" : ""}` : ""}
-            {pending.length && repairs.extra ? " · " : ""}
-            {repairs.extra ? "⏱️ Nachspielzeit" : ""}
+            {pending.length && extraRunning ? " · " : ""}
+            {extraRunning ? "⏱️ Nachspielzeit läuft" : ""}
           </div>
         ) : null
       ) : (
@@ -200,7 +192,7 @@ export default function RotationRepairsPanel({
       >
         <span>
           🔧 Reparaturen{pending.length ? ` · ⚠️ ${pending.length} Meldung${pending.length > 1 ? "en" : ""}` : ""}
-          {repairs.extra ? " · ⏱️ Nachspielzeit" : ""}
+          {extraRunning ? " · ⏱️ Nachspielzeit" : ""}
         </span>
         <span className="text-xs text-neutral-400">{show ? "▲" : "▼"}</span>
       </button>
@@ -234,7 +226,7 @@ export default function RotationRepairsPanel({
           </label>
 
           {/* Reparatur selbst starten (z. B. wenn niemand gemeldet hat oder du selbst reparierst) */}
-          {!repairs.extra ? (
+          {players.length ? (
             <div className="space-y-1">
             <div className="flex gap-1.5">
               <select
@@ -301,7 +293,7 @@ export default function RotationRepairsPanel({
           {/* Meldungen / laufende Reparaturen – Erledigtes (abgelehnt / beendet) unten zugeklappt */}
           {(() => {
             const all = repairs.items.slice().reverse();
-            const isOpen = (it: (typeof all)[number]) => it.active || it.status === "pending";
+            const isOpen = (it: (typeof all)[number]) => it.active || it.status === "pending" || needsExtraStart(it, now);
             const openItems = all.filter(isOpen);
             const doneItems = all.filter((it) => !isOpen(it));
             const renderItem = (it: (typeof all)[number]) => (
@@ -388,6 +380,17 @@ export default function RotationRepairsPanel({
                       ))}
                     </span>
                   ) : null}
+                  {needsExtraStart(it, now) ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void act("extra_start", { id: it.id })}
+                      className="rounded-lg bg-indigo-600 px-2 py-0.5 text-xs font-bold text-white disabled:opacity-40"
+                      title="Reparatur aus einem früheren Durchgang ohne Nachspielzeit – jetzt starten"
+                    >
+                      ⏱️ Nachspielzeit jetzt starten
+                    </button>
+                  ) : null}
                   {it.active ? (
                     <button
                       type="button"
@@ -416,55 +419,29 @@ export default function RotationRepairsPanel({
             );
           })()}
 
-          {/* ⏱️ Nachspielzeit */}
-          {repairs.extra ? (
+          {/* ⏱️ Nachspielzeit (je Spieler, nahtlos ab Timer-Ende oder sofort nach später Reparatur) */}
+          {windows.length ? (
             <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-2">
-              <div className="mb-1 text-xs font-bold text-indigo-900">⏱️ Nachspielzeit läuft</div>
-              {repairs.extra.slots.map((s) => {
-                const left = Math.max(0, repairs.extra!.startedAt + s.ms - now);
+              <div className="mb-1 text-xs font-bold text-indigo-900">⏱️ Nachspielzeit</div>
+              {windows.map((w) => {
+                const started = now >= w.startAt;
+                const left = Math.max(0, Math.min(w.ms, w.endsAt - now));
                 return (
-                  <div key={`${s.playerId}:${s.matchId}`} className="flex items-center justify-between gap-2 text-sm">
+                  <div key={w.key} className="flex items-center justify-between gap-2 text-sm">
                     <span className="truncate">
-                      <b>{nameOf(s.playerId)}</b> <span className="text-xs text-neutral-500">{s.machineName ?? ""}</span>
+                      <b>{nameOf(w.playerId)}</b> <span className="text-xs text-neutral-500">{w.machineName ?? ""}</span>
                     </span>
-                    <span className={"font-mono tabular-nums " + (left === 0 ? "text-red-600" : "")}>
-                      {left === 0 ? "⏰ vorbei" : fmtRepairMs(left)}
+                    <span
+                      className={
+                        "shrink-0 font-mono tabular-nums " +
+                        (!started ? "text-indigo-700" : left === 0 ? "text-red-600" : left < 60_000 ? "font-black text-red-600" : "font-black")
+                      }
+                    >
+                      {!started ? `ab Timer-Ende · ${fmtRepairMs(w.ms)}` : left === 0 ? "⏰ vorbei" : fmtRepairMs(left)}
                     </span>
                   </div>
                 );
               })}
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  if (window.confirm("Nachspielzeit beenden? Danach kann dort am Handy nichts mehr eingetragen werden.")) void act("extra_end");
-                }}
-                className="mt-2 w-full rounded-lg bg-neutral-200 px-2 py-1 text-xs font-bold text-neutral-700 disabled:opacity-40"
-              >
-                ⏹ Nachspielzeit beenden
-              </button>
-            </div>
-          ) : totals.length ? (
-            <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-2">
-              <div className="mb-1 text-xs font-bold text-indigo-900">Gutschrift für die Nachspielzeit</div>
-              {totals.map((s) => (
-                <div key={`${s.playerId}:${s.matchId}`} className="flex items-center justify-between gap-2 text-sm">
-                  <span className="truncate">
-                    <b>{nameOf(s.playerId)}</b> <span className="text-xs text-neutral-500">{s.machineName ?? ""}</span>
-                  </span>
-                  <span className="font-mono tabular-nums">{fmtRepairMs(s.ms)}</span>
-                </div>
-              ))}
-              <button
-                type="button"
-                disabled={busy}
-                onClick={startExtra}
-                className="mt-2 w-full rounded-lg bg-indigo-600 px-2 py-1.5 text-sm font-black text-white disabled:opacity-40"
-                title="Erst nach dem letzten Durchgang starten"
-              >
-                ⏱️ Nachspielzeit starten
-              </button>
-              <div className="mt-1 text-[11px] text-indigo-900/70">Erst nach dem letzten Durchgang starten – alle spielen gleichzeitig.</div>
             </div>
           ) : !hasAny ? (
             <div className="text-xs text-neutral-500">
