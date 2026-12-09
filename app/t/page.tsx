@@ -4588,8 +4588,18 @@ function Stats({ code, tournamentName }: { code: string; tournamentName: string 
 
   useEffect(() => {
     load();
-    const t = setInterval(load, 8000);
-    return () => clearInterval(t);
+    // 💤 Tab im Hintergrund → nicht abfragen; wieder sichtbar → sofort neu laden (spart Vercel-CPU)
+    const t = setInterval(() => {
+      if (!document.hidden) load();
+    }, 8000);
+    const onVisible = () => {
+      if (!document.hidden) load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, []);
 
   const topWins = rows
@@ -5003,9 +5013,15 @@ function MiniLeaderboard({
   );
 
   // Wenn sich gespeicherte Plätze ändern: echte Punkte sofort neu laden
-  // (sonst springt "vorl." bis zum nächsten 8s-Poll kurz zurück)
+  // (sonst springt "vorl." bis zum nächsten Poll kurz zurück). Signatur aller Plätze → auch
+  // Korrekturen (Platz geändert, Anzahl gleich) lösen das Neuladen aus.
   const placedCount = useMemo(
-    () => (matchPlayers ?? []).filter((x: any) => x?.position != null).length,
+    () =>
+      (matchPlayers ?? [])
+        .filter((x: any) => x?.position != null)
+        .map((x: any) => `${x.match_id}:${x.player_id}:${x.position}`)
+        .sort()
+        .join("|"),
     [matchPlayers]
   );
 
@@ -5031,10 +5047,19 @@ function MiniLeaderboard({
     }
 
     load();
-    const t = setInterval(load, 8000);
+    // Neue Ergebnisse lösen über placedCount sofort ein Neuladen aus → der Takt ist nur ein
+    // Sicherheitsnetz (60 s statt 8 s). 💤 Tab im Hintergrund → nicht abfragen; wieder sichtbar → sofort.
+    const t = setInterval(() => {
+      if (!document.hidden) load();
+    }, 60_000);
+    const onVisible = () => {
+      if (!document.hidden) load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
       clearInterval(t);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [code, placedCount]);
 

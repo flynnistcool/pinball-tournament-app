@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ScoreInput from "@/components/ScoreInput";
 import PhoneOcrButton from "@/components/PhoneOcrButton"; // 📷 Score per Foto
 import ScorePhotosDialog from "@/components/ScorePhotosDialog"; // 🖼️ eigene Score-Fotos
+import PhoneRotationTimer from "@/components/PhoneRotationTimer"; // ⏱️ Timer am Handy
 import StreakFire from "@/components/StreakFire";
 import PlayerCardsSwipe from "@/components/PlayerCardsSwipe";
 import PhoneTournamentInfo from "@/components/PhoneTournamentInfo";
@@ -321,6 +322,13 @@ function MyScorePhotosButton({ code, token }: { code: string; token: string }) {
 function MatchTab(props: { code: string; token: string; me: Me; data: MmData; reload: () => Promise<void> }) {
   return (
     <div className="space-y-3">
+      {/* ⏱️ Round the Pinball: Timer (nur solange das Turnier läuft) */}
+      {entryMode(props.data.tournament?.format) === "own" && String(props.data.tournament?.status ?? "") !== "finished" ? (
+        <PhoneRotationTimer
+          timer={(props.data as { rotation_timer?: { state?: string; endAt?: number | null } | null }).rotation_timer}
+          serverNow={(props.data as { server_now?: number }).server_now}
+        />
+      ) : null}
       <MatchTabInner {...props} />
       <MyScorePhotosButton code={props.code} token={props.token} />
     </div>
