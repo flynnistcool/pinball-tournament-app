@@ -8,11 +8,17 @@ const rot = (file: string) => "/sounds/rotation/" + encodeURIComponent(file);
 
 export const GENERATED_TRACKS: readonly RotationTrack[] = [
   { id: "vanta-bloom-alexgrohl", title: "Vanta Bloom", artist: "AlexGrohl", category: "Rock", src: rot("AlexGrohl - Vanta Bloom-Rock.mp3") },
+  { id: "anime-boy", title: "Anime Boy", category: "Rock", src: rot("Anime Boy-Rock.mp3") },
+  { id: "apex", title: "APEX", category: "Rock", src: rot("APEX-Rock.mp3") },
   { id: "my-heart-is-blue-black-assaf-ayalon", title: "My Heart Is Blue Black", artist: "Assaf Ayalon", category: "Rockabilly", src: rot("Assaf Ayalon - My Heart Is Blue Black-Rockabilly.mp3") },
   { id: "honey-baby-assaf-ayalon-feat-roy-young", title: "Honey Baby", artist: "Assaf Ayalon feat. Roy Young", category: "Rock", src: rot("Assaf Ayalon feat. Roy Young - Honey Baby-Rock.mp3") },
   { id: "my-country-ben-bostick", title: "My Country", artist: "Ben Bostick", category: "Rockabilly", src: rot("Ben Bostick - My Country-Rockabilly.mp3") },
+  { id: "black-widow", title: "Black Widow", category: "Western", src: rot("Black Widow-Western.mp3") },
   { id: "cobra-coobe", title: "Cobra", artist: "Coobe", category: "Electro", src: rot("Coobe - Cobra-Electro.mp3") },
+  { id: "desert-reckoning", title: "Desert Reckoning", category: "Western", src: rot("Desert Reckoning-Western.mp3") },
   { id: "run-if-you-dare-dollshade", title: "Run If You Dare", artist: "Dollshade", category: "Rock", src: rot("Dollshade - Run If You Dare-Rock.mp3") },
+  { id: "gain-over", title: "Gain Over", category: "Rock", src: rot("Gain Over-Rock.mp3") },
+  { id: "gente-innocente-non-corre", title: "Gente innocente non corre", category: "Rock", src: rot("Gente innocente non corre-Rock.mp3") },
   { id: "greatest-gift-of-all", title: "Greatest Gift of All", category: "Christmas", src: rot("Greatest Gift of All-Christmas.mp3") },
   { id: "rally-the-day-heron-vale", title: "Rally the Day", artist: "Heron Vale", category: "World", src: rot("Heron Vale - Rally the Day-World.mp3") },
   { id: "i-ain-t-gonna-quit", title: "I Ain’t Gonna Quit", category: "Country", src: rot("I Ain’t Gonna Quit-Country.mp3") },
