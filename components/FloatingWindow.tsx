@@ -3,13 +3,22 @@
 // 🪟 Schwebendes, verschiebbares Fenster (wie der Live-Ticker links) – z. B. 📍 Ortsinfo im Abenteuer.
 // - Startposition: rechts im freien Raum neben dem Programm
 // - an der Kopfzeile ziehen (Maus/Finger); Position + Größe merkt sich das Gerät (localStorage je storageKey)
-// - Ecke unten rechts: Größe ändern · ▁ einklappen · ✕ ausblenden (kleiner Knopf unten rechts holt es zurück)
+// - Ecke unten rechts: Größe ändern · ▁ einklappen · ⬇ Leiste = zurück in die Seite (kleiner Knopf unten rechts holt es zurück)
 // - Höhe passt sich dem Inhalt an, bis man sie selbst zieht
 // - schmale Bildschirme (Handy, iPad hochkant) oder ausgeblendet: Inhalt steht wie gewohnt im Seitenfluss (fallback)
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 // @ts-ignore -- @types/react-dom ist im Projekt nicht installiert (createPortal funktioniert trotzdem)
 import { createPortal } from "react-dom";
+
+/** 🎨 Farbe der Kopfzeile – jedes Fenster auf einen Blick erkennbar */
+export type WindowAccent = "neutral" | "orange" | "amber" | "sky";
+export const ACCENT_CLASSES: Record<WindowAccent, { frame: string; head: string }> = {
+  neutral: { frame: "border-neutral-200", head: "border-neutral-200 bg-neutral-50" },
+  orange: { frame: "border-orange-200", head: "border-orange-200 bg-orange-100 text-orange-950" },
+  amber: { frame: "border-amber-300", head: "border-amber-300 bg-amber-100 text-amber-950" },
+  sky: { frame: "border-sky-200", head: "border-sky-200 bg-sky-100 text-sky-950" },
+};
 
 type Box = { x: number; y: number; w: number; h: number | null; open: boolean; shown: boolean };
 
@@ -28,8 +37,8 @@ function useNarrow(): boolean | null {
   return narrow;
 }
 
-function loadBox(key: string): Box {
-  const def: Box = { x: Math.max(0, window.innerWidth - DEFAULT_W - 12), y: 120, w: DEFAULT_W, h: null, open: true, shown: true };
+function loadBox(key: string, offsetX = 0): Box {
+  const def: Box = { x: Math.max(0, window.innerWidth - DEFAULT_W - 12 - offsetX), y: 120, w: DEFAULT_W, h: null, open: true, shown: true };
   try {
     const raw = window.localStorage.getItem(key);
     if (raw) return { ...def, ...JSON.parse(raw) };
@@ -46,6 +55,11 @@ export default function FloatingWindow({
   children,
   fallback,
   hidden = false,
+  onFloatingChange,
+  defaultOffsetX = 0,
+  restoreRight = 16,
+  accent = "neutral",
+  flatCards = false,
 }: {
   storageKey: string;
   title: ReactNode;
@@ -57,6 +71,16 @@ export default function FloatingWindow({
   fallback: ReactNode;
   /** ganz ausblenden (z. B. während man in einer Ortskarte ist) */
   hidden?: boolean;
+  /** meldet, ob der Inhalt gerade schwebt (true) oder im Seitenfluss steht (false) */
+  onFloatingChange?: (floating: boolean) => void;
+  /** Startposition weiter links (px) – damit mehrere Fenster nicht übereinander starten */
+  defaultOffsetX?: number;
+  /** Abstand des "Zurückholen"-Knopfs vom rechten Rand (px) – damit mehrere Knöpfe nicht übereinander liegen */
+  restoreRight?: number;
+  /** Farbe der Kopfzeile */
+  accent?: WindowAccent;
+  /** Karten im Fenster ohne eigenen Rahmen/Schatten (leicht getönte Fläche statt Rahmen im Rahmen) */
+  flatCards?: boolean;
 }) {
   const narrow = useNarrow();
   const [box, setBox] = useState<Box | null>(null);
@@ -70,7 +94,7 @@ export default function FloatingWindow({
     if (hidden) return;
     // gespeicherte Position in den sichtbaren Bereich holen (auch beim Wieder-Einblenden: ein anderes Fenster
     // mit demselben storageKey – z. B. Raum-Info in der Ortskarte – kann sie inzwischen verschoben haben)
-    const b = loadBox(storageKey);
+    const b = loadBox(storageKey, defaultOffsetX);
     const w = Math.min(b.w, Math.max(240, window.innerWidth - 24));
     const x = Math.min(Math.max(0, b.x), Math.max(0, window.innerWidth - Math.min(w, 200)));
     const y = Math.min(Math.max(0, b.y), Math.max(0, window.innerHeight - 60));
@@ -145,6 +169,12 @@ export default function FloatingWindow({
     update({ w, h }, false);
   }
 
+  const floating = !hidden && narrow === false && !!box && box.shown;
+  useEffect(() => {
+    onFloatingChange?.(floating);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [floating]);
+
   if (hidden) return null;
   // noch unbekannt / schmal → im Seitenfluss
   if (narrow !== false || !box) return <>{fallback}</>;
@@ -157,7 +187,8 @@ export default function FloatingWindow({
           <button
             type="button"
             onClick={() => update({ shown: true, open: true })}
-            className="fixed bottom-[calc(env(safe-area-inset-bottom,0px)+16px)] right-4 z-[60] rounded-full border bg-white px-3 py-2 text-sm font-semibold shadow-lg hover:bg-neutral-50"
+            style={{ right: restoreRight }}
+            className="fixed bottom-[calc(env(safe-area-inset-bottom,0px)+16px)] z-[60] rounded-full border bg-white px-3 py-2 text-sm font-semibold shadow-lg hover:bg-neutral-50"
             title="Als schwebendes Fenster einblenden"
           >
             {restoreLabel}
@@ -171,7 +202,7 @@ export default function FloatingWindow({
   return createPortal(
     <div
       ref={panelRef}
-      className="fixed z-[60] flex flex-col overflow-hidden rounded-2xl border bg-white/95 shadow-lg backdrop-blur"
+      className={"fixed z-[60] flex flex-col overflow-hidden rounded-2xl border bg-white/95 shadow-xl backdrop-blur " + ACCENT_CLASSES[accent].frame}
       style={{
         left: box.x,
         top: box.y,
@@ -187,7 +218,7 @@ export default function FloatingWindow({
         onPointerMove={onPointerMove}
         onPointerUp={(e) => endPointer(e, dragRef)}
         onPointerCancel={(e) => endPointer(e, dragRef)}
-        className="flex cursor-move touch-none select-none items-center justify-between gap-2 border-b bg-neutral-50 px-3 py-2"
+        className={"flex cursor-move touch-none select-none items-center justify-between gap-2 border-b px-3 py-2 " + ACCENT_CLASSES[accent].head}
         title="Zum Verschieben ziehen"
       >
         <span className="min-w-0 truncate text-sm font-semibold">{title}</span>
@@ -214,13 +245,13 @@ export default function FloatingWindow({
             type="button"
             onClick={() => update({ shown: false })}
             className="rounded-md px-1.5 py-0.5 text-xs text-neutral-500 hover:bg-neutral-200"
-            title="Ausblenden – der Inhalt steht dann wieder auf der Seite (unten rechts wieder einblenden)"
+            title="Zurück in die Leiste – der Inhalt steht dann wieder auf der Seite (Knopf unten rechts holt das Fenster zurück)"
           >
-            ✕
+            ⬇ Leiste
           </button>
         </span>
       </div>
-      {box.open ? <div className="min-h-0 flex-1 overflow-y-auto p-3">{children}</div> : null}
+      {box.open ? <div className={"min-h-0 flex-1 overflow-y-auto p-3" + (flatCards ? " pb-flat-cards" : "")}>{children}</div> : null}
       {/* ↘ Größe ändern (Maus UND Finger) */}
       {box.open ? (
         <div
@@ -228,7 +259,7 @@ export default function FloatingWindow({
           onPointerMove={onResizeMove}
           onPointerUp={(e) => endPointer(e, resizeRef)}
           onPointerCancel={(e) => endPointer(e, resizeRef)}
-          className="absolute bottom-0 right-0 flex h-7 w-7 cursor-se-resize touch-none select-none items-end justify-end p-1"
+          className="absolute bottom-0 right-0 z-10 flex h-7 w-7 cursor-se-resize touch-none select-none items-end justify-end rounded-tl-lg bg-white p-1"
           title="Zum Vergrößern/Verkleinern ziehen"
         >
           <svg width="14" height="14" viewBox="0 0 14 14" className="text-neutral-400" aria-hidden="true">

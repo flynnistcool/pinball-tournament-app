@@ -3,13 +3,14 @@
 // POST { code, action, id?, player_id? } → { ok, repairs, server_now }
 //   action: "start" (player_id – Reparatur am aktuellen Flipper, gleich bestätigt)
 //           "stop" | "confirm" | "reject" (id)
-//           "confirm_self" (id – bestätigen + 👑 Admin-Spieler repariert selbst, 10 s Vorsprung für den Weg vom PC)
+//           "confirm_self" (id – bestätigen + 👑 Admin-Spieler repariert selbst)
 //           "set_admin" (player_id oder leer – 👑 welcher Spieler der Admin ist)
 //           "extra_start" | "extra_end"
 
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import {
+  adjustRepair,
   applyTimerChange,
   endExtraTime,
   fmtRepairMs,
@@ -21,6 +22,7 @@ import {
 } from "@/lib/rotationRepairs";
 import {
   confirmWithAdminRepair,
+  attachAdminRepair,
   currentRotationMatchOf,
   loadRepairs,
   repairFeed,
@@ -28,7 +30,7 @@ import {
 } from "@/lib/rotationRepairsServer";
 
 /** Weg vom Admin-PC zum Flipper */
-const WALK_BONUS_MS = 10_000;
+const WALK_BONUS_MS = 0; // kein Vorsprung mehr für den Weg vom PC (Nutzerwunsch) – Korrektur geht von Hand (±30 s)
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -89,7 +91,9 @@ export async function POST(req: Request) {
     const timer = (tm as { rotation_timer?: { state?: string; endAt?: number | null } | null } | null)?.rotation_timer ?? null;
     // veraltete Reparaturen (Durchgang ohne Abmeldung vorbei) erst aufräumen
     const cleaned = applyTimerChange(repairs, String(timer?.state ?? "off"), typeof timer?.endAt === "number" ? timer.endAt : null, now);
-    const r = startRepair(cleaned, { playerId: pid, matchId: cur.matchId, machineName: cur.machineName, by: "admin", timer, now });
+    // ⏪ "läuft schon seit …" (0 … 10 min)
+    const headStartMs = Math.min(10 * 60_000, Math.max(0, Math.round(Number(body.head_start_ms) || 0)));
+    const r = startRepair(cleaned, { playerId: pid, matchId: cur.matchId, machineName: cur.machineName, by: "admin", timer, now, headStartMs });
     if (!r.ok) return fail(r.error, 400);
     repairs = r.repairs;
     await repairFeed(
@@ -100,6 +104,31 @@ export async function POST(req: Request) {
       `${await nameOf(pid)} bekommt die Zeit gutgeschrieben – Nachspielzeit am Ende.`,
       [pid]
     );
+    // 👑 "ich repariere" (Häkchen am PC): Admin-Spieler bekommt verknüpft auch Zeit (+ Weg vom PC)
+    if (body.with_admin === true && repairs.adminPlayerId && repairs.adminPlayerId !== pid) {
+      const a = await attachAdminRepair(sb, tid, repairs, r.item.id, now, WALK_BONUS_MS);
+      repairs = a.repairs;
+      note = a.note;
+    }
+  } else if (action === "join_admin") {
+    // 👑 nachträglich "ich repariere mit" an eine laufende Reparatur
+    if (!id) return fail("id fehlt", 400);
+    const target = repairs.items.find((it) => it.id === id);
+    if (!target) return fail("Reparatur nicht gefunden", 404);
+    if (!target.active) return fail("Diese Reparatur ist schon beendet", 400);
+    if (!repairs.adminPlayerId) return fail("Kein 👑 Admin-Spieler festgelegt", 400);
+    const a = await attachAdminRepair(sb, tid, repairs, id, now, WALK_BONUS_MS);
+    repairs = a.repairs;
+    note = a.note;
+  } else if (action === "adjust") {
+    // ✏️ Zeit von Hand korrigieren (−10 … +10 min je Druck)
+    if (!id) return fail("id fehlt", 400);
+    const target = repairs.items.find((it) => it.id === id);
+    if (!target) return fail("Reparatur nicht gefunden", 404);
+    if (target.status === "rejected") return fail("Abgelehnte Meldungen zählen nicht", 400);
+    const delta = Math.round(Number(body.delta_ms) || 0);
+    if (!delta || Math.abs(delta) > 10 * 60_000) return fail("Ungültige Korrektur", 400);
+    repairs = adjustRepair(repairs, id, delta, now);
   } else if (action === "stop") {
     if (!id) return fail("id fehlt", 400);
     repairs = stopRepair(repairs, id, now);

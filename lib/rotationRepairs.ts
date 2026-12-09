@@ -162,6 +162,8 @@ export function startRepair(
     now: number;
     /** Vorsprung (z. B. 10 s Weg vom PC) – nur wenn der Timer läuft */
     bonusMs?: number;
+    /** "läuft schon seit …" (Admin am PC) – Flipper steht schon so lange; zählt immer */
+    headStartMs?: number;
     linkedTo?: string | null;
   }
 ): { ok: true; repairs: RotationRepairs; item: RepairItem } | { ok: false; error: string } {
@@ -177,13 +179,36 @@ export function startRepair(
     by: opts.by,
     status: opts.by === "admin" ? "confirmed" : "pending",
     active: true,
-    accMs: running ? Math.max(0, opts.bonusMs ?? 0) : 0,
+    accMs: (running ? Math.max(0, opts.bonusMs ?? 0) : 0) + Math.max(0, opts.headStartMs ?? 0),
     since: running ? opts.now : null,
     capAt: running ? endAt : null,
     endedAt: null,
     linkedTo: opts.linkedTo ?? null,
   };
   return { ok: true, repairs: { ...r, items: [...r.items, item] }, item };
+}
+
+/**
+ * ✏️ Zeit von Hand korrigieren (+/−). Die Uhr läuft (falls sie läuft) einfach weiter.
+ * Abziehen: erst von der gesammelten Zeit, der Rest verschiebt den Startpunkt der laufenden Uhr – nie unter 0.
+ */
+export function adjustRepair(r: RotationRepairs, id: string, deltaMs: number, now: number): RotationRepairs {
+  return {
+    ...r,
+    items: r.items.map((it) => {
+      if (it.id !== id) return it;
+      if (deltaMs >= 0) return { ...it, accMs: it.accMs + deltaMs };
+      let take = -deltaMs;
+      const fromAcc = Math.min(it.accMs, take);
+      take -= fromAcc;
+      let since = it.since;
+      if (take > 0 && since != null) {
+        const lim = it.capAt != null ? Math.min(now, it.capAt) : now;
+        since = Math.min(lim, since + take);
+      }
+      return { ...it, accMs: it.accMs - fromAcc, since };
+    }),
+  };
 }
 
 /** "▶ Flipper läuft wieder" – beendet auch die verknüpfte Reparatur (Spieler ↔ 👑 Admin) */

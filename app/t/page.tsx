@@ -26,10 +26,12 @@ import QRCode from "qrcode";
 import PlayerQrButton from "@/components/PlayerQrButton";
 import EntryLogMatchLine from "@/components/EntryLogLine";
 import { rotationActiveMap, rotationBlocksFrom, rotationProgress } from "@/lib/rotationTurn";
-import RotationProgressBar from "@/components/RotationProgressBar";
+import RotationProgressBar, { useCollapsed as useCardCollapsed } from "@/components/RotationProgressBar";
 import RotationTurnSplash from "@/components/RotationTurnSplash";
 import MusicPreviewButton from "@/components/MusicPreviewButton";
 import RefreshCountdown, { type RecheckInfo } from "@/components/RefreshCountdown";
+import SideFloatingWindow from "@/components/FloatingWindow"; // 📋 rechte Spalte als schwebendes Fenster
+import BodyPortal from "@/components/BodyPortal";
 import RivalryBadge, { RivalryBar, rtpRefreshKey, useRivalry, useRivalryData, useRivalryDataShared } from "@/components/RivalryBadge";
 import { RivalryEventToasts, useRivalryEvents } from "@/components/RivalryEvents";
 import LiveTicker, { postFeedItems } from "@/components/LiveTicker";
@@ -5652,6 +5654,8 @@ function RotationGlobalTimerSticky({
   }, [fixedMinutes]);
 
   const totalMs = (durationSec ?? 600) * 1000;
+  // 🔽 Karte einklappbar (je Gerät gemerkt) – eingeklappt bleibt die Restzeit sichtbar
+  const [timerCollapsed, setTimerCollapsed] = useCardCollapsed("pb:collapse:rottimer");
 
   // Zeit-Anzeige: Farbverlauf je nach Restzeit (grün → orange ab Halbzeit → rot in der letzten Minute)
   let badgeClass = "bg-gradient-to-br from-neutral-100 to-neutral-200 text-neutral-900 ring-1 ring-neutral-300/60";
@@ -5673,9 +5677,25 @@ function RotationGlobalTimerSticky({
   return (
     <Card className="mt-2">
       {/* Kopf-Abstände wie "Leaderboard (live)" */}
-      <div className="flex items-center justify-between gap-2 px-2.5 pt-3 pb-2 border-b">
-        <div className="text-sm font-semibold">Rotation Timer</div>
-        <div className="flex items-center gap-0.5">
+      <div className={"flex items-center justify-between gap-2 px-2.5 pt-3 pb-2 " + (timerCollapsed ? "" : "border-b")}>
+        <button
+          type="button"
+          onClick={() => setTimerCollapsed(!timerCollapsed)}
+          className="flex min-w-0 items-center gap-1.5 text-left text-sm font-semibold"
+          title={timerCollapsed ? "Aufklappen" : "Einklappen"}
+        >
+          <span>Rotation Timer</span>
+          <span className="text-xs text-neutral-400">{timerCollapsed ? "▼" : "▲"}</span>
+        </button>
+        {timerCollapsed ? (
+          <div
+            className={["flex h-7 shrink-0 items-center justify-center rounded-full px-2.5 text-base font-semibold tabular-nums", badgeClass].join(" ")}
+            aria-live="polite"
+          >
+            {timeLeftLabel}
+          </div>
+        ) : null}
+        <div className={"flex items-center gap-0.5 " + (timerCollapsed ? "hidden" : "")}>
         {onMusicChoice ? (
           <MusicPreviewButton
             choice={musicChoice ?? "random"}
@@ -5709,7 +5729,7 @@ function RotationGlobalTimerSticky({
         ) : null}
         </div>
       </div>
-      <div className="space-y-1.5 px-2.5 py-2">
+      <div className={"space-y-1.5 px-2.5 py-2 " + (timerCollapsed ? "hidden" : "")}>
         {/* Zeile 1: Dauer + Zeitanzeige */}
         <div className="grid grid-cols-2 items-center gap-1.5">
           <Select
@@ -9206,7 +9226,7 @@ disabled={
 
 
                   {isEliminationFormat ? (
-                      <div className="p-2 bg-yellow-100 text-center text-xs sm:text-xs text-neutral-700 truncate">
+                      <div className="rounded-xl p-2 bg-yellow-100 text-center text-xs sm:text-xs text-neutral-700 truncate">
                           
                               <>
                                 <div className="text-[12px] font-semibold text-neutral-500 tabular-nums">
@@ -9235,7 +9255,7 @@ disabled={
                           
                         </div>
 ) : isRotationFormat ? (
-  <div className="p-2 bg-blue-50 text-center text-xs sm:text-xs text-neutral-700 truncate">
+  <div className="rounded-xl border border-amber-200/80 bg-gradient-to-br from-amber-100/60 via-yellow-50 to-white p-2 text-center text-xs sm:text-xs text-neutral-700 truncate">
     <>
       <div className="text-[12px] mt-1 mb-1 font-semibold text-neutral-500 tabular-nums">
         Highscore
@@ -9260,7 +9280,7 @@ disabled={
     </>
   </div>
 ) : isTimeplayFormat ? (
-  <div className="p-2 bg-yellow-50 text-center text-xs sm:text-xs text-neutral-700 truncate">
+  <div className="rounded-xl p-2 bg-yellow-50 text-center text-xs sm:text-xs text-neutral-700 truncate">
 {(() => {
   const taskId = String((m as any)?.task_id ?? "");
   const taskObj = taskId ? (tasksById as any)[taskId] : null;
@@ -13896,6 +13916,13 @@ useEffect(() => {
 
   // Rotation Timer "Fullscreen" Anzeige (Overlay via Portal)
 const [rotTimerFullscreen, setRotTimerFullscreen] = useState(false);
+// 📋 rechte Spalte schwebt gerade als Fenster → linke Seite volle Breite
+const [sideFloating, setSideFloating] = useState(false);
+// 🎨 Admin-Turnierseite: Hintergrund leicht grau → weiße Karten/Fenster heben sich ab (nur solange das Dashboard offen ist)
+useEffect(() => {
+  document.body.classList.add("pb-admin-bg");
+  return () => document.body.classList.remove("pb-admin-bg");
+}, []);
 const rotTimerAutoOpenedRef = useRef(false);
 
 
@@ -16507,7 +16534,7 @@ const tasksById = useMemo(() => {
 </>
 ) : null}
 
-<div className={"grid gap-4 items-stretch " + (pbAdventure && !isRotationFormat ? "" : "lg:grid-cols-[minmax(0,3fr)_minmax(0,1fr)]")}>
+<div className={"grid gap-4 items-stretch " + (pbAdventure && !isRotationFormat ? "" : sideFloating ? "" : "lg:grid-cols-[minmax(0,3fr)_minmax(0,1fr)]")}>
   {/* 🔹 LINKE SEITE */}
   <div className="lg:flex-[3] min-w-0">
     <div ref={matchesSectionRef} />
@@ -16572,9 +16599,12 @@ const tasksById = useMemo(() => {
 
   {/* 🔹 RECHTE SEITE (Abenteuer: nur bei Round the Pinball – für den Timer) */}
   {!pbAdventure || isRotationFormat ? (
-  <div className="lg:flex-[1] min-w-0">
-<div className="rounded-2xl border bg-white p-3 h-full flex flex-col">
-  <div className="sticky top-4">
+  <div className={"lg:flex-[1] min-w-0" + (sideFloating ? " hidden" : "")}>
+  {(() => {
+  // 📋 Inhalt der rechten Spalte: auf breiten Bildschirmen als schwebendes Fenster (verschieb-/vergrößerbar),
+  // auf Handy/iPad hochkant oder ausgeblendet (✕) wie gewohnt als Spalte
+  const sideContent = (
+  <>
     {!pbAdventure ? (
     <>
     {/* 🏆 Best-Score: Restzeit immer im Blick */}
@@ -16636,12 +16666,14 @@ const tasksById = useMemo(() => {
     {/* 🕹️ Arcade (RtP-Spielweise): keine Durchgangs-Anzeigen – nur der Timer */}
     {!pbArcade && !pbAdventure ? (
     <>
+    <BodyPortal>
     <RotationTurnSplash
       progress={rotProgressNow}
       startSignal={rotStartSignal}
       data={data}
       onFeed={isAdmin ? (items) => postFeedItems(code, items) : undefined}
     />
+    </BodyPortal>
     <RotationProgressBar
       variant="admin"
       progress={rotProgressNow}
@@ -16713,6 +16745,7 @@ const tasksById = useMemo(() => {
       }}
     />
 
+    <BodyPortal>
     <SoundSettingsDialog
       open={soundOpen}
       onClose={() => setSoundOpen(false)}
@@ -16721,6 +16754,7 @@ const tasksById = useMemo(() => {
       lang={speechLangUi}
       onSaved={applySoundSettings}
     />
+    </BodyPortal>
     <RotationTimerOverlay
       open={rotTimerFullscreen}
       onClose={() => setRotTimerFullscreen(false)}
@@ -16735,15 +16769,32 @@ const tasksById = useMemo(() => {
       onReset={rotResetGlobal}
     />
     {/* 🔧 Flipper-Reparaturen (Zeit-Gutschrift) + ⏱️ Nachspielzeit – nur Admin, nicht im Abenteuer */}
-    {isAdmin && !pbAdventure && data?.tournament?.status !== "finished" ? (
-      <RotationRepairsPanel
-        code={code}
-        raw={(data as any)?.tournament?.rotation_repairs ?? null}
-        serverNow={(data as any)?.tournament?.rotation_repairs_server_now ?? null}
-        players={((data as any)?.players ?? []).map((p: any) => ({ id: String(p.id), name: p.name ?? null, profile_id: p.profile_id ?? null }))}
-        onChanged={() => void reloadAll()}
-      />
-    ) : null}
+    {/*    eigenes schwebendes Fenster; ✕ → steht wieder hier in der Turnier-Info */}
+    {isAdmin && !pbAdventure && data?.tournament?.status !== "finished" ? (() => {
+      const repairsPanel = (bare: boolean) => (
+        <RotationRepairsPanel
+          bare={bare}
+          code={code}
+          raw={(data as any)?.tournament?.rotation_repairs ?? null}
+          serverNow={(data as any)?.tournament?.rotation_repairs_server_now ?? null}
+          players={((data as any)?.players ?? []).map((p: any) => ({ id: String(p.id), name: p.name ?? null, profile_id: p.profile_id ?? null }))}
+          onChanged={() => void reloadAll()}
+        />
+      );
+      return (
+        <SideFloatingWindow
+          storageKey="pb_repairWin"
+          title="🔧 Reparaturen"
+          restoreLabel="🔧 Reparaturen"
+          accent="amber"
+          defaultOffsetX={372}
+          restoreRight={200}
+          fallback={repairsPanel(false)}
+        >
+          {repairsPanel(true)}
+        </SideFloatingWindow>
+      );
+    })() : null}
   </>
 );
   })()
@@ -16766,13 +16817,26 @@ const tasksById = useMemo(() => {
       recheck={pollRecheck}
       onRefreshNow={() => pollNowRef.current?.()}
     />
-
-
-
-
-
-  </div>
-</div>
+  </>
+  );
+  return (
+    <SideFloatingWindow
+      storageKey="pb_sideWin"
+      title="📋 Turnier-Info"
+      restoreLabel="📋 Turnier-Info"
+      accent="sky"
+      flatCards
+      onFloatingChange={setSideFloating}
+      fallback={
+        <div className="rounded-2xl border bg-white p-3 h-full flex flex-col">
+          <div className="sticky top-4">{sideContent}</div>
+        </div>
+      }
+    >
+      {sideContent}
+    </SideFloatingWindow>
+  );
+  })()}
   </div>
   ) : null}
 </div>
@@ -16832,7 +16896,7 @@ const tasksById = useMemo(() => {
                 Hier kannst du jederzeit ein optionales Super-Finale mit den
                 besten 4 Spielern aus dem aktuellen Leaderboard starten. Seed 1
                 beginnt mit 3 Punkten, Seed 2 mit 2, Seed 3 mit 1, Seed 4 mit 0.
-                Wer zuerst 4 Punkte erreicht, wird{" "}
+                Wer zuerst 4 Punkte (bzw. 5 – wählbar beim Start) erreicht, wird{" "}
                 <b>Super Grand Champion</b>.
               </p>
               {(data?.players ?? []).some((p: any) => p?.is_bot) ? (

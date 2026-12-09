@@ -389,7 +389,7 @@ function FloatingTickerWindow({ code, onDock, canHide = false, title }: { code: 
   return (
     <div
       ref={panelRef}
-      className="fixed z-[60] flex flex-col overflow-hidden rounded-2xl border bg-white/95 shadow-lg backdrop-blur"
+      className="fixed z-[60] flex flex-col overflow-hidden rounded-2xl border border-orange-200 bg-white/95 shadow-xl backdrop-blur"
       style={{
         left: box.x,
         top: box.y,
@@ -407,11 +407,19 @@ function FloatingTickerWindow({ code, onDock, canHide = false, title }: { code: 
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
-        className="flex cursor-move touch-none select-none items-center justify-between gap-2 border-b bg-neutral-50 px-3 py-2"
+        className="flex cursor-move touch-none select-none items-center justify-between gap-2 border-b border-orange-200 bg-orange-100 px-3 py-2 text-orange-950"
         title="Zum Verschieben ziehen"
       >
         <span className="min-w-0 truncate text-sm font-semibold">{title || "📣 Live-Ticker"}</span>
         <span className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => update({ open: !box.open })}
+            className="rounded-md px-1.5 py-0.5 text-xs text-neutral-500 hover:bg-neutral-200"
+            title={box.open ? "Einklappen" : "Ausklappen"}
+          >
+            {box.open ? "▁" : "▢"}
+          </button>
           {onDock ? (
             <button
               type="button"
@@ -422,22 +430,6 @@ function FloatingTickerWindow({ code, onDock, canHide = false, title }: { code: 
               ⬇ Leiste
             </button>
           ) : null}
-          <button
-            type="button"
-            onClick={() => update({ open: !box.open })}
-            className="rounded-md px-1.5 py-0.5 text-xs text-neutral-500 hover:bg-neutral-200"
-            title={box.open ? "Einklappen" : "Ausklappen"}
-          >
-            {box.open ? "▁" : "▢"}
-          </button>
-          <button
-            type="button"
-            onClick={() => update({ shown: false })}
-            className="rounded-md px-1.5 py-0.5 text-xs text-neutral-500 hover:bg-neutral-200"
-            title="Ausblenden (unten links wieder einblenden)"
-          >
-            ✕
-          </button>
         </span>
       </div>
       {box.open ? (
@@ -455,7 +447,7 @@ function FloatingTickerWindow({ code, onDock, canHide = false, title }: { code: 
           onPointerMove={onResizeMove}
           onPointerUp={onResizeUp}
           onPointerCancel={onResizeUp}
-          className="absolute bottom-0 right-0 flex h-7 w-7 cursor-se-resize touch-none select-none items-end justify-end p-1"
+          className="absolute bottom-0 right-0 z-10 flex h-7 w-7 cursor-se-resize touch-none select-none items-end justify-end rounded-tl-lg bg-white p-1"
           title="Zum Vergrößern/Verkleinern ziehen"
         >
           <svg width="14" height="14" viewBox="0 0 14 14" className="text-neutral-400" aria-hidden="true">

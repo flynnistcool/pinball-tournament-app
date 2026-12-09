@@ -3,7 +3,7 @@
 // und ⏱️ Countdown der eigenen Nachspielzeit. Bewusst KEIN "Pause"-Wort (verleitet sonst zum Pausieren).
 // Daten kommen mit dem normalen Laden (/api/public/tournament → rotation_repairs, server_now).
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   activeRepairOf,
   creditTotals,
@@ -64,6 +64,29 @@ export function PhoneRepairBox({
   const setAsk = (v: boolean) => (onAskChange ? onAskChange(v) : setAskLocal(v));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  // 📳 neue Meldung beim 👑 Admin-Spieler → kurz vibrieren (Android; iPhone-Browser kann das nicht)
+  const seenPendingRef = useRef<Set<string> | null>(null);
+  const pendingSig =
+    repairs.adminPlayerId && repairs.adminPlayerId === String(meId)
+      ? repairs.items.filter((it) => it.status === "pending" && it.playerId !== String(meId)).map((it) => it.id).join(",")
+      : "";
+  useEffect(() => {
+    const ids = pendingSig ? pendingSig.split(",") : [];
+    if (seenPendingRef.current === null) {
+      seenPendingRef.current = new Set(ids);
+      return;
+    }
+    const fresh = ids.some((id) => !seenPendingRef.current!.has(id));
+    ids.forEach((id) => seenPendingRef.current!.add(id));
+    if (fresh) {
+      try {
+        navigator.vibrate?.([300, 150, 300, 150, 300]);
+      } catch {
+        /* egal */
+      }
+    }
+  }, [pendingSig]);
 
   if (repairs.extra) return null; // Nachspielzeit läuft → eigene Anzeige (PhoneExtraTime)
 
@@ -149,14 +172,20 @@ export function PhoneRepairBox({
         <div className="mt-1 text-xs text-amber-900/80">
           Die Zeit wird dir gutgeschrieben und am Ende als Nachspielzeit an diesem Flipper nachgeholt.
         </div>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void act("stop")}
-          className="mt-2 w-full rounded-xl bg-sky-600 px-3 py-2 text-sm font-black text-white disabled:opacity-50"
-        >
-          ▶ Flipper läuft wieder
-        </button>
+        {iAmAdmin ? (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void act("stop")}
+            className="mt-2 w-full rounded-xl bg-sky-600 px-3 py-2 text-sm font-black text-white disabled:opacity-50"
+          >
+            ▶ Flipper läuft wieder
+          </button>
+        ) : (
+          <div className="mt-2 rounded-xl bg-white/70 px-3 py-2 text-center text-xs font-semibold text-amber-900">
+            🔧 Reparatur läuft – der Admin beendet sie, sobald der Flipper wieder läuft.
+          </div>
+        )}
         {err ? <div className="mt-1 text-xs text-red-600">{err}</div> : null}
       </div>
       </div>

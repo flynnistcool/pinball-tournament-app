@@ -144,8 +144,23 @@ export async function confirmWithAdminRepair(
   now: number,
   bonusMs: number
 ): Promise<{ repairs: RotationRepairs; note: string | null }> {
+  return attachAdminRepair(sb, tournamentId, setRepairStatus(repairs, id, "confirmed", now), id, now, bonusMs);
+}
+
+/**
+ * 👑 Admin-Spieler hängt sich an eine Reparatur (id) an: eigene, verknüpfte Uhr an SEINEM Flipper
+ * (z. B. Reparatur am PC gestartet, oder nachträglich "ich repariere mit"). Status der Reparatur bleibt.
+ */
+export async function attachAdminRepair(
+  sb: SupabaseClient,
+  tournamentId: string,
+  repairs: RotationRepairs,
+  id: string,
+  now: number,
+  bonusMs: number
+): Promise<{ repairs: RotationRepairs; note: string | null }> {
   const item = repairs.items.find((it) => it.id === id);
-  let next = setRepairStatus(repairs, id, "confirmed", now);
+  let next = repairs;
   const admin = next.adminPlayerId;
   if (!item || !admin || admin === item.playerId) return { repairs: next, note: null };
   if (activeRepairOf(next, admin)) return { repairs: next, note: "Für dich läuft schon eine Reparatur-Uhr." };

@@ -146,3 +146,12 @@ a, button { touch-action: manipulation; }
   background: #fff7e6;
 }
 
+/* 🎨 Admin-Turnierseite: Hintergrund leicht grau, damit weiße Karten und Fenster sich abheben */
+body.pb-admin-bg { background-color: #eceff3; }
+
+/* 🪟 Schwebendes Fenster (flatCards): Karten ohne Rahmen/Schatten, stattdessen leicht getönte Fläche */
+.pb-flat-cards .rounded-2xl.border:not(.border-2) {
+  border-color: transparent;
+  box-shadow: none;
+  background-color: #f5f7fa;
+}

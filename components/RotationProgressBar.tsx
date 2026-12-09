@@ -3,8 +3,30 @@
 // 🔵 Round the Pinball: "Durchgang 3 von 6" (Admin, Infobildschirm, Handy).
 // Ein Durchgang = eine Vergabe der blauen Felder (lib/rotationTurn.ts → rotationProgress).
 
+import { useEffect, useState } from "react";
 import type { RotationProgress } from "@/lib/rotationTurn";
 import { Card } from "@/components/ui";
+
+/** 🔽 auf-/zugeklappt merken (je Gerät) */
+export function useCollapsed(key: string): [boolean, (v: boolean) => void] {
+  const [c, setC] = useState(false);
+  useEffect(() => {
+    try {
+      setC(window.localStorage.getItem(key) === "1");
+    } catch {
+      /* egal */
+    }
+  }, [key]);
+  const set = (v: boolean) => {
+    setC(v);
+    try {
+      window.localStorage.setItem(key, v ? "1" : "0");
+    } catch {
+      /* egal */
+    }
+  };
+  return [c, set];
+}
 
 /** Admin: wer gerade blau ist (Klick → zum Flipper springen) */
 export type RotationActiveItem = {
@@ -24,6 +46,7 @@ export default function RotationProgressBar({
   activeItems?: RotationActiveItem[];
 }) {
   const { current, total, done } = progress;
+  const [collapsed, setCollapsed] = useCollapsed("pb:collapse:durchgang");
   if (total < 1) return null;
   const finishedTurns = done ? total : current - 1;
   const pct = Math.round((finishedTurns / total) * 100);
@@ -33,9 +56,21 @@ export default function RotationProgressBar({
     return (
       <Card className="mt-2">
         {/* gleiche Kopf-Abstände wie "Leaderboard (live)" */}
-        <div className="border-b px-2.5 pb-2.5 pt-4">
-          <div className="text-sm font-semibold">Durchgang</div>
-        </div>
+        <button
+          type="button"
+          onClick={() => setCollapsed(!collapsed)}
+          className={"flex w-full items-center justify-between gap-2 px-2.5 pb-2.5 pt-4 text-left " + (collapsed ? "" : "border-b")}
+          title={collapsed ? "Aufklappen" : "Einklappen"}
+        >
+          <span className="text-sm font-semibold">Durchgang</span>
+          <span className="flex items-center gap-2">
+            {collapsed ? (
+              <span className="text-sm font-semibold tabular-nums text-neutral-700">{done ? "✓ fertig" : `${current} / ${total}`}</span>
+            ) : null}
+            <span className="text-xs text-neutral-400">{collapsed ? "▼" : "▲"}</span>
+          </span>
+        </button>
+        {collapsed ? null : (
         <div className="px-2.5 py-3">
           <div className="whitespace-nowrap text-center text-2xl font-semibold tabular-nums">
             {done ? "✓ fertig" : `${current} / ${total}`}
@@ -63,6 +98,7 @@ export default function RotationProgressBar({
             </div>
           ) : null}
         </div>
+        )}
       </Card>
     );
   }

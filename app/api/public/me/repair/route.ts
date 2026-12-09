@@ -70,7 +70,9 @@ export async function POST(req: Request) {
   }
 
   if (action === "stop") {
-    // 👑 Admin darf auch eine fremde Meldung beenden ("Flipper läuft wieder")
+    // "▶ Flipper läuft wieder" darf nur der 👑 Admin-Spieler (er weiß, wann der Flipper wirklich wieder läuft;
+    // verknüpfte Uhren stoppen mit) – Spieler sehen nur ihre laufende Uhr
+    if (!iAmAdmin) return fail("Die Reparatur beendet der Admin, sobald der Flipper wieder läuft", 403);
     const it = iAmAdmin && id ? loaded.repairs.items.find((x) => x.id === id && x.active) : activeRepairOf(loaded.repairs, myId);
     if (!it) return fail("Keine laufende Reparatur", 400);
     const next = stopRepair(loaded.repairs, it.id, now);
