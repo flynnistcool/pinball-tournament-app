@@ -43,6 +43,39 @@ export default function ScorePhotosDialog({
   const [uploadMsg, setUploadMsg] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const openAfterLoad = useRef<string | null>(null); // dieses Foto nach dem Neuladen groß zeigen
+  // 🔍 "Score auslesen" (Texterkennung für ein gespeichertes Foto nochmal) – je Foto-Id
+  const [reading, setReading] = useState<Record<string, boolean>>({});
+  const [readMsg, setReadMsg] = useState<Record<string, string>>({});
+
+  async function readScore(p: ScorePhotoItem) {
+    if (!upload || reading[p.id]) return;
+    setReading((r) => ({ ...r, [p.id]: true }));
+    setReadMsg((m) => ({ ...m, [p.id]: "" }));
+    try {
+      const res = await fetch(`/api/public/me/photo/ocr?ts=${Date.now()}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ code: upload.code, t: upload.token, photo_id: p.id }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j?.ok) {
+        setReadMsg((m) => ({ ...m, [p.id]: String(j?.error ?? "Auslesen fehlgeschlagen – bitte Score eintippen") }));
+        return;
+      }
+      const text = String(j.text ?? "");
+      const upd = (x: ScorePhotoItem) => (x.id === p.id ? { ...x, ocr_text: text } : x);
+      setPhotos((list) => (list ? list.map(upd) : list));
+      setBig((b) => (b ? upd(b) : b));
+      if (extractScoreCandidates(text).length === 0) {
+        setReadMsg((m) => ({ ...m, [p.id]: "Kein Score erkannt – bitte eintippen" }));
+      }
+    } catch {
+      setReadMsg((m) => ({ ...m, [p.id]: "Keine Verbindung – bitte nochmal versuchen" }));
+    } finally {
+      setReading((r) => ({ ...r, [p.id]: false }));
+    }
+  }
 
   async function onUploadFile(file: File | undefined) {
     if (!file || !upload) return;
@@ -123,6 +156,62 @@ export default function ScorePhotosDialog({
   const label = (p: ScorePhotoItem) =>
     [p.round != null ? `Runde ${p.round}` : null, p.machine].filter(Boolean).join(" · ") || "Match";
 
+  /** Handy: "↩️ übernehmen" (bis 3 Zahlen) – oder "🔍 Score auslesen", wenn noch keine Zahl bekannt ist */
+  const pickRow = (p: ScorePhotoItem, dark: boolean) => {
+    if (!onPick) return null;
+    const nums = scoresOf(p).slice(0, 3);
+    const msg = readMsg[p.id];
+    return (
+      <div className={dark ? "mt-3 flex flex-wrap justify-center gap-2" : "flex flex-wrap gap-1.5 px-2 pb-2"}>
+        {nums.map((n) => (
+          <button
+            key={n}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onPick(String(n));
+              setBig(null);
+              onClose();
+            }}
+            className={
+              dark
+                ? "rounded-full bg-white px-4 py-2 text-sm font-black tabular-nums text-neutral-900"
+                : "rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-bold tabular-nums text-indigo-900"
+            }
+          >
+            ↩️ {fmt.format(n)} übernehmen
+          </button>
+        ))}
+        {nums.length === 0 && upload ? (
+          <button
+            type="button"
+            disabled={!!reading[p.id]}
+            onClick={(e) => {
+              e.stopPropagation();
+              void readScore(p);
+            }}
+            className={
+              (dark
+                ? "rounded-full bg-white px-4 py-2 text-sm font-black text-neutral-900"
+                : "rounded-full border border-neutral-300 bg-white px-2.5 py-1 text-xs font-bold text-neutral-800") +
+              " inline-flex items-center gap-1.5 disabled:opacity-60"
+            }
+          >
+            {reading[p.id] ? (
+              <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-neutral-300 border-t-indigo-600" />
+            ) : (
+              "🔍"
+            )}
+            {reading[p.id] ? "wird ausgelesen …" : "Score auslesen"}
+          </button>
+        ) : null}
+        {msg ? (
+          <div className={(dark ? "text-amber-300" : "text-amber-700") + " basis-full text-xs"}>{msg}</div>
+        ) : null}
+      </div>
+    );
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center" onClick={onClose}>
       <div
@@ -185,12 +274,8 @@ export default function ScorePhotosDialog({
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             {shown.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => setBig(p)}
-                className="overflow-hidden rounded-xl border bg-neutral-50 text-left"
-              >
+              <div key={p.id} className="overflow-hidden rounded-xl border bg-neutral-50 text-left">
+              <button type="button" onClick={() => setBig(p)} className="block w-full text-left">
                 {p.url ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={p.url} alt="Score-Foto" className="aspect-[4/3] w-full bg-black object-contain" loading="lazy" />
@@ -216,6 +301,8 @@ export default function ScorePhotosDialog({
                   </div>
                 </div>
               </button>
+              {pickRow(p, false)}
+              </div>
             ))}
           </div>
 
@@ -244,25 +331,7 @@ export default function ScorePhotosDialog({
                 {x.name}: <b className="tabular-nums">{x.score != null ? fmt.format(x.score) : "–"}</b>
               </div>
             ))}
-            {onPick && scoresOf(big).length ? (
-              <div className="mt-3 flex flex-wrap justify-center gap-2">
-                {scoresOf(big).map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onPick(String(n));
-                      setBig(null);
-                      onClose();
-                    }}
-                    className="rounded-full bg-white px-4 py-2 text-sm font-black tabular-nums text-neutral-900"
-                  >
-                    ↩️ {fmt.format(n)} übernehmen
-                  </button>
-                ))}
-              </div>
-            ) : null}
+            {pickRow(big, true)}
             <div className="mt-2 text-xs text-white/60">Antippen zum Schließen</div>
           </div>
         </div>
