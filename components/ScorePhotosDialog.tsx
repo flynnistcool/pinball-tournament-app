@@ -15,6 +15,7 @@ export default function ScorePhotosDialog({
   title,
   onClose,
   allowPlayerFilter = false,
+  initialPlayer,
   onPick,
 }: {
   /** API, die { ok, photos } liefert */
@@ -23,13 +24,15 @@ export default function ScorePhotosDialog({
   onClose: () => void;
   /** Admin: Auswahl nach Spieler */
   allowPlayerFilter?: boolean;
+  /** Admin: Spieler vorauswählen (z. B. 🖼️ am Spieler im Match) */
+  initialPlayer?: string;
   /** Handy: "↩️ Score übernehmen" → Ziffern ins Score-Feld (Dialog schließt danach) */
   onPick?: (digits: string) => void;
 }) {
   const [photos, setPhotos] = useState<ScorePhotoItem[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [big, setBig] = useState<ScorePhotoItem | null>(null);
-  const [player, setPlayer] = useState<string>("");
+  const [player, setPlayer] = useState<string>(initialPlayer ?? "");
 
   useEffect(() => {
     let alive = true;

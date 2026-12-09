@@ -6,6 +6,7 @@
 
 import type { supabaseAdmin } from "@/lib/supabaseServer";
 import { addHeroXp } from "@/lib/adventureServer";
+import { deleteScorePhotos } from "@/lib/scorePhotosServer";
 
 type Sb = ReturnType<typeof supabaseAdmin>;
 
@@ -32,6 +33,8 @@ export async function deleteAdventure(sb: Sb, runId: string): Promise<{ deletedT
 
   const codes: string[] = [];
   for (const t of (ts ?? []) as { id: string; code: string }[]) {
+    // 📷 Score-Fotos (Dateien + Einträge) zuerst – wirft nie
+    await deleteScorePhotos(sb, t.id);
     for (const table of TOURNAMENT_TABLES) {
       const { error } = await sb.from(table).delete().eq("tournament_id", t.id);
       // Tabelle gibt es (noch) nicht → einfach weiter; alles andere abbrechen

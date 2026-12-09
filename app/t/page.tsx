@@ -6874,6 +6874,40 @@ function RoundMatchesCard({
   const advFight = useAdvFight(); // ⏱️ Abenteuer: Time-Attack-Limit je Match
   // 📈 aufgeklappter Spieler-Verlauf im Match (Schlüssel matchId|playerId)
   const [mhOpen, setMhOpen] = useState<Record<string, boolean>>({});
+  // 🖼️ Score-Fotos je Spieler im Match: nur Zahlen ("matchId:playerId" → n), geladen beim Öffnen und
+  // wenn sich ein Score ändert (Foto kommt direkt vor dem Speichern) – kein eigenes Polling, im Hintergrund-Tab nicht
+  const [adminPhotoCounts, setAdminPhotoCounts] = useState<Record<string, number>>({});
+  const [adminPhotoView, setAdminPhotoView] = useState<{ matchId: string; playerId: string; name: string } | null>(null);
+  const adminPhotoSig = useMemo(
+    () =>
+      (matchPlayers ?? [])
+        .map((x: any) => `${x.match_id}:${x.player_id}:${x.score ?? ""}`)
+        .sort()
+        .join("|"),
+    [matchPlayers]
+  );
+  useEffect(() => {
+    if (!code) return;
+    let alive = true;
+    const load = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      fetch(`/api/score-photos/list?code=${encodeURIComponent(code)}&counts=1&ts=${Date.now()}`, { cache: "no-store" })
+        .then((r) => r.json())
+        .then((j) => {
+          if (alive && j?.ok && j.counts && typeof j.counts === "object") setAdminPhotoCounts(j.counts);
+        })
+        .catch(() => {});
+    };
+    load();
+    const onVis = () => {
+      if (!document.hidden) load();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      alive = false;
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [code, adminPhotoSig]);
   // ✅ Elimination: alle aktiven (status=open) Runden bleiben automatisch aufgeklappt.
   // Finished-Runden können optional manuell aufgeklappt werden.
   const [openFinishedRoundIds, setOpenFinishedRoundIds] = useState<Set<string>>(() => new Set());
@@ -9697,6 +9731,27 @@ disabled={
         ★ Favorit
       </span>
     ) : null}
+    {/* 🖼️ Score-Fotos dieses Spielers in diesem Match (nur wenn es welche gibt) – Zahl oben rechts wie am Handy */}
+    {(adminPhotoCounts[`${mp.match_id}:${mp.player_id}`] ?? 0) > 0 ? (
+      <button
+        type="button"
+        className="relative inline-flex shrink-0 items-center rounded-full border border-indigo-200 bg-white px-2 py-0.5 text-[13px] hover:bg-indigo-50"
+        title="Score-Fotos dieses Spielers in diesem Match ansehen"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={() =>
+          setAdminPhotoView({
+            matchId: String(mp.match_id),
+            playerId: String(mp.player_id),
+            name: String(playersById?.[mp.player_id]?.name ?? "Spieler"),
+          })
+        }
+      >
+        🖼️
+        <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-indigo-600 px-1 text-[10px] font-black leading-none text-white">
+          {adminPhotoCounts[`${mp.match_id}:${mp.player_id}`]}
+        </span>
+      </button>
+    ) : null}
     {/* ▶ nur im Sonderfall: dran, aber Zeile nicht blau (schon Score gespeichert → grün / Sieger → gelb) */}
     {isActiveAtMachine && (isWinner || hasSavedScore) ? (
       // ▶ nur das Symbol (spart Platz in der Namenszeile) – Text im Mouseover
@@ -10521,7 +10576,16 @@ try {
   }}
 />
 
-
+{/* 🖼️ Score-Fotos eines Spielers in einem Match (Knopf in der Spielerzeile) */}
+{adminPhotoView ? (
+  <ScorePhotosDialog
+    url={`/api/score-photos/list?code=${encodeURIComponent(code)}&match_id=${encodeURIComponent(adminPhotoView.matchId)}`}
+    title={`🖼️ Score-Fotos · ${adminPhotoView.name}`}
+    allowPlayerFilter
+    initialPlayer={adminPhotoView.playerId}
+    onClose={() => setAdminPhotoView(null)}
+  />
+) : null}
 
 
     </CardBody>

@@ -104,3 +104,69 @@ export async function loadScorePhotos(
   });
   return { ok: true, photos };
 }
+
+/**
+ * 🗑 Alle Score-Fotos eines Turniers löschen: Bilddateien im Speicher + Einträge in score_photos.
+ * Wirft nie – das Turnier-Löschen darf daran nicht scheitern (fehlende Tabelle, Speicherfehler → still weiter).
+ * Muss VOR dem Löschen der Matches/des Turniers laufen, sonst sind die Pfade (per Cascade) schon weg.
+ */
+export async function deleteScorePhotos(sb: SupabaseClient, tournamentId: string): Promise<number> {
+  let removed = 0;
+  try {
+    // in Paketen, damit auch > 1000 Fotos (Supabase-Grenze) vollständig erwischt werden
+    for (let round = 0; round < 100; round++) {
+      const { data, error } = await sb
+        .from("score_photos")
+        .select("id, path")
+        .eq("tournament_id", tournamentId)
+        .limit(500);
+      if (error || !data || data.length === 0) break;
+      const rows = data as { id: string; path: string | null }[];
+
+      const paths = rows.map((r) => String(r.path ?? "")).filter(Boolean);
+      for (let i = 0; i < paths.length; i += 100) {
+        const { error: rmErr } = await sb.storage.from(SCORE_PHOTO_BUCKET).remove(paths.slice(i, i + 100));
+        if (rmErr) console.error("score photos: Dateien löschen fehlgeschlagen:", rmErr.message);
+      }
+
+      const { error: delErr } = await sb
+        .from("score_photos")
+        .delete()
+        .in("id", rows.map((r) => r.id));
+      if (delErr) break; // nicht endlos dieselben Zeilen wiederholen
+      removed += rows.length;
+    }
+  } catch (e) {
+    console.error("score photos: Löschen fehlgeschlagen:", e);
+  }
+  return removed;
+}
+
+/**
+ * 🖼️ Nur Zahlen: wie viele Fotos je Match + Spieler (Schlüssel "matchId:playerId").
+ * Gezählt wird, wer das Foto gemacht hat ODER wessen Score damit gespeichert wurde (wie am Handy).
+ * Fehlt die Tabelle → leeres Ergebnis.
+ */
+export async function countScorePhotos(sb: SupabaseClient, tournamentId: string): Promise<Record<string, number>> {
+  const counts: Record<string, number> = {};
+  for (let from = 0; from < 50000; from += 1000) {
+    const { data, error } = await sb
+      .from("score_photos")
+      .select("match_id, uploaded_by, player_ids")
+      .eq("tournament_id", tournamentId)
+      .order("id")
+      .range(from, from + 999);
+    if (error || !data) break;
+    for (const r of data as { match_id: string; uploaded_by: string | null; player_ids: string[] | null }[]) {
+      const ids = new Set<string>();
+      if (r.uploaded_by) ids.add(String(r.uploaded_by));
+      for (const p of r.player_ids ?? []) if (p) ids.add(String(p));
+      for (const p of ids) {
+        const key = `${r.match_id}:${p}`;
+        counts[key] = (counts[key] ?? 0) + 1;
+      }
+    }
+    if (data.length < 1000) break;
+  }
+  return counts;
+}

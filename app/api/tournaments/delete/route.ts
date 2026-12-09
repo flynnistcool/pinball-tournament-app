@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { unbookElo } from "@/lib/eloBooking";
 import { deleteAdventure } from "@/lib/adventureDelete";
+import { deleteScorePhotos } from "@/lib/scorePhotosServer";
 
 export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
@@ -90,6 +91,8 @@ export async function POST(req: Request) {
   }
 
   // 3️⃣ Alle Turnierdaten löschen (in sinnvoller Reihenfolge)
+  // 📷 zuerst Score-Fotos (Dateien + Einträge) – solange die Pfade noch da sind
+  await deleteScorePhotos(sb, tid);
   await sb.from("match_players").delete().eq("tournament_id", tid);
   await sb.from("matches").delete().eq("tournament_id", tid);
   await sb.from("rounds").delete().eq("tournament_id", tid);
