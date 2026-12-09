@@ -359,3 +359,22 @@ export function botEloOf(data: MmData, playerId: string): number | null | undefi
   if (!prof?.is_bot) return undefined;
   return prof.rating != null && Number.isFinite(Number(prof.rating)) ? Number(prof.rating) : null;
 }
+
+/** ⏱️ Nachspielzeit (Round the Pinball): Match-Infos für ein bestimmtes Match (eintragbar für diesen Spieler) */
+export function myMatchInfoFor(data: MmData, playerId: string, matchId: string): MyMatchInfo | null {
+  const m = data.matches.find((x) => String(x.id) === String(matchId));
+  if (!m) return null;
+  const players = data.match_players
+    .filter((mp) => String(mp.match_id) === String(matchId))
+    .slice()
+    .sort((x, y) => Number(x.start_position ?? 999) - Number(y.start_position ?? 999));
+  if (!players.some((mp) => String(mp.player_id) === String(playerId))) return null;
+  return {
+    match: m,
+    round: data.rounds.find((r) => String(r.id) === String(m.round_id)) ?? null,
+    machine: m.machine_id ? data.machines.find((x) => String(x.id) === String(m.machine_id)) ?? null : null,
+    players,
+    done: false,
+    activePlayerId: String(playerId),
+  };
+}

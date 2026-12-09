@@ -547,6 +547,13 @@ export const NOTIFICATIONS: readonly NotificationDef[] = [
     },
   },
   {
+    id: "repair",
+    icon: "🔧",
+    title: "Round the Pinball: Flipper-Reparatur / Nachspielzeit",
+    when: "Ein Flipper wird repariert (Spieler bekommt die Zeit gutgeschrieben) und wenn die Nachspielzeit startet",
+    devices: { ticker: TICKER },
+  },
+  {
     id: "timer",
     icon: "⏱️",
     title: "Round-the-Pinball-Timer: Ansagen & End-Ton",
@@ -866,6 +873,7 @@ const SCOPE_OF: Record<string, NotifScope> = {
   roundDone: "turnier",
   tournamentEnd: "turnier",
   timer: "turnier",
+  repair: "turnier",
   streakBroken: "duell",
   streakGrow: "duell",
   nemesisBeaten: "duell",

@@ -17,6 +17,8 @@ import { supabaseAdmin } from "@/lib/supabaseServer";
 import { readPlayerToken } from "@/lib/playerLink";
 import { entryMode, eliminationExpected, positionsFromScores, toScore } from "@/lib/myMatch";
 import { rotationActiveMap } from "@/lib/rotationTurn";
+import { extraSlotFor } from "@/lib/rotationRepairs";
+import { loadRepairs } from "@/lib/rotationRepairsServer";
 import { POST as setScorePost } from "@/app/api/match_players/set-score/route";
 import { POST as setPositionPost } from "@/app/api/match_players/set-position/route";
 import { scoreNudgeAfterPhoneSave } from "@/lib/scoreNudgeServer";
@@ -117,6 +119,7 @@ export async function POST(req: Request) {
   const inMatch = new Set(mps.map((x) => String(x.player_id)));
   if (!inMatch.has(String(myId))) return fail("Du spielst nicht in diesem Match", 403);
   // Round the Pinball: nur an dem Flipper, an dem man GERADE dran ist (Wellen-Regel über alle Flipper)
+  let extraTime = false;
   if (mode === "own") {
     const { data: rounds } = await sb.from("rounds").select("id").eq("tournament_id", t.id);
     const roundIds = (rounds ?? []).map((r: { id: string }) => r.id);
@@ -128,7 +131,13 @@ export async function POST(req: Request) {
       ? await sb.from("match_players").select("match_id, player_id, start_position, score, absent").in("match_id", allIds)
       : { data: [] };
     const active = rotationActiveMap(allIds, allMps ?? []);
-    if (active[matchId] !== String(myId)) return fail("Du bist an diesem Flipper gerade nicht dran", 403);
+    if (active[matchId] !== String(myId)) {
+      // ⏱️ Nachspielzeit (Reparatur-Gutschrift): an "seinem" Flipper darf er nochmal eintragen
+      const rr = await loadRepairs(sb, String(t.id));
+      const slot = rr.ok ? extraSlotFor(rr.repairs, String(myId), Date.now()) : null;
+      if (!slot || slot.slot.matchId !== matchId) return fail("Du bist an diesem Flipper gerade nicht dran", 403);
+      extraTime = true;
+    }
   }
 
   // Einträge prüfen
@@ -154,6 +163,18 @@ export async function POST(req: Request) {
     if (hasScore || hasPosition) entries.push(entry);
   }
   if (!entries.length) return fail("Nichts zu speichern", 400);
+
+  // ⏱️ Nachspielzeit: nur ein HÖHERER Score ersetzt den bisherigen (sonst bleibt der alte)
+  if (extraTime) {
+    for (const e of entries) {
+      if (!("score" in e)) continue;
+      const old = toScore(mps.find((x) => String(x.player_id) === e.player_id)?.score);
+      if (e.score == null) return fail("In der Nachspielzeit kann der Score nicht gelöscht werden", 400);
+      if (old != null && e.score <= old) {
+        return fail(`Dein bisheriger Score (${old.toLocaleString("de-DE")}) ist höher oder gleich – er bleibt bestehen`, 400);
+      }
+    }
+  }
 
   // 📷 Score-Foto: gültig nur, wenn ICH es für DIESES Match vor kurzem hochgeladen habe
   const photoIdRaw = String(body.photo_id ?? "").trim();

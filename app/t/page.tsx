@@ -154,6 +154,7 @@ import FlawlessCelebration from "@/components/FlawlessCelebration";
 import { useFeedSync } from "@/components/useFeedSync";
 import FeedPopups from "@/components/FeedPopups";
 import ScorePhotosDialog from "@/components/ScorePhotosDialog"; // 📷 Score-Fotos ansehen
+import RotationRepairsPanel from "@/components/RotationRepairsPanel"; // 🔧 Reparaturen + ⏱️ Nachspielzeit (RtP)
 import ShortNewsWatcher from "@/components/ShortNewsWatcher";
 import CloseMatchWatcher from "@/components/CloseMatchWatcher";
 import RotationCloseWatcher from "@/components/RotationCloseWatcher";
@@ -16733,6 +16734,16 @@ const tasksById = useMemo(() => {
       onPauseToggle={rotPauseToggleGlobal}
       onReset={rotResetGlobal}
     />
+    {/* 🔧 Flipper-Reparaturen (Zeit-Gutschrift) + ⏱️ Nachspielzeit – nur Admin, nicht im Abenteuer */}
+    {isAdmin && !pbAdventure && data?.tournament?.status !== "finished" ? (
+      <RotationRepairsPanel
+        code={code}
+        raw={(data as any)?.tournament?.rotation_repairs ?? null}
+        serverNow={(data as any)?.tournament?.rotation_repairs_server_now ?? null}
+        players={((data as any)?.players ?? []).map((p: any) => ({ id: String(p.id), name: p.name ?? null, profile_id: p.profile_id ?? null }))}
+        onChanged={() => void reloadAll()}
+      />
+    ) : null}
   </>
 );
   })()

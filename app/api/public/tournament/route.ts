@@ -168,6 +168,12 @@ const { data: matchPlayers, error: mpErr } = matchIds.length
     adventure = !avErr && !!(av as { adventure_run_id?: string | null } | null)?.adventure_run_id;
   }
   // 🔊 Sprache der Ansagen (TV-Timer) – Spalte evtl. nicht vorhanden → Englisch
+  // 🔧 Reparaturen / ⏱️ Nachspielzeit (supabase_rotation_repairs.sql – fehlt die Spalte, einfach ohne)
+  let rotationRepairs: unknown = null;
+  if (t.format === "rotation") {
+    const { data: rr, error: rrErr } = await sb.from("tournaments").select("rotation_repairs").eq("id", t.id).maybeSingle();
+    if (!rrErr) rotationRepairs = (rr as { rotation_repairs?: unknown } | null)?.rotation_repairs ?? null;
+  }
   let speechLang: string = "en";
   if (t.format === "rotation") {
     const { data: sl, error: slErr } = await sb.from("tournaments").select("speech_lang").eq("id", t.id).maybeSingle();
@@ -185,6 +191,7 @@ const { data: matchPlayers, error: mpErr } = matchIds.length
     tournament: { ...t, ...(arcade ?? {}), ...(adventure ? { adventure: true } : {}) },
     final,
     rotation_timer: rotationTimer,
+    rotation_repairs: rotationRepairs,
     speech_lang: speechLang,
     photo_required: photoRequired,
     server_now: Date.now(), // TV: Uhr-Abgleich für die Restzeit

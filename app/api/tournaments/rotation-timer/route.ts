@@ -5,6 +5,7 @@
 
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
+import { syncRepairsWithTimer } from "@/lib/rotationRepairsServer";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -45,5 +46,7 @@ export async function POST(req: Request) {
       : "";
     return NextResponse.json({ ok: false, error: error.message + hint }, { status: 500, headers: NO_STORE });
   }
+  // 🔧 laufende Reparatur-Uhren mitführen (zählen nur bei laufendem Timer; Durchgang vorbei → Reparatur endet)
+  await syncRepairsWithTimer(sb, code, state, value?.endAt ?? null, now);
   return NextResponse.json({ ok: true, timer: value }, { headers: NO_STORE });
 }

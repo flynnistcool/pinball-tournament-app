@@ -2676,11 +2676,11 @@ const headToHeadPanel =
       className="w-full sm:w-60"
     />
 
-    <div className="grid grid-cols-2 gap-2 sm:flex sm:gap-2">
+    <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end sm:gap-2">
       {myProfileId && profiles.some((x) => x.id === myProfileId) ? (
         <Button
           variant="secondary"
-          className="w-full sm:w-auto"
+          className="w-full whitespace-nowrap sm:w-auto"
           onClick={() => {
             // ⭐ zum eigenen (verknüpften) Profil springen und aufklappen
             setQ("");
@@ -2693,13 +2693,13 @@ const headToHeadPanel =
           ⭐ Mein Profil
         </Button>
       ) : null}
-      <Button variant="secondary" disabled={busy} onClick={load} className="w-full sm:w-auto">
+      <Button variant="secondary" disabled={busy} onClick={load} className="w-full whitespace-nowrap sm:w-auto">
         Neu laden
       </Button>
       {isAdmin ? <IfpaRefreshAllButton onDone={load} /> : null}
 
       {isAdmin && (
-        <Button disabled={busy} onClick={startNew} className="w-full sm:w-auto">
+        <Button disabled={busy} onClick={startNew} className="w-full whitespace-nowrap sm:w-auto">
           Neuer Spieler
         </Button>
       )}

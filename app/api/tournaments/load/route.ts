@@ -38,6 +38,12 @@ async function handle(codeRaw: string) {
   // 📷 Foto-Pflicht (supabase_score_photos.sql) – eigene Abfrage, fehlt die Spalte: aus
   const { data: phr } = await sb.from("tournaments").select("photo_required").eq("id", t.id).maybeSingle();
   (t as any).photo_required = (phr as any)?.photo_required === true;
+  // 🔧 Round the Pinball: Reparaturen / Nachspielzeit (Spalte fehlt → null)
+  if ((t as any).format === "rotation") {
+    const { data: rr, error: rrErr } = await sb.from("tournaments").select("rotation_repairs").eq("id", t.id).maybeSingle();
+    (t as any).rotation_repairs = rrErr ? null : (rr as any)?.rotation_repairs ?? null;
+    (t as any).rotation_repairs_server_now = Date.now();
+  }
   // ⏱️ Spielzeit je Flipper (supabase_play_minutes.sql) – eigene Abfrage
   const { data: pmRow } = await sb.from("tournaments").select("play_minutes").eq("id", t.id).maybeSingle();
   (t as any).play_minutes = (pmRow as any)?.play_minutes ?? null;

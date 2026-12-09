@@ -12,6 +12,8 @@ import ScoreInput from "@/components/ScoreInput";
 import PhoneOcrButton from "@/components/PhoneOcrButton"; // 📷 Score per Foto
 import ScorePhotosDialog from "@/components/ScorePhotosDialog"; // 🖼️ eigene Score-Fotos
 import PhoneRotationTimer from "@/components/PhoneRotationTimer"; // ⏱️ Timer am Handy
+import { PhoneExtraTime, PhoneRepairBox } from "@/components/PhoneRepairBox"; // 🔧 Reparatur + ⏱️ Nachspielzeit
+import { extraSlotFor, normalizeRepairs } from "@/lib/rotationRepairs";
 import StreakFire from "@/components/StreakFire";
 import PlayerCardsSwipe from "@/components/PlayerCardsSwipe";
 import PhoneTournamentInfo from "@/components/PhoneTournamentInfo";
@@ -25,6 +27,7 @@ import { RoundPointsBars } from "@/components/charts";
 import {
   entryMode,
   findMyMatch,
+  myMatchInfoFor,
   positionsFromScores,
   liveLeaderboard,
   toScore,
@@ -325,6 +328,13 @@ function MyScorePhotosButton({ code, token }: { code: string; token: string }) {
 }
 
 function MatchTab(props: { code: string; token: string; me: Me; data: MmData; reload: () => Promise<void> }) {
+  const ownRunning =
+    entryMode(props.data.tournament?.format) === "own" && String(props.data.tournament?.status ?? "") !== "finished";
+  // 🔧 "Flipper defekt" nur, wenn ich gerade an einem Flipper dran bin
+  const canReport = useMemo(
+    () => ownRunning && !!findMyMatch(props.data, props.me.playerId).current,
+    [ownRunning, props.data, props.me.playerId]
+  );
   return (
     <div className="space-y-3">
       {/* ⏱️ Round the Pinball: Timer (nur solange das Turnier läuft) */}
@@ -332,6 +342,18 @@ function MatchTab(props: { code: string; token: string; me: Me; data: MmData; re
         <PhoneRotationTimer
           timer={(props.data as { rotation_timer?: { state?: string; endAt?: number | null } | null }).rotation_timer}
           serverNow={(props.data as { server_now?: number }).server_now}
+        />
+      ) : null}
+      {ownRunning ? (
+        <PhoneRepairBox
+          code={props.code}
+          token={props.token}
+          meId={props.me.playerId}
+          raw={(props.data as { rotation_repairs?: unknown }).rotation_repairs ?? null}
+          serverNow={(props.data as { server_now?: number }).server_now}
+          canReport={canReport}
+          onChanged={props.reload}
+          nameOf={(pid) => nameOf(props.data, pid)}
         />
       ) : null}
       <MatchTabInner {...props} />
@@ -369,6 +391,38 @@ function MatchTabInner({
     [data, mode]
   );
   const progressBar = rotProgress ? <RotationProgressBar progress={rotProgress} /> : null;
+
+  // ⏱️ Nachspielzeit (Reparatur-Gutschrift): an "meinem" Flipper nochmal eintragen
+  const extraInfo = useMemo(() => {
+    if (mode !== "own" || String(data.tournament?.status ?? "") === "finished") return null;
+    const raw = (data as { rotation_repairs?: unknown }).rotation_repairs;
+    if (!raw) return null;
+    const sn = Number((data as { server_now?: number }).server_now);
+    const slot = extraSlotFor(normalizeRepairs(raw), me.playerId, Number.isFinite(sn) ? sn : Date.now());
+    return slot ? myMatchInfoFor(data, me.playerId, slot.slot.matchId) : null;
+  }, [data, mode, me.playerId]);
+  if (extraInfo) {
+    return (
+      <div className="space-y-3">
+        <PhoneExtraTime
+          meId={me.playerId}
+          raw={(data as { rotation_repairs?: unknown }).rotation_repairs ?? null}
+          serverNow={(data as { server_now?: number }).server_now}
+        />
+        <EntryCard
+          key={"extra-" + extraInfo.match.id}
+          code={code}
+          token={token}
+          me={me}
+          data={data}
+          info={extraInfo}
+          mode={mode}
+          reload={reload}
+          extraTime
+        />
+      </div>
+    );
+  }
 
   // Round the Pinball: gerade an keinem Flipper dran → warten
   if (!current && waiting) {
@@ -563,6 +617,7 @@ function EntryCard({
   info,
   mode,
   reload,
+  extraTime = false,
 }: {
   code: string;
   token: string;
@@ -571,6 +626,8 @@ function EntryCard({
   info: MyMatchInfo;
   mode: ReturnType<typeof entryMode>;
   reload: () => Promise<void>;
+  /** ⏱️ Nachspielzeit: nur ein höherer Score zählt, kein "Durchgang beenden" */
+  extraTime?: boolean;
 }) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const seenRef = useRef<Record<string, Seen>>({});
@@ -1046,6 +1103,8 @@ function EntryCard({
                 ? `✅ Gespeichert – wieder in ${Math.ceil(coolLeftMs / 1000)} s`
                 : needPhoto
                 ? "📷 Erst Foto machen"
+                : extraTime
+                ? "💾 Speichern (Nachspielzeit)"
                 : mode === "own"
                 ? "💾 Speichern / Durchgang beenden"
                 : "💾 Speichern"}

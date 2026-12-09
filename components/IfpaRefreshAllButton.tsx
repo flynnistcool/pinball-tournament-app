@@ -35,7 +35,7 @@ export default function IfpaRefreshAllButton({ onDone }: { onDone?: () => void }
         type="button"
         disabled={busy}
         onClick={() => void run()}
-        className="w-full rounded-xl border bg-white px-3 py-2 text-sm font-medium hover:bg-neutral-50 disabled:opacity-50 sm:w-auto"
+        className="w-full whitespace-nowrap rounded-xl border bg-white px-3 py-2 text-sm font-medium hover:bg-neutral-50 disabled:opacity-50 sm:w-auto"
         title="WPPR-Rang, Punkte, Rating und Landes-Rang aller Spieler mit IFPA-Nummer neu von der IFPA holen"
       >
         {busy ? "🌍 lädt …" : "🌍 IFPA alle aktualisieren"}
