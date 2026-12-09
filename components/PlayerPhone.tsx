@@ -335,6 +335,14 @@ function MatchTab(props: { code: string; token: string; me: Me; data: MmData; re
     () => ownRunning && !!findMyMatch(props.data, props.me.playerId).current,
     [ownRunning, props.data, props.me.playerId]
   );
+  // 🔧 Rückfrage "Flipper defekt?" – Knopf sitzt in der eigenen Namenszeile (EntryCard), Kasten oben
+  const [repairAsk, setRepairAsk] = useState(false);
+  const repairRaw = (props.data as { rotation_repairs?: unknown }).rotation_repairs ?? null;
+  const repairsNow = normalizeRepairs(repairRaw);
+  const showRepairBtn =
+    canReport && !repairsNow.extra && !repairsNow.items.some((it) => it.active && it.playerId === String(props.me.playerId));
+  const repairLabel =
+    repairsNow.adminPlayerId && repairsNow.adminPlayerId === String(props.me.playerId) ? "🔧 Ich repariere" : "🔧 Flipper defekt?";
   return (
     <div className="space-y-3">
       {/* ⏱️ Round the Pinball: Timer (nur solange das Turnier läuft) */}
@@ -352,15 +360,22 @@ function MatchTab(props: { code: string; token: string; me: Me; data: MmData; re
           raw={(props.data as { rotation_repairs?: unknown }).rotation_repairs ?? null}
           serverNow={(props.data as { server_now?: number }).server_now}
           canReport={canReport}
+          ask={repairAsk}
+          onAskChange={setRepairAsk}
           onChanged={props.reload}
           nameOf={(pid) => nameOf(props.data, pid)}
         />
       ) : null}
-      <MatchTabInner {...props} />
+      <MatchTabInner
+        {...props}
+        repairButton={showRepairBtn ? { label: repairLabel, onClick: () => setRepairAsk(true) } : null}
+      />
       <MyScorePhotosButton code={props.code} token={props.token} />
     </div>
   );
 }
+
+type RepairButton = { label: string; onClick: () => void } | null;
 
 function MatchTabInner({
   code,
@@ -368,12 +383,15 @@ function MatchTabInner({
   me,
   data,
   reload,
+  repairButton = null,
 }: {
   code: string;
   token: string;
   me: Me;
   data: MmData;
   reload: () => Promise<void>;
+  /** 🔧 "Flipper defekt?" in der eigenen Namenszeile */
+  repairButton?: RepairButton;
 }) {
   const mode = entryMode(data.tournament?.format);
   const { current, last, waiting, alsoActive } = useMemo(() => findMyMatch(data, me.playerId), [data, me.playerId]);
@@ -498,6 +516,7 @@ function MatchTabInner({
         info={current}
         mode={mode}
         reload={reload}
+        repairButton={repairButton}
       />
       {alsoActive.length ? (
         <div className="rounded-xl bg-sky-50 px-3 py-2 text-sm text-sky-800">
@@ -618,6 +637,7 @@ function EntryCard({
   mode,
   reload,
   extraTime = false,
+  repairButton = null,
 }: {
   code: string;
   token: string;
@@ -628,6 +648,8 @@ function EntryCard({
   reload: () => Promise<void>;
   /** ⏱️ Nachspielzeit: nur ein höherer Score zählt, kein "Durchgang beenden" */
   extraTime?: boolean;
+  /** 🔧 "Flipper defekt?" rechts in der eigenen Namenszeile */
+  repairButton?: RepairButton;
 }) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const seenRef = useRef<Record<string, Seen>>({});
@@ -895,6 +917,15 @@ function EntryCard({
                     ) : null}
                     {isMe ? <span className="ml-1 text-xs font-normal text-indigo-600">(du)</span> : null}
                   </span>
+                  {isMe && repairButton ? (
+                    <button
+                      type="button"
+                      onClick={repairButton.onClick}
+                      className="shrink-0 rounded-full px-1.5 py-0.5 text-xs font-semibold text-neutral-500 underline decoration-dotted"
+                    >
+                      {repairButton.label}
+                    </button>
+                  ) : null}
                   {!editable && saved.score != null ? (
                     <span className="tabular-nums text-sm text-neutral-600">{fmt.format(saved.score)}</span>
                   ) : null}

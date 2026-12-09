@@ -35,6 +35,8 @@ export function PhoneRepairBox({
   raw,
   serverNow,
   canReport,
+  ask: askProp,
+  onAskChange,
   onChanged,
   nameOf,
 }: {
@@ -45,6 +47,9 @@ export function PhoneRepairBox({
   serverNow?: number | null;
   /** gerade an einem Flipper dran → melden möglich */
   canReport: boolean;
+  /** Rückfrage offen (Knopf "🔧 Flipper defekt?" sitzt in der Namenszeile am Flipper) */
+  ask?: boolean;
+  onAskChange?: (v: boolean) => void;
   onChanged: () => void | Promise<void>;
   /** Spielername (für "⚠️ Max meldet …" beim 👑 Admin-Spieler) */
   nameOf?: (playerId: string) => string;
@@ -54,7 +59,9 @@ export function PhoneRepairBox({
   const repairs = normalizeRepairs(local ?? raw);
   const mine = activeRepairOf(repairs, meId);
   const now = useServerNow(serverNow, !!mine && mine.since != null);
-  const [ask, setAsk] = useState(false);
+  const [askLocal, setAskLocal] = useState(false);
+  const ask = askProp ?? askLocal;
+  const setAsk = (v: boolean) => (onAskChange ? onAskChange(v) : setAskLocal(v));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -156,6 +163,9 @@ export function PhoneRepairBox({
     );
   }
 
+  // nichts anzuzeigen → kein leerer Abstand (Knopf sitzt in der Namenszeile)
+  if (!pendingBox && !rejected && !credit.length && !(canReport && (ask || !onAskChange))) return null;
+
   return (
     <div className="space-y-2">
       {pendingBox}
@@ -199,7 +209,7 @@ export function PhoneRepairBox({
             </div>
             {err ? <div className="mt-1 text-xs text-red-600">{err}</div> : null}
           </div>
-        ) : (
+        ) : onAskChange ? null /* Knopf sitzt in der Namenszeile am Flipper */ : (
           <div className="text-right">
             <button
               type="button"
