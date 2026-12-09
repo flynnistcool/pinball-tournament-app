@@ -2,10 +2,11 @@
 // 📷 Score-Fotos anzeigen (Admin: alle des Turniers · Handy: nur eigene).
 // Lädt nur beim Öffnen (kein Polling). Antippen → Foto groß.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ScorePhotoItem } from "@/lib/scorePhotosServer";
 import { SCORE_PHOTO_RETENTION_DAYS } from "@/lib/scorePhotos";
 import { extractScoreCandidates } from "@/lib/ocrScores";
+import { fileToDownscaledBase64 } from "@/lib/imageDownscale";
 
 const fmt = new Intl.NumberFormat("de-DE");
 const timeFmt = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit" });
@@ -17,6 +18,7 @@ export default function ScorePhotosDialog({
   allowPlayerFilter = false,
   initialPlayer,
   onPick,
+  upload,
 }: {
   /** API, die { ok, photos } liefert */
   url: string;
@@ -28,11 +30,50 @@ export default function ScorePhotosDialog({
   initialPlayer?: string;
   /** Handy: "↩️ Score übernehmen" → Ziffern ins Score-Feld (Dialog schließt danach) */
   onPick?: (digits: string) => void;
+  /** Handy: "➕ Foto aus Mediathek" – lädt wie 📷 hoch (/api/public/me/photo) und zeigt das Foto danach groß */
+  upload?: { code: string; token: string; matchId: string; onPhoto: (photoId: string) => void };
 }) {
   const [photos, setPhotos] = useState<ScorePhotoItem[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [big, setBig] = useState<ScorePhotoItem | null>(null);
   const [player, setPlayer] = useState<string>(initialPlayer ?? "");
+  // ➕ Hochladen aus der Mediathek
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadMsg, setUploadMsg] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const openAfterLoad = useRef<string | null>(null); // dieses Foto nach dem Neuladen groß zeigen
+
+  async function onUploadFile(file: File | undefined) {
+    if (!file || !upload) return;
+    setUploading(true);
+    setUploadMsg(null);
+    try {
+      const imageBase64 = await fileToDownscaledBase64(file);
+      const res = await fetch(`/api/public/me/photo?ts=${Date.now()}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ code: upload.code, t: upload.token, match_id: upload.matchId, imageBase64 }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j?.ok) {
+        setUploadMsg(String(j?.error ?? "Foto konnte nicht gespeichert werden – bitte nochmal versuchen."));
+        return;
+      }
+      upload.onPhoto(String(j.photo_id));
+      if (!j.ocr_ok || extractScoreCandidates(String(j.text ?? "")).length === 0) {
+        setUploadMsg("Foto gespeichert ✓ – kein Score erkannt, bitte eintippen.");
+      }
+      openAfterLoad.current = String(j.photo_id);
+      setReloadKey((k) => k + 1);
+    } catch {
+      setUploadMsg("Keine Verbindung – bitte nochmal versuchen.");
+    } finally {
+      setUploading(false);
+      if (fileRef.current) fileRef.current.value = ""; // gleiches Foto erneut wählbar
+    }
+  }
 
   useEffect(() => {
     let alive = true;
@@ -41,13 +82,22 @@ export default function ScorePhotosDialog({
       .then(({ ok, j }) => {
         if (!alive) return;
         if (!ok || !j?.ok) setErr(String(j?.error ?? "Fotos konnten nicht geladen werden"));
-        else setPhotos(Array.isArray(j.photos) ? j.photos : []);
+        else {
+          const list: ScorePhotoItem[] = Array.isArray(j.photos) ? j.photos : [];
+          setPhotos(list);
+          // ➕ frisch hochgeladenes Foto gleich groß zeigen (mit "↩️ übernehmen")
+          if (openAfterLoad.current) {
+            const hit = list.find((p) => p.id === openAfterLoad.current);
+            openAfterLoad.current = null;
+            if (hit) setBig(hit);
+          }
+        }
       })
       .catch(() => alive && setErr("Fotos konnten nicht geladen werden"));
     return () => {
       alive = false;
     };
-  }, [url]);
+  }, [url, reloadKey]);
 
   const playerOptions = useMemo(() => {
     const m = new Map<string, string>();
@@ -101,6 +151,32 @@ export default function ScorePhotosDialog({
         </div>
 
         <div className="overflow-y-auto p-4">
+          {upload ? (
+            <div className="mb-3">
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => fileRef.current?.click()}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2.5 text-sm font-bold text-indigo-900 disabled:opacity-50"
+              >
+                {uploading ? (
+                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-indigo-200 border-t-indigo-600" />
+                ) : (
+                  "➕"
+                )}
+                {uploading ? "Foto wird hochgeladen …" : "Foto aus Mediathek"}
+              </button>
+              {/* ohne capture → iPhone bietet Fotomediathek an */}
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => void onUploadFile(e.target.files?.[0])}
+              />
+              {uploadMsg ? <div className="mt-1 text-xs text-amber-700">{uploadMsg}</div> : null}
+            </div>
+          ) : null}
           {err ? <div className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{err}</div> : null}
           {!photos && !err ? <div className="text-sm text-neutral-500">Fotos werden geladen …</div> : null}
           {photos && shown.length === 0 ? (

@@ -1060,6 +1060,16 @@ function EntryCard({
           title={`🖼️ ${info.machine?.name ?? "Dieser Flipper"}`}
           onClose={() => setPhotosFor(null)}
           onPick={(v) => edit(photosFor, { score: v })}
+          // ➕ Foto aus der Mediathek (wie 📷: zählt für die Foto-Pflicht)
+          upload={{
+            code,
+            token,
+            matchId: String(info.match.id),
+            onPhoto: (id) => {
+              setPhotoId(id);
+              setPhotoCount((c) => c + 1);
+            },
+          }}
         />
       ) : null}
 
