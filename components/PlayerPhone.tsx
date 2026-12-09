@@ -68,6 +68,8 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
   const [data, setData] = useState<MmData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [tab, setTabState] = useState<"match" | "balance" | "board">("match");
+  // 🔧 Rückfrage "Flipper defekt?" – Knopf oben rechts neben "Hallo …", Kasten im Reiter "Mein Match"
+  const [repairAsk, setRepairAsk] = useState(false);
   // Reiter wechseln → nach oben springen (falls man in den Turnier-Infos weit unten war)
   const setTab = (t: "match" | "balance" | "board") => {
     setTabState(t);
@@ -199,7 +201,29 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
         <div className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
           {data.tournament?.name ?? "Turnier"}
         </div>
-        <div className="text-2xl font-black">Hallo {me.name} 👋</div>
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 truncate text-2xl font-black">Hallo {me.name} 👋</div>
+          {(() => {
+            // 🔧 Round the Pinball: nur wenn ich gerade an einem Flipper dran bin und nichts läuft
+            if (finished || entryMode(data.tournament?.format) !== "own") return null;
+            const rr = normalizeRepairs((data as { rotation_repairs?: unknown }).rotation_repairs ?? null);
+            if (rr.extra || rr.items.some((it) => it.active && it.playerId === String(me.playerId))) return null;
+            if (!findMyMatch(data, me.playerId).current) return null;
+            const iAmAdmin = !!rr.adminPlayerId && rr.adminPlayerId === String(me.playerId);
+            return (
+              <button
+                type="button"
+                onClick={() => {
+                  setTab("match");
+                  setRepairAsk(true);
+                }}
+                className="shrink-0 rounded-full border border-neutral-200 bg-white px-2.5 py-1 text-xs font-semibold text-neutral-600 shadow-sm"
+              >
+                {iAmAdmin ? "🔧 Ich repariere" : "🔧 Flipper defekt?"}
+              </button>
+            );
+          })()}
+        </div>
       </header>
 
       <div className="sticky top-[env(safe-area-inset-top,0px)] z-20 mb-3 grid grid-cols-3 gap-1 rounded-2xl bg-neutral-200/80 p-1 backdrop-blur">
@@ -266,7 +290,7 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
             onChanged={load}
           />
         ) : (
-          <MatchTab code={code} token={token} me={me} data={data} reload={load} />
+          <MatchTab code={code} token={token} me={me} data={data} reload={load} repairAsk={repairAsk} setRepairAsk={setRepairAsk} />
         )
       ) : tab === "balance" ? (
         <PhoneScoreBalance code={code} data={data} meId={me.playerId} />
@@ -327,7 +351,15 @@ function MyScorePhotosButton({ code, token }: { code: string; token: string }) {
   );
 }
 
-function MatchTab(props: { code: string; token: string; me: Me; data: MmData; reload: () => Promise<void> }) {
+function MatchTab(props: {
+  code: string;
+  token: string;
+  me: Me;
+  data: MmData;
+  reload: () => Promise<void>;
+  repairAsk: boolean;
+  setRepairAsk: (v: boolean) => void;
+}) {
   const ownRunning =
     entryMode(props.data.tournament?.format) === "own" && String(props.data.tournament?.status ?? "") !== "finished";
   // 🔧 "Flipper defekt" nur, wenn ich gerade an einem Flipper dran bin
@@ -335,14 +367,6 @@ function MatchTab(props: { code: string; token: string; me: Me; data: MmData; re
     () => ownRunning && !!findMyMatch(props.data, props.me.playerId).current,
     [ownRunning, props.data, props.me.playerId]
   );
-  // 🔧 Rückfrage "Flipper defekt?" – Knopf sitzt in der eigenen Namenszeile (EntryCard), Kasten oben
-  const [repairAsk, setRepairAsk] = useState(false);
-  const repairRaw = (props.data as { rotation_repairs?: unknown }).rotation_repairs ?? null;
-  const repairsNow = normalizeRepairs(repairRaw);
-  const showRepairBtn =
-    canReport && !repairsNow.extra && !repairsNow.items.some((it) => it.active && it.playerId === String(props.me.playerId));
-  const repairLabel =
-    repairsNow.adminPlayerId && repairsNow.adminPlayerId === String(props.me.playerId) ? "🔧 Ich repariere" : "🔧 Flipper defekt?";
   return (
     <div className="space-y-3">
       {/* ⏱️ Round the Pinball: Timer (nur solange das Turnier läuft) */}
@@ -360,22 +384,17 @@ function MatchTab(props: { code: string; token: string; me: Me; data: MmData; re
           raw={(props.data as { rotation_repairs?: unknown }).rotation_repairs ?? null}
           serverNow={(props.data as { server_now?: number }).server_now}
           canReport={canReport}
-          ask={repairAsk}
-          onAskChange={setRepairAsk}
+          ask={props.repairAsk}
+          onAskChange={props.setRepairAsk}
           onChanged={props.reload}
           nameOf={(pid) => nameOf(props.data, pid)}
         />
       ) : null}
-      <MatchTabInner
-        {...props}
-        repairButton={showRepairBtn ? { label: repairLabel, onClick: () => setRepairAsk(true) } : null}
-      />
+      <MatchTabInner code={props.code} token={props.token} me={props.me} data={props.data} reload={props.reload} />
       <MyScorePhotosButton code={props.code} token={props.token} />
     </div>
   );
 }
-
-type RepairButton = { label: string; onClick: () => void } | null;
 
 function MatchTabInner({
   code,
@@ -383,15 +402,12 @@ function MatchTabInner({
   me,
   data,
   reload,
-  repairButton = null,
 }: {
   code: string;
   token: string;
   me: Me;
   data: MmData;
   reload: () => Promise<void>;
-  /** 🔧 "Flipper defekt?" in der eigenen Namenszeile */
-  repairButton?: RepairButton;
 }) {
   const mode = entryMode(data.tournament?.format);
   const { current, last, waiting, alsoActive } = useMemo(() => findMyMatch(data, me.playerId), [data, me.playerId]);
@@ -516,7 +532,6 @@ function MatchTabInner({
         info={current}
         mode={mode}
         reload={reload}
-        repairButton={repairButton}
       />
       {alsoActive.length ? (
         <div className="rounded-xl bg-sky-50 px-3 py-2 text-sm text-sky-800">
@@ -637,7 +652,6 @@ function EntryCard({
   mode,
   reload,
   extraTime = false,
-  repairButton = null,
 }: {
   code: string;
   token: string;
@@ -648,8 +662,6 @@ function EntryCard({
   reload: () => Promise<void>;
   /** ⏱️ Nachspielzeit: nur ein höherer Score zählt, kein "Durchgang beenden" */
   extraTime?: boolean;
-  /** 🔧 "Flipper defekt?" rechts in der eigenen Namenszeile */
-  repairButton?: RepairButton;
 }) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const seenRef = useRef<Record<string, Seen>>({});
@@ -917,15 +929,6 @@ function EntryCard({
                     ) : null}
                     {isMe ? <span className="ml-1 text-xs font-normal text-indigo-600">(du)</span> : null}
                   </span>
-                  {isMe && repairButton ? (
-                    <button
-                      type="button"
-                      onClick={repairButton.onClick}
-                      className="shrink-0 rounded-full px-1.5 py-0.5 text-xs font-semibold text-neutral-500 underline decoration-dotted"
-                    >
-                      {repairButton.label}
-                    </button>
-                  ) : null}
                   {!editable && saved.score != null ? (
                     <span className="tabular-nums text-sm text-neutral-600">{fmt.format(saved.score)}</span>
                   ) : null}
