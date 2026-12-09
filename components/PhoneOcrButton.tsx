@@ -113,7 +113,8 @@ export default function PhoneOcrButton({
         ref={inputRef}
         type="file"
         accept="image/*"
-        capture="environment"
+        // kein capture="environment": sonst öffnet das iPhone NUR die Kamera – so gibt es die Wahl
+        // Fotomediathek / Foto aufnehmen (Schnellfotos vom Sperrbildschirm lassen sich so hochladen)
         className="hidden"
         onChange={(e) => void onFile(e.target.files?.[0])}
       />

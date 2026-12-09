@@ -99,6 +99,11 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
       }
       setLoadError(null);
       setData(j as MmData);
+      // 📷 Foto-Pflicht kann der Admin jederzeit umschalten → bei jedem Laden übernehmen
+      if (typeof j.photo_required === "boolean") {
+        const req = j.photo_required as boolean;
+        setMe((prev) => (prev && prev.photoRequired !== req ? { ...prev, photoRequired: req } : prev));
+      }
       // 🏁 Turnier beendet → nichts ändert sich mehr, regelmäßige Abfragen stoppen (spart Server-Rechenzeit)
       finishedRef.current = String(j.tournament?.status ?? "") === "finished";
     } catch {

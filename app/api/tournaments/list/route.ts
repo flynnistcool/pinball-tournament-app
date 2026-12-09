@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { fetchAllIn } from "@/lib/supabaseChunks";
 import { loadStatsExclusions } from "@/lib/statsExclusions";
+import { cleanupExpiredScorePhotos } from "@/lib/scorePhotosServer";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -9,6 +10,9 @@ export const revalidate = 0;
 export async function GET() {
   try {
     const sb = supabaseAdmin();
+
+    // 🧹 nebenbei: Score-Fotos 30 Tage nach Turnierende löschen (höchstens alle 6 h, wirft nie)
+    await cleanupExpiredScorePhotos(sb);
 
     const { data, error } = await sb
       .from("tournaments")

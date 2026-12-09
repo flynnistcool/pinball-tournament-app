@@ -174,11 +174,19 @@ const { data: matchPlayers, error: mpErr } = matchIds.length
     if (!slErr && (sl as { speech_lang?: string } | null)?.speech_lang === "de") speechLang = "de";
   }
 
+  // 📷 Foto-Pflicht (supabase_score_photos.sql) – Handy übernimmt sie bei jedem Laden; fehlt die Spalte → null (Handy behält seinen Stand)
+  let photoRequired: boolean | null = null;
+  {
+    const { data: pq, error: pqErr } = await sb.from("tournaments").select("photo_required").eq("id", t.id).maybeSingle();
+    if (!pqErr) photoRequired = (pq as { photo_required?: boolean | null } | null)?.photo_required === true;
+  }
+
   return NextResponse.json({
     tournament: { ...t, ...(arcade ?? {}), ...(adventure ? { adventure: true } : {}) },
     final,
     rotation_timer: rotationTimer,
     speech_lang: speechLang,
+    photo_required: photoRequired,
     server_now: Date.now(), // TV: Uhr-Abgleich für die Restzeit
     profiles: profiles ?? [],
     start_ratings: startRatings ?? [],

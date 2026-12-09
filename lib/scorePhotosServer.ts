@@ -2,7 +2,7 @@
 // Wird vom Admin (/api/score-photos/list) und vom Handy (/api/public/me/photos) genutzt.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { SCORE_PHOTO_BUCKET } from "@/lib/scorePhotos";
+import { SCORE_PHOTO_BUCKET, SCORE_PHOTO_RETENTION_DAYS } from "@/lib/scorePhotos";
 
 export type ScorePhotoItem = {
   id: string;
@@ -169,4 +169,55 @@ export async function countScorePhotos(sb: SupabaseClient, tournamentId: string)
     if (data.length < 1000) break;
   }
   return counts;
+}
+
+/** zuletzt aufgeräumt (je Server-Instanz) – höchstens alle 6 Stunden */
+let lastExpiredCleanup = 0;
+const CLEANUP_EVERY_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * 🧹 Score-Fotos von Turnieren löschen, die vor mehr als 30 Tagen (SCORE_PHOTO_RETENTION_DAYS) beendet wurden.
+ * Läuft nebenbei (z. B. beim Laden der Turnierliste), höchstens alle 6 Stunden je Server-Instanz.
+ * Kurzer Weg ohne Treffer: nur EINE kleine Abfrage nach Fotos, die älter als 30 Tage sind.
+ * Turniere ohne finished_at (vor dieser Spalte beendet): zählt, sobald die Fotos selbst älter als 30 Tage sind.
+ * Laufende Turniere werden nie angefasst. Wirft nie.
+ */
+export async function cleanupExpiredScorePhotos(sb: SupabaseClient): Promise<number> {
+  const now = Date.now();
+  if (now - lastExpiredCleanup < CLEANUP_EVERY_MS) return 0;
+  lastExpiredCleanup = now;
+
+  let removed = 0;
+  try {
+    const cutoffIso = new Date(now - SCORE_PHOTO_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
+
+    // Fotos, die alt genug sind (ein Turnier, das vor > 30 Tagen endete, hat nur solche Fotos)
+    const { data: old, error } = await sb
+      .from("score_photos")
+      .select("tournament_id")
+      .lt("created_at", cutoffIso)
+      .limit(1000);
+    if (error || !old || old.length === 0) return 0;
+    const tids = Array.from(new Set((old as { tournament_id: string }[]).map((r) => String(r.tournament_id))));
+
+    // Turnier-Status + Ende (finished_at fehlt evtl. als Spalte → ohne)
+    let rows: { id: string; status: string | null; finished_at?: string | null }[] = [];
+    const withEnd = await sb.from("tournaments").select("id, status, finished_at").in("id", tids);
+    if (!withEnd.error) rows = (withEnd.data ?? []) as typeof rows;
+    else {
+      const plain = await sb.from("tournaments").select("id, status").in("id", tids);
+      if (plain.error) return 0;
+      rows = (plain.data ?? []) as typeof rows;
+    }
+
+    for (const t of rows) {
+      if (String(t.status ?? "") !== "finished") continue;
+      if (t.finished_at && new Date(t.finished_at).getTime() >= Date.parse(cutoffIso)) continue; // noch keine 30 Tage beendet
+      removed += await deleteScorePhotos(sb, String(t.id));
+    }
+    if (removed) console.log(`score photos: ${removed} abgelaufene Fotos gelöscht`);
+  } catch (e) {
+    console.error("score photos: Aufräumen fehlgeschlagen:", e);
+  }
+  return removed;
 }
