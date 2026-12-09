@@ -16,6 +16,8 @@ export type ScorePhotoItem = {
   players: { id: string; name: string; score: number | null }[];
   /** Foto hochgeladen, aber (noch) kein Score damit gespeichert */
   unused: boolean;
+  /** erkannter Text (für "↩️ Score übernehmen") */
+  ocr_text: string | null;
 };
 
 /** Links gelten 1 Stunde */
@@ -24,21 +26,33 @@ const URL_TTL_SEC = 60 * 60;
 export async function loadScorePhotos(
   sb: SupabaseClient,
   tournamentId: string,
-  onlyPlayerId?: string
+  onlyPlayerId?: string,
+  onlyMatchId?: string
 ): Promise<{ ok: true; photos: ScorePhotoItem[] } | { ok: false; error: string }> {
-  const { data: rows, error } = await sb
-    .from("score_photos")
-    .select("id, match_id, uploaded_by, player_ids, path, created_at")
-    .eq("tournament_id", tournamentId)
-    .order("created_at", { ascending: false })
-    .limit(1000);
+  const query = (cols: string) => {
+    let q = sb.from("score_photos").select(cols).eq("tournament_id", tournamentId);
+    if (onlyMatchId) q = q.eq("match_id", onlyMatchId);
+    return q.order("created_at", { ascending: false }).limit(1000);
+  };
+  const base = "id, match_id, uploaded_by, player_ids, path, created_at";
+  let { data: rows, error } = await query(base + ", ocr_text");
+  // Spalte ocr_text noch nicht angelegt (SQL-Nachtrag) → ohne
+  if (error && /ocr_text/i.test(error.message)) ({ data: rows, error } = await query(base));
   if (error) {
     const hint = /score_photos/i.test(error.message) ? " – bitte zuerst supabase_score_photos.sql ausführen" : "";
     return { ok: false, error: error.message + hint };
   }
 
-  type Row = { id: string; match_id: string; uploaded_by: string | null; player_ids: string[] | null; path: string; created_at: string };
-  let list = (rows ?? []) as Row[];
+  type Row = {
+    id: string;
+    match_id: string;
+    uploaded_by: string | null;
+    player_ids: string[] | null;
+    path: string;
+    created_at: string;
+    ocr_text?: string | null;
+  };
+  let list = (rows ?? []) as unknown as Row[];
   // Spieler: nur Fotos mit eigenem Score oder selbst hochgeladen
   if (onlyPlayerId) {
     list = list.filter(
@@ -85,6 +99,7 @@ export async function loadScorePhotos(
       uploaded_by: r.uploaded_by ? { id: String(r.uploaded_by), name: playerName.get(String(r.uploaded_by)) ?? "?" } : null,
       players: pids.map((id) => ({ id, name: playerName.get(id) ?? "?", score: scoreOf.get(`${r.match_id}:${id}`) ?? null })),
       unused: pids.length === 0,
+      ocr_text: r.ocr_text ?? null,
     };
   });
   return { ok: true, photos };

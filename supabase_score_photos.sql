@@ -27,3 +27,8 @@ alter table public.score_photos enable row level security;
 insert into storage.buckets (id, name, public)
 values ('score-photos', 'score-photos', false)
 on conflict (id) do nothing;
+
+-- 4) (Nachtrag 2026-12-09) erkannter Text vom Foto – für "↩️ Score übernehmen" in der Foto-Galerie
+--    Kann gefahrlos auch nachträglich/erneut ausgeführt werden.
+alter table public.score_photos
+  add column if not exists ocr_text text;

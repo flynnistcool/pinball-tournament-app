@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ScorePhotoItem } from "@/lib/scorePhotosServer";
 import { SCORE_PHOTO_RETENTION_DAYS } from "@/lib/scorePhotos";
+import { extractScoreCandidates } from "@/lib/ocrScores";
 
 const fmt = new Intl.NumberFormat("de-DE");
 const timeFmt = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit" });
@@ -14,6 +15,7 @@ export default function ScorePhotosDialog({
   title,
   onClose,
   allowPlayerFilter = false,
+  onPick,
 }: {
   /** API, die { ok, photos } liefert */
   url: string;
@@ -21,6 +23,8 @@ export default function ScorePhotosDialog({
   onClose: () => void;
   /** Admin: Auswahl nach Spieler */
   allowPlayerFilter?: boolean;
+  /** Handy: "↩️ Score übernehmen" → Ziffern ins Score-Feld (Dialog schließt danach) */
+  onPick?: (digits: string) => void;
 }) {
   const [photos, setPhotos] = useState<ScorePhotoItem[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -54,6 +58,14 @@ export default function ScorePhotosDialog({
   const shown = (photos ?? []).filter(
     (p) => !player || p.uploaded_by?.id === player || p.players.some((x) => x.id === player)
   );
+
+  /** Scores zu einem Foto: gespeicherte + vom Foto erkannte (ohne doppelte) */
+  const scoresOf = (p: ScorePhotoItem): number[] => {
+    const out: number[] = [];
+    for (const x of p.players) if (x.score != null && !out.includes(x.score)) out.push(x.score);
+    for (const n of extractScoreCandidates(p.ocr_text ?? "")) if (!out.includes(n)) out.push(n);
+    return out;
+  };
 
   const label = (p: ScorePhotoItem) =>
     [p.round != null ? `Runde ${p.round}` : null, p.machine].filter(Boolean).join(" · ") || "Match";
@@ -114,7 +126,12 @@ export default function ScorePhotosDialog({
                       <span className="tabular-nums font-semibold">{x.score != null ? fmt.format(x.score) : "–"}</span>
                     </div>
                   ))}
-                  {p.unused ? <div className="text-amber-700">ohne gespeicherten Score</div> : null}
+                  {p.unused ? (
+                    <div className="text-amber-700">
+                      ohne gespeicherten Score
+                      {scoresOf(p).length ? ` · erkannt: ${fmt.format(scoresOf(p)[0])}` : ""}
+                    </div>
+                  ) : null}
                   <div className="text-neutral-400">
                     {timeFmt.format(new Date(p.created_at))} Uhr{p.uploaded_by ? ` · 📷 ${p.uploaded_by.name}` : ""}
                   </div>
@@ -148,7 +165,26 @@ export default function ScorePhotosDialog({
                 {x.name}: <b className="tabular-nums">{x.score != null ? fmt.format(x.score) : "–"}</b>
               </div>
             ))}
-            <div className="mt-1 text-xs text-white/60">Antippen zum Schließen</div>
+            {onPick && scoresOf(big).length ? (
+              <div className="mt-3 flex flex-wrap justify-center gap-2">
+                {scoresOf(big).map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onPick(String(n));
+                      setBig(null);
+                      onClose();
+                    }}
+                    className="rounded-full bg-white px-4 py-2 text-sm font-black tabular-nums text-neutral-900"
+                  >
+                    ↩️ {fmt.format(n)} übernehmen
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            <div className="mt-2 text-xs text-white/60">Antippen zum Schließen</div>
           </div>
         </div>
       ) : null}

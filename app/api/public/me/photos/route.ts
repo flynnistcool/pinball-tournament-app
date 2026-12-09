@@ -1,5 +1,6 @@
 // 📷 Handy: eigene Score-Fotos (nur mit gültigem QR-Token; nur Fotos mit eigenem Score oder selbst hochgeladen)
-// GET ?code=XYZ&t=TOKEN → { ok: true, photos: ScorePhotoItem[] }
+// GET ?code=XYZ&t=TOKEN[&match_id=…] → { ok: true, photos: ScorePhotoItem[] }  (match_id: nur dieser Flipper/Match)
+// GET …&match_id=…&count=1 → { ok: true, count }  (nur Anzahl, für das Zähler-Bläschen am 🖼️-Knopf)
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { readPlayerToken } from "@/lib/playerLink";
@@ -24,7 +25,21 @@ export async function GET(req: Request) {
   const { data: p } = await sb.from("players").select("id").eq("id", myId).eq("tournament_id", t.id).maybeSingle();
   if (!p) return NextResponse.json({ ok: false, error: "Spieler gehört nicht zu diesem Turnier" }, { status: 403 });
 
-  const r = await loadScorePhotos(sb, String(t.id), String(myId));
+  const matchId = String(url.searchParams.get("match_id") ?? "").trim() || undefined;
+
+  // nur zählen (günstig, ohne Links)
+  if (url.searchParams.get("count") === "1" && matchId) {
+    const { count, error } = await sb
+      .from("score_photos")
+      .select("id", { count: "exact", head: true })
+      .eq("tournament_id", t.id)
+      .eq("match_id", matchId)
+      .or(`uploaded_by.eq.${myId},player_ids.cs.{${myId}}`);
+    if (error) return NextResponse.json({ ok: true, count: 0 }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ ok: true, count: count ?? 0 }, { headers: { "Cache-Control": "no-store" } });
+  }
+
+  const r = await loadScorePhotos(sb, String(t.id), String(myId), matchId);
   if (!r.ok) return NextResponse.json({ ok: false, error: r.error }, { status: 500 });
   return NextResponse.json({ ok: true, photos: r.photos }, { headers: { "Cache-Control": "no-store" } });
 }

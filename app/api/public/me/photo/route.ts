@@ -95,5 +95,8 @@ export async function POST(req: Request) {
     ocrOk = false;
   }
 
+  // erkannten Text merken (für "↩️ Score übernehmen" in der Galerie; fehlt die Spalte: egal)
+  if (text) await sb.from("score_photos").update({ ocr_text: text.slice(0, 2000) }).eq("id", photoId);
+
   return NextResponse.json({ ok: true, photo_id: photoId, text, ocr_ok: ocrOk });
 }

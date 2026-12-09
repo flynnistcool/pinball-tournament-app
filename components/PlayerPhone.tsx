@@ -750,6 +750,43 @@ function EntryCard({
     }
   }
 
+  // ⏱️ Round the Pinball: läuft (oder pausiert) der Timer → vor dem Speichern fragen
+  //    "Durchgang beenden oder noch ein Versuch?" (ohne Timer: direkt speichern)
+  const [askEnd, setAskEnd] = useState(false);
+  // 🖼️ Foto-Galerie für diesen Flipper (Zeile, in die "übernehmen" schreibt)
+  const [photosFor, setPhotosFor] = useState<string | null>(null);
+  // Anzahl meiner Fotos an diesem Flipper (einmal laden, nach jedem neuen Foto +1)
+  const [photoCount, setPhotoCount] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    fetch(
+      `/api/public/me/photos?code=${encodeURIComponent(code)}&t=${encodeURIComponent(token)}&match_id=${encodeURIComponent(
+        String(info.match.id)
+      )}&count=1&ts=${Date.now()}`,
+      { cache: "no-store" }
+    )
+      .then((r) => r.json())
+      .then((j) => alive && j?.ok && setPhotoCount(Number(j.count) || 0))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [code, token, info.match.id]);
+  const timerActive = (() => {
+    if (mode !== "own") return false;
+    const rt = (data as { rotation_timer?: { state?: string; endAt?: number | null } | null }).rotation_timer;
+    if (!rt) return false;
+    if (rt.state === "paused") return true;
+    if (rt.state !== "running" || typeof rt.endAt !== "number") return false;
+    const serverNow = Number((data as { server_now?: number }).server_now);
+    const offset = Number.isFinite(serverNow) ? serverNow - Date.now() : 0; // Uhr-Abgleich (grob)
+    return rt.endAt > Date.now() + offset;
+  })();
+  function onSaveClick() {
+    if (timerActive) setAskEnd(true);
+    else void save(false);
+  }
+
   function discard() {
     setPhotoId(null);
     setDrafts({});
@@ -810,9 +847,27 @@ function EntryCard({
                       token={token}
                       matchId={String(info.match.id)}
                       onScore={(v) => edit(pid, { score: v })}
-                      onPhoto={(id) => setPhotoId(id)}
+                      onPhoto={(id) => {
+                        setPhotoId(id);
+                        setPhotoCount((c) => c + 1);
+                      }}
                       disabled={saving}
                     />
+                    {/* 🖼️ Fotos von diesem Flipper (alle Versuche) */}
+                    <button
+                      type="button"
+                      onClick={() => setPhotosFor(pid)}
+                      title="Meine Fotos von diesem Flipper"
+                      aria-label="Meine Fotos von diesem Flipper"
+                      className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-neutral-200 bg-white text-xl shadow-sm"
+                    >
+                      🖼️
+                      {photoCount > 0 ? (
+                        <span className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-indigo-600 px-1 text-[11px] font-black leading-none text-white">
+                          {photoCount}
+                        </span>
+                      ) : null}
+                    </button>
                   </div>
                 ) : null}
 
@@ -955,7 +1010,7 @@ function EntryCard({
           ) : null}
           <button
             type="button"
-            onClick={() => save(false)}
+            onClick={onSaveClick}
             disabled={!changed.length || saving || !!conflicts || cooling || blockedByTie || !!mismatch || needPhoto}
             className={
               "relative flex-1 overflow-hidden rounded-2xl px-4 py-3 text-lg font-black shadow transition " +
@@ -978,9 +1033,52 @@ function EntryCard({
                 ? `✅ Gespeichert – wieder in ${Math.ceil(coolLeftMs / 1000)} s`
                 : needPhoto
                 ? "📷 Erst Foto machen"
+                : mode === "own"
+                ? "💾 Speichern / Durchgang beenden"
                 : "💾 Speichern"}
             </span>
           </button>
+        </div>
+      ) : null}
+
+      {photosFor ? (
+        <ScorePhotosDialog
+          url={`/api/public/me/photos?code=${encodeURIComponent(code)}&t=${encodeURIComponent(token)}&match_id=${encodeURIComponent(String(info.match.id))}`}
+          title={`🖼️ ${info.machine?.name ?? "Dieser Flipper"}`}
+          onClose={() => setPhotosFor(null)}
+          onPick={(v) => edit(photosFor, { score: v })}
+        />
+      ) : null}
+
+      {/* ⏱️ Timer läuft: wirklich beenden oder weiterspielen? */}
+      {askEnd ? (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-4 sm:items-center" onClick={() => setAskEnd(false)}>
+          <div className="w-full max-w-sm space-y-3 rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <div className="text-lg font-black">Durchgang wirklich beenden?</div>
+            <div className="text-sm text-neutral-600">
+              Der Timer läuft noch. Danach kannst du an diesem Flipper nichts mehr eintragen.
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setAskEnd(false);
+                void save(false);
+              }}
+              className="w-full rounded-xl bg-emerald-600 px-4 py-3 text-base font-black text-white"
+            >
+              ✅ Ja, beenden
+            </button>
+            <button
+              type="button"
+              onClick={() => setAskEnd(false)}
+              className="w-full rounded-xl bg-indigo-50 px-4 py-3 text-base font-bold text-indigo-900"
+            >
+              🎱 Noch ein Versuch
+            </button>
+            <div className="text-center text-[11px] text-neutral-400">
+              Bei „Noch ein Versuch“ wird nichts gespeichert – dein Score bleibt im Feld stehen.
+            </div>
+          </div>
         </div>
       ) : null}
     </div>
