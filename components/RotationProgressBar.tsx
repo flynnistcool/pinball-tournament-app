@@ -63,26 +63,25 @@ export default function RotationProgressBar({
           title={collapsed ? "Aufklappen" : "Einklappen"}
         >
           <span className="text-sm font-semibold">Durchgang</span>
+          {/* 🧹 kompakt: Stand immer im Kopf (auch aufgeklappt) statt großer Zahl im Inhalt */}
           <span className="flex items-center gap-2">
-            {collapsed ? (
-              <span className="text-sm font-semibold tabular-nums text-neutral-700">{done ? "✓ fertig" : `${current} / ${total}`}</span>
-            ) : null}
+            <span className="text-sm font-semibold tabular-nums text-neutral-700">{done ? "✓ fertig" : `${current} / ${total}`}</span>
             <span className="text-xs text-neutral-400">{collapsed ? "▼" : "▲"}</span>
           </span>
         </button>
         {collapsed ? null : (
-        <div className="px-2.5 py-3">
-          <div className="whitespace-nowrap text-center text-2xl font-semibold tabular-nums">
-            {done ? "✓ fertig" : `${current} / ${total}`}
-          </div>
-          <div className="mt-3 h-2 overflow-hidden rounded-full bg-neutral-100">
-            <div className="h-full rounded-full bg-sky-500 transition-all" style={{ width: `${pct}%` }} />
-          </div>
-          <div className="mt-2 whitespace-nowrap text-center text-xs text-neutral-500">
-            {finishedTurns} von {total} fertig
+        <div className="px-2.5 py-2">
+          {/* Balken + "x/y fertig" in einer Zeile */}
+          <div className="flex items-center gap-2">
+            <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-neutral-100">
+              <div className="h-full rounded-full bg-sky-500 transition-all" style={{ width: `${pct}%` }} />
+            </div>
+            <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-neutral-500">
+              {finishedTurns}/{total} fertig
+            </span>
           </div>
           {!done && activeItems && activeItems.length ? (
-            <div className="mt-3 space-y-1 border-t pt-2">
+            <div className="mt-2 space-y-1">
               {activeItems.map((it) => (
                 <button
                   key={it.key}
