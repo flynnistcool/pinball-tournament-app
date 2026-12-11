@@ -208,7 +208,11 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
             if (finished || entryMode(data.tournament?.format) !== "own") return null;
             const rr = normalizeRepairs((data as { rotation_repairs?: unknown }).rotation_repairs ?? null);
             if (
-              extraSlotFor(rr, me.playerId, Date.now()) ||
+              (() => {
+                // ⏱️ nur ausblenden, solange meine Nachspielzeit läuft/pausiert ist – vorher (Timer läuft noch) darf ich wieder melden
+                const xs = extraSlotFor(rr, me.playerId, Date.now());
+                return !!xs && (xs.started || xs.paused);
+              })() ||
               rr.items.some((it) => it.active && it.playerId === String(me.playerId))
             )
               return null;
@@ -371,6 +375,20 @@ function MatchTab(props: {
     () => ownRunning && !!findMyMatch(props.data, props.me.playerId).current,
     [ownRunning, props.data, props.me.playerId]
   );
+  // ⏰ "Zeit abgelaufen" gilt für mein aktuelles Match (weg, sobald ich gespeichert habe und weiter bin)
+  const curMatchKey = useMemo(() => {
+    const c = findMyMatch(props.data, props.me.playerId).current;
+    return c ? String(c.match.id) : null;
+  }, [props.data, props.me.playerId]);
+  // ⏱️ eigene Nachspielzeit → die hat ihre eigene Anzeige
+  const hasExtra = useMemo(() => {
+    const sn = Number((props.data as { server_now?: number }).server_now);
+    return !!extraSlotFor(
+      normalizeRepairs((props.data as { rotation_repairs?: unknown }).rotation_repairs ?? null),
+      props.me.playerId,
+      Number.isFinite(sn) ? sn : Date.now()
+    );
+  }, [props.data, props.me.playerId]);
   return (
     <div className="space-y-3">
       {/* ⏱️ Round the Pinball: Timer (nur solange das Turnier läuft) */}
@@ -378,6 +396,8 @@ function MatchTab(props: {
         <PhoneRotationTimer
           timer={(props.data as { rotation_timer?: { state?: string; endAt?: number | null } | null }).rotation_timer}
           serverNow={(props.data as { server_now?: number }).server_now}
+          matchKey={curMatchKey}
+          hideExpired={hasExtra}
         />
       ) : null}
       {ownRunning ? (
@@ -850,6 +870,14 @@ function EntryCard({
       } else {
         setMsg({ kind: "ok", text: "Gespeichert ✅" });
       }
+      // ⏱️ Speichern in der Nachspielzeit = fertig an diesem Flipper → eigene Nachspielzeit beenden
+      if (extraTime) {
+        await fetch("/api/public/me/repair", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code, t: token, action: "extra_done", match_id: info.match.id }),
+        }).catch(() => undefined);
+      }
       await reload();
     } catch {
       setMsg({ kind: "err", text: "Keine Verbindung – bitte nochmal speichern" });
@@ -882,6 +910,17 @@ function EntryCard({
   }, [code, token, info.match.id]);
   const timerActive = (() => {
     if (mode !== "own") return false;
+    if (extraTime) {
+      // ⏱️ Nachspielzeit läuft noch (oder beginnt erst / ist pausiert) → nachfragen
+      const sn = Number((data as { server_now?: number }).server_now);
+      const off = Number.isFinite(sn) ? sn - Date.now() : 0;
+      const xs = extraSlotFor(
+        normalizeRepairs((data as { rotation_repairs?: unknown }).rotation_repairs ?? null),
+        me.playerId,
+        Date.now() + off
+      );
+      return !!xs && (xs.paused || xs.leftMs > 0);
+    }
     const rt = (data as { rotation_timer?: { state?: string; endAt?: number | null } | null }).rotation_timer;
     if (!rt) return false;
     if (rt.state === "paused") return true;
@@ -1142,7 +1181,7 @@ function EntryCard({
                 : needPhoto
                 ? "📷 Erst Foto machen"
                 : extraTime
-                ? "💾 Speichern (Nachspielzeit)"
+                ? "💾 Speichern / Nachspielzeit beenden"
                 : mode === "own"
                 ? "💾 Speichern / Durchgang beenden"
                 : "💾 Speichern"}
@@ -1174,9 +1213,11 @@ function EntryCard({
       {askEnd ? (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-4 sm:items-center" onClick={() => setAskEnd(false)}>
           <div className="w-full max-w-sm space-y-3 rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
-            <div className="text-lg font-black">Durchgang wirklich beenden?</div>
+            <div className="text-lg font-black">{extraTime ? "Nachspielzeit wirklich beenden?" : "Durchgang wirklich beenden?"}</div>
             <div className="text-sm text-neutral-600">
-              Der Timer läuft noch. Danach kannst du an diesem Flipper nichts mehr eintragen.
+              {extraTime
+                ? "Deine Nachspielzeit läuft noch. Danach ist sie vorbei und du kannst an diesem Flipper nichts mehr eintragen."
+                : "Der Timer läuft noch. Danach kannst du an diesem Flipper nichts mehr eintragen."}
             </div>
             <button
               type="button"

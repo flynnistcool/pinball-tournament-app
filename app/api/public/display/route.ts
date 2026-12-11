@@ -705,20 +705,39 @@ async function displayGet(req: Request) {
     }
     // ⏱️ Nachspielzeit (Reparatur) an diesem Flipper: Display zählt wie beim normalen Timer weiter runter
     let extraPlayer: string | null = null;
+    let flipperShown = out;
     if (rtp && t && timer.phase !== "running" && flipperMatchIds.size) {
       const { data: rrRow, error: rrErr } = await sb.from("tournaments").select("rotation_repairs").eq("id", t.id).maybeSingle();
       if (!rrErr && (rrRow as { rotation_repairs?: unknown } | null)?.rotation_repairs) {
         const nowMs = Date.now();
         const w = extraWindows(normalizeRepairs((rrRow as { rotation_repairs?: unknown }).rotation_repairs), nowMs, 0).find(
-          (x) => flipperMatchIds.has(x.matchId) && nowMs >= x.startAt && nowMs < x.endsAt
+          (x) => flipperMatchIds.has(x.matchId) && (x.paused || (nowMs >= x.startAt && nowMs < x.endsAt))
         );
         if (w) {
-          timer.phase = "running";
+          const leftSec = Math.round((w.endsAt - nowMs) / 100) / 10;
+          // ⏸ pausiert → Display zeigt wie beim Timer "Pause" mit Restzeit
+          timer.phase = w.paused ? "paused" : "running";
           timer.toStart = null;
-          timer.toEnd = Math.round((w.endsAt - nowMs) / 100) / 10;
+          timer.toEnd = w.paused ? null : leftSec;
+          if (w.paused) timer.left = leftSec;
           timer.total = Math.round(w.ms / 1000);
           const { data: pl } = await sb.from("players").select("name").eq("id", w.playerId).maybeSingle();
           extraPlayer = (pl as { name?: string | null } | null)?.name ?? null;
+          // 📟 Anzeige: NACHSPIELZEIT / Spieler / (Gerät: Restzeit + Balken) – geht auf M4 und S3 ohne neuen Gerätecode
+          const nm = displayText(extraPlayer ?? "") || "";
+          flipperShown = {
+            ...out,
+            mode: "highscore",
+            top: `NACHSPIELZEIT${nm ? `  ${nm}` : ""}`,
+            bottom: nm || "NACHSPIELZEIT",
+            topColor: 0xff3399,
+            bottomColor: 0x0088ff,
+            topStatic: false,
+            lines: ["NACHSPIELZEIT", nm],
+            lineColors: [0xff3399, 0x0088ff],
+            timerLine: true,
+            cycle: undefined,
+          };
         }
       }
     }
@@ -726,7 +745,7 @@ async function displayGet(req: Request) {
     return NextResponse.json(
       {
         ok: true,
-        ...out,
+        ...flipperShown,
         poll: POLL_SEC,
         tournament: t ? String(t.code) : finalCode,
         timer,

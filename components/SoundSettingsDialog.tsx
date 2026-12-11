@@ -6,12 +6,14 @@
 import { useEffect, useRef, useState } from "react";
 import {
   DEFAULT_SOUND_SETTINGS,
+  REPAIR_ALARM_REPEAT_OPTIONS,
   TIMER_MINUTE_OPTIONS,
   normalizeSoundSettings,
   type SoundSettings,
 } from "@/lib/soundSettings";
 import { pickSpeechVoice, rotationSpeech, SPEECH_LOCALE, type SpeechLang } from "@/lib/speechTexts";
 import { ROTATION_TRACKS } from "@/lib/rotationMusic";
+import { playRepairAlarm } from "@/lib/repairAlarm";
 
 const pct = (v: number) => `${Math.round(v * 100)} %`;
 
@@ -280,6 +282,8 @@ export default function SoundSettingsDialog({
   const set = (patch: Partial<SoundSettings>) => setDraft((d) => normalizeSoundSettings({ ...d, ...patch }));
   const setAnn = (k: keyof SoundSettings["announce"], v: boolean) =>
     setDraft((d) => normalizeSoundSettings({ ...d, announce: { ...d.announce, [k]: v } }));
+  const setAlarm = (patch: Partial<SoundSettings["repairAlarm"]>) =>
+    setDraft((d) => normalizeSoundSettings({ ...d, repairAlarm: { ...d.repairAlarm, ...patch } }));
 
   async function save() {
     setBusy(true);
@@ -451,6 +455,38 @@ export default function SoundSettingsDialog({
               <Toggle label="Countdown (10 s)" checked={draft.announce.countdown} disabled={ro} onChange={(v) => setAnn("countdown", v)} />
               <Toggle label="„Zeit ist um“" checked={draft.announce.timesUp} disabled={ro} onChange={(v) => setAnn("timesUp", v)} />
             </div>
+          </section>
+
+          <section className="space-y-2.5">
+            <div className="text-xs font-bold uppercase tracking-wide text-neutral-500">🔧 Reparatur-Alarm</div>
+            <Toggle
+              label="Ton bei neuer Flipper-Meldung"
+              checked={draft.repairAlarm.on}
+              disabled={ro}
+              onChange={(v) => setAlarm({ on: v })}
+            />
+            <Slider
+              label="Lautstärke"
+              value={draft.repairAlarm.vol}
+              disabled={ro || !draft.repairAlarm.on}
+              onChange={(v) => setAlarm({ vol: v })}
+              onPreview={() => playRepairAlarm(draft.repairAlarm.vol)}
+            />
+            <label className="flex items-center justify-between gap-2 text-sm">
+              <span className="font-medium text-neutral-700">Wiederholen, solange die Meldung offen ist</span>
+              <select
+                value={draft.repairAlarm.repeatSec}
+                disabled={ro || !draft.repairAlarm.on}
+                onChange={(e) => setAlarm({ repeatSec: Number(e.target.value) })}
+                className="h-8 rounded-lg border bg-white px-2 text-sm"
+              >
+                {REPAIR_ALARM_REPEAT_OPTIONS.map((s) => (
+                  <option key={s} value={s}>
+                    {s === 0 ? "nein" : `alle ${s} s`}
+                  </option>
+                ))}
+              </select>
+            </label>
           </section>
           </div>
           </div>

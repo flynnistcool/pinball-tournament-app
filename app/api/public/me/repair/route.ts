@@ -2,20 +2,30 @@
 // POST { code, t, action: "report" | "stop" | "confirm" | "reject", id? }  (öffentlich, nur mit gültigem QR-Token)
 // report:  Reparatur am Flipper, an dem der Spieler GERADE dran ist (wartet auf ✅ vom Admin;
 //          beim 👑 Admin-Spieler gleich bestätigt = "Ich repariere")
-// stop:    eigene laufende Reparatur beenden (oder – 👑 Admin – die Meldung id)
+// stop:    eigene laufende Reparatur beenden (Kleinigkeit selbst behoben) – 👑 Admin auch die Meldung id
 // confirm: 👑 nur Admin-Spieler: Meldung id bestätigen + eigene Reparatur-Uhr starten ("✅ Ich repariere")
 // reject:  👑 nur Admin-Spieler: Meldung id ablehnen
+// extra_done: eigene ⏱️ Nachspielzeit am Flipper match_id beenden (Spieler hat gespeichert)
 // → { ok: true, repairs }
 
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { readPlayerToken } from "@/lib/playerLink";
-import { activeRepairOf, applyTimerChange, setRepairStatus, startRepair, stopRepair } from "@/lib/rotationRepairs";
+import {
+  activeRepairOf,
+  applyTimerChange,
+  endMyExtra,
+  selfStopRepair,
+  setRepairStatus,
+  startRepair,
+  stopRepair,
+} from "@/lib/rotationRepairs";
 import {
   confirmWithAdminRepair,
   currentRotationMatchOf,
   loadRepairs,
   repairFeed,
+  repairFixedFeed,
   saveRepairs,
   timerOf,
 } from "@/lib/rotationRepairsServer";
@@ -35,7 +45,7 @@ export async function POST(req: Request) {
   const action = String(body.action ?? "");
   if (!code) return fail("Code fehlt", 400);
   if (!myId) return fail("Ungültiger QR-Code", 403);
-  if (!["report", "stop", "confirm", "reject"].includes(action)) return fail("Unbekannte Aktion", 400);
+  if (!["report", "stop", "confirm", "reject", "extra_done"].includes(action)) return fail("Unbekannte Aktion", 400);
   const id = String(body.id ?? "");
 
   const sb = supabaseAdmin();
@@ -70,16 +80,31 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, repairs: next, note, server_now: now });
   }
 
+  if (action === "extra_done") {
+    // ✅ nur die EIGENE Nachspielzeit (an diesem Flipper)
+    const matchId = String(body.match_id ?? "");
+    if (!matchId) return fail("match_id fehlt", 400);
+    const next = endMyExtra(loaded.repairs, String(myId), matchId, now);
+    const sv = await saveRepairs(sb, String(t.id), next);
+    if (!sv.ok) return fail(sv.error, 500);
+    return NextResponse.json({ ok: true, repairs: next, server_now: now });
+  }
+
   if (action === "stop") {
-    // "▶ Flipper läuft wieder" darf nur der 👑 Admin-Spieler (er weiß, wann der Flipper wirklich wieder läuft;
-    // verknüpfte Uhren stoppen mit) – Spieler sehen nur ihre laufende Uhr
-    if (!iAmAdmin) return fail("Die Reparatur beendet der Admin, sobald der Flipper wieder läuft", 403);
+    // "▶ Flipper läuft wieder": der Spieler selbst (nur die EIGENE Reparatur – früher beenden schadet nur ihm)
+    // oder der 👑 Admin-Spieler (auch fremde Meldung id); verknüpfte Uhren (Admin repariert mit) stoppen mit
     const it = iAmAdmin && id ? loaded.repairs.items.find((x) => x.id === id && x.active) : activeRepairOf(loaded.repairs, myId);
     if (!it) return fail("Keine laufende Reparatur", 400);
     // ⏱️ Nachspielzeit: Timer läuft → nahtlos ab Timer-Ende, Timer aus → sofort
-    const next = stopRepair(loaded.repairs, it.id, now, await timerOf(sb, String(t.id)));
+    // eigene Meldung selbst behoben → gilt als bestätigt (Admin-Meldung verschwindet, Nachspielzeit steht gleich fest)
+    const timerNow = await timerOf(sb, String(t.id));
+    const next =
+      it.playerId === String(myId) && !iAmAdmin
+        ? selfStopRepair(loaded.repairs, it.id, now, timerNow)
+        : stopRepair(loaded.repairs, it.id, now, timerNow);
     const sv = await saveRepairs(sb, String(t.id), next);
     if (!sv.ok) return fail(sv.error, 500);
+    await repairFixedFeed(sb, String(t.id), next, it.id, now); // 📣 Ticker
     return NextResponse.json({ ok: true, repairs: next, server_now: now });
   }
 

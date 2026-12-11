@@ -45,6 +45,10 @@ export type RepairItem = {
   extraMs: number | null;
   /** ⏱️ beendet während der Pause → beginnt beim Ende des Timers, sobald er wieder läuft */
   extraWait: boolean;
+  /** ⏱️ Spieler hat gespeichert = mit der Nachspielzeit fertig (Handy zeigt sie nicht mehr) */
+  extraDoneAt?: number | null;
+  /** ▶ Spieler hat den Flipper selbst wieder zum Laufen gebracht (Meldung gilt damit als bestätigt) */
+  selfFixed?: boolean;
 };
 
 export type ExtraSlot = { playerId: string; matchId: string; machineName: string | null; ms: number };
@@ -59,12 +63,18 @@ export type ExtraWindow = {
   ms: number;
   /** Kennung für Ansagen (ändert sich, wenn Zeit dazukommt) */
   key: string;
+  /** ⏸ gerade pausiert (Zeit steht) */
+  paused: boolean;
+  /** ✅ Spieler hat gespeichert / beendet */
+  done: boolean;
 };
 
 export type RotationRepairs = {
   /** 👑 Spieler, der der Admin ist (repariert selbst → bekommt auch Zeit) */
   adminPlayerId: string | null;
   items: RepairItem[];
+  /** ⏸ alle laufenden Nachspielzeiten pausiert seit (Server-Zeit), sonst null */
+  extraPausedAt: number | null;
 };
 
 /** Timer-Stand wie in tournaments.rotation_timer */
@@ -74,7 +84,7 @@ export type TimerLike = { state?: string | null; endAt?: number | null } | null 
 export const EXTRA_GRACE_MS = 3 * 60 * 1000;
 
 export function emptyRepairs(): RotationRepairs {
-  return { adminPlayerId: null, items: [] };
+  return { adminPlayerId: null, items: [], extraPausedAt: null };
 }
 
 const num = (v: unknown, d = 0): number => (typeof v === "number" && Number.isFinite(v) ? v : d);
@@ -82,7 +92,7 @@ const numOrNull = (v: unknown): number | null => (typeof v === "number" && Numbe
 
 /** Gespeicherten Wert (jsonb) robust einlesen */
 export function normalizeRepairs(raw: unknown): RotationRepairs {
-  const r = (raw && typeof raw === "object" ? raw : {}) as { items?: unknown; adminPlayerId?: unknown };
+  const r = (raw && typeof raw === "object" ? raw : {}) as { items?: unknown; adminPlayerId?: unknown; extraPausedAt?: unknown };
   const items: RepairItem[] = Array.isArray(r.items)
     ? (r.items as Record<string, unknown>[])
         .filter((x) => x && typeof x === "object" && x.id && x.playerId && x.matchId)
@@ -104,9 +114,11 @@ export function normalizeRepairs(raw: unknown): RotationRepairs {
           extraAt: numOrNull(x.extraAt),
           extraMs: numOrNull(x.extraMs),
           extraWait: x.extraWait === true,
+          extraDoneAt: numOrNull(x.extraDoneAt),
+          selfFixed: x.selfFixed === true,
         }))
     : [];
-  return { adminPlayerId: r.adminPlayerId ? String(r.adminPlayerId) : null, items };
+  return { adminPlayerId: r.adminPlayerId ? String(r.adminPlayerId) : null, items, extraPausedAt: numOrNull(r.extraPausedAt) };
 }
 
 /** Läuft der gemeinsame Timer gerade (und ist noch nicht abgelaufen)? */
@@ -161,11 +173,23 @@ function staleAt(it: RepairItem, now: number): boolean {
  *              abgebrochen (Reset mitten im Durchgang): Reparatur endet
  * - prestart → neuer Durchgang beginnt: Reparaturen aus dem alten Durchgang enden
  */
-export function applyTimerChange(r: RotationRepairs, state: string, endAt: number | null, now: number): RotationRepairs {
-  if (!r.items.some((it) => it.active || it.extraWait)) return r;
+export function applyTimerChange(r: RotationRepairs, stateIn: string, endAt: number | null, now: number): RotationRepairs {
+  // "running" mit abgelaufenem Ende (Abmeldung noch nicht angekommen) = Timer ist aus
+  const state = stateIn === "running" && (endAt == null || endAt <= now) ? "off" : stateIn;
+  // ⏳ schon beendete Reparatur, deren Nachspielzeit erst am (alten) Timer-Ende beginnt
+  const upcoming = (it: RepairItem) => !it.active && !it.extraWait && it.extraAt != null && it.extraAt > now;
+  if (!r.items.some((it) => it.active || it.extraWait || upcoming(it))) return r;
   return {
     ...r,
     items: r.items.map((it) => {
+      if (upcoming(it)) {
+        // Pause → wartet aufs neue Ende; neues/korrigiertes Ende → wandert mit
+        if (state === "paused") return { ...it, extraAt: null, extraWait: true };
+        if (state === "running" && endAt != null && endAt > now) return { ...it, extraAt: endAt };
+        // Timer vorzeitig aus / neuer Durchgang → wie bei "wartet": sofort
+        if (state === "off" || state === "prestart") return { ...it, extraAt: now };
+        return it;
+      }
       if (it.extraWait) {
         if (state === "running" && endAt != null && endAt > now) return { ...it, extraWait: false, extraAt: endAt };
         if (state === "off" || state === "prestart") return { ...it, extraWait: false, extraAt: now };
@@ -275,6 +299,20 @@ export function stopRepair(r: RotationRepairs, id: string, now: number, timer: T
   };
 }
 
+/**
+ * ▶ Spieler beendet seine EIGENE Reparatur selbst (Kleinigkeit behoben): wie stopRepair, und eine noch offene
+ * Meldung gilt damit als bestätigt (Admin muss nichts mehr tun) → Nachspielzeit steht gleich fest.
+ */
+export function selfStopRepair(r: RotationRepairs, id: string, now: number, timer: TimerLike = null): RotationRepairs {
+  const stopped = stopRepair(r, id, now, timer);
+  return {
+    ...stopped,
+    items: stopped.items.map((it) =>
+      it.id === id ? { ...it, selfFixed: true, status: it.status === "pending" ? "confirmed" : it.status } : it
+    ),
+  };
+}
+
 /** ⏱️ Nachspielzeit von Hand starten (Reparatur aus altem Durchgang, die nie "läuft wieder" bekam) */
 export function startExtraNow(r: RotationRepairs, id: string, now: number): { ok: true; repairs: RotationRepairs } | { ok: false; error: string } {
   const it = r.items.find((x) => x.id === id);
@@ -286,6 +324,46 @@ export function startExtraNow(r: RotationRepairs, id: string, now: number): { ok
   return {
     ok: true,
     repairs: { ...r, items: r.items.map((x) => (x.id === id ? { ...x, extraAt: now, extraMs: ms, extraWait: false } : x)) },
+  };
+}
+
+/** ⏱️ mehrere Reparaturen (gleicher Spieler + Flipper) gemeinsam starten → eine zusammengezählte Nachspielzeit */
+export function startExtraGroup(r: RotationRepairs, ids: string[], now: number): { ok: true; repairs: RotationRepairs } | { ok: false; error: string } {
+  let cur = r;
+  let started = 0;
+  for (const id of ids) {
+    const x = startExtraNow(cur, id, now);
+    if (x.ok) {
+      cur = x.repairs;
+      started++;
+    }
+  }
+  return started ? { ok: true, repairs: cur } : { ok: false, error: "Nichts zu starten" };
+}
+
+/** ✏️ Korrektur auf eine Gruppe (gleicher Spieler + Flipper): Plus aufs neueste, Minus der Reihe nach (nie unter 0) */
+export function adjustGroup(r: RotationRepairs, ids: string[], deltaMs: number, now: number): RotationRepairs {
+  const its = ids.map((id) => r.items.find((x) => x.id === id)).filter((x): x is RepairItem => !!x);
+  if (!its.length) return r;
+  if (deltaMs >= 0) return adjustRepair(r, its[0].id, deltaMs, now);
+  let left = -deltaMs;
+  let cur = r;
+  for (const it of its) {
+    if (left <= 0) break;
+    const have = it.extraMs != null && !it.active ? it.extraMs : repairCreditMs(it, now);
+    const take = Math.min(have, left);
+    if (take > 0) cur = adjustRepair(cur, it.id, -take, now);
+    left -= take;
+  }
+  return cur;
+}
+
+/** 🗑 wartende Nachspielzeit verwerfen (z. B. Spieler ist längst weiter, Gutschrift nicht mehr nötig) */
+export function discardExtra(r: RotationRepairs, ids: string[], now: number): RotationRepairs {
+  const set = new Set(ids);
+  return {
+    ...r,
+    items: r.items.map((it) => (set.has(it.id) && !it.active ? { ...it, extraAt: now, extraMs: 0, extraWait: false } : it)),
   };
 }
 
@@ -305,6 +383,9 @@ export function setRepairStatus(r: RotationRepairs, id: string, status: RepairSt
     items: r.items.map((it) => {
       if (it.id !== id) return it;
       const next = { ...it, status };
+      // ✅ erst nach dem Beenden bestätigt (Spieler hat selbst "läuft wieder" gedrückt):
+      //    Nachspielzeit kann nicht vor der Bestätigung begonnen haben → beginnt jetzt
+      if (status === "confirmed" && !it.active && it.extraAt != null && it.extraAt < now) return { ...next, extraAt: now };
       return status === "rejected" && it.active
         ? { ...freeze(next, now), active: false, endedAt: now, extraAt: null, extraMs: null, extraWait: false }
         : next;
@@ -338,6 +419,7 @@ export function creditTotals(r: RotationRepairs, now: number): ExtraSlot[] {
  */
 export function extraWindows(r: RotationRepairs, now: number, graceMs = EXTRA_GRACE_MS): ExtraWindow[] {
   const map = new Map<string, ExtraWindow>();
+  const pAt = r.extraPausedAt;
   for (const it of r.items) {
     if (it.status !== "confirmed" || it.extraAt == null || !it.extraMs || it.extraMs < 1000) continue;
     const k = `${it.playerId}:${it.matchId}:${it.extraAt}`;
@@ -349,11 +431,25 @@ export function extraWindows(r: RotationRepairs, now: number, graceMs = EXTRA_GR
       endsAt: it.extraAt,
       ms: 0,
       key: "",
+      paused: false,
+      done: true,
     };
     cur.ms += it.extraMs;
+    if (it.extraDoneAt == null) cur.done = false;
     cur.endsAt = cur.startAt + cur.ms;
     cur.key = `${k}:${cur.ms}`;
     map.set(k, cur);
+  }
+  // ⏸ Pause: lief die Nachspielzeit beim Pausieren, steht ihre Zeit (Fenster wandert mit der Uhr mit)
+  if (pAt != null) {
+    for (const w of Array.from(map.values())) {
+      if (w.startAt <= pAt && w.endsAt > pAt) {
+        const d = Math.max(0, now - pAt);
+        w.startAt += d;
+        w.endsAt += d;
+        w.paused = true;
+      }
+    }
   }
   return Array.from(map.values())
     .filter((w) => now <= w.endsAt + graceMs)
@@ -366,8 +462,8 @@ export function extraSlotFor(
   playerId: string,
   now: number,
   graceMs = EXTRA_GRACE_MS
-): { slot: ExtraSlot; startAt: number; endsAt: number; leftMs: number; started: boolean } | null {
-  const w = extraWindows(r, now, graceMs).find((x) => x.playerId === String(playerId));
+): { slot: ExtraSlot; startAt: number; endsAt: number; leftMs: number; started: boolean; paused: boolean } | null {
+  const w = extraWindows(r, now, graceMs).find((x) => x.playerId === String(playerId) && !x.done);
   if (!w) return null;
   return {
     slot: { playerId: w.playerId, matchId: w.matchId, machineName: w.machineName, ms: w.ms },
@@ -375,6 +471,77 @@ export function extraSlotFor(
     endsAt: w.endsAt,
     leftMs: Math.max(0, Math.min(w.ms, w.endsAt - now)),
     started: now >= w.startAt,
+    paused: w.paused,
+  };
+}
+
+/** läuft gerade irgendeine Nachspielzeit (oder ist pausiert)? */
+export function extraActive(r: RotationRepairs, now: number): boolean {
+  return extraWindows(r, now, 0).some((w) => w.paused || (now >= w.startAt && now < w.endsAt));
+}
+
+/** ⏸ alle laufenden Nachspielzeiten anhalten */
+export function pauseExtra(r: RotationRepairs, now: number): { ok: true; repairs: RotationRepairs } | { ok: false; error: string } {
+  if (r.extraPausedAt != null) return { ok: false, error: "Die Nachspielzeit ist schon pausiert" };
+  if (!extraWindows(r, now, 0).some((w) => now >= w.startAt && now < w.endsAt)) return { ok: false, error: "Gerade läuft keine Nachspielzeit" };
+  return { ok: true, repairs: { ...r, extraPausedAt: now } };
+}
+
+/** ▶ weiter: Nachspielzeiten, die beim Pausieren liefen, verschieben sich um die Pausenlänge */
+export function resumeExtra(r: RotationRepairs, now: number): RotationRepairs {
+  const pAt = r.extraPausedAt;
+  if (pAt == null) return r;
+  const d = Math.max(0, now - pAt);
+  // Fenster (je Spieler + Flipper + Beginn), die beim Pausieren liefen
+  const running = new Set(
+    extraWindows({ ...r, extraPausedAt: null }, pAt, 0)
+      .filter((w) => w.startAt <= pAt && w.endsAt > pAt)
+      .map((w) => `${w.playerId}:${w.matchId}:${w.startAt}`)
+  );
+  return {
+    ...r,
+    extraPausedAt: null,
+    items: r.items.map((it) =>
+      it.extraAt != null && running.has(`${it.playerId}:${it.matchId}:${it.extraAt}`) ? { ...it, extraAt: it.extraAt + d } : it
+    ),
+  };
+}
+
+/**
+ * ⏹ Alle Scores des Durchgangs sind eingetragen → jede laufende oder noch bevorstehende Nachspielzeit endet jetzt
+ * (Länge wird auf die schon gespielte Zeit gekürzt, bevorstehende/wartende entfallen).
+ */
+export function endExtraEarly(r: RotationRepairs, now: number): RotationRepairs {
+  const base = resumeExtra(r, now);
+  return {
+    ...base,
+    items: base.items.map((it) => {
+      if (it.extraWait) return { ...it, extraWait: false, extraMs: 0 };
+      if (it.extraAt == null || !it.extraMs) return it;
+      if (it.extraAt + it.extraMs <= now) return it; // schon vorbei
+      return { ...it, extraMs: Math.max(0, now - it.extraAt) };
+    }),
+  };
+}
+
+/**
+ * ✅ Spieler speichert in der Nachspielzeit = fertig an diesem Flipper: seine Nachspielzeit dort endet jetzt
+ * (bevorstehende/wartende entfallen, laufende wird auf die gespielte Zeit gekürzt) und gilt als erledigt.
+ */
+export function endMyExtra(r: RotationRepairs, playerId: string, matchId: string, now: number): RotationRepairs {
+  const pAt = r.extraPausedAt;
+  return {
+    ...r,
+    items: r.items.map((it) => {
+      if (it.playerId !== String(playerId) || it.matchId !== String(matchId) || it.active) return it;
+      if (it.extraWait) return { ...it, extraWait: false, extraMs: 0, extraDoneAt: now };
+      if (it.extraAt == null || !it.extraMs || it.extraDoneAt != null) return it;
+      const end = it.extraAt + it.extraMs;
+      // pausiert, während sie lief → gespielt bis zur Pause
+      const cut = pAt != null && it.extraAt <= pAt && end > pAt ? pAt : now;
+      if (end <= cut) return { ...it, extraDoneAt: now }; // schon vorbei
+      return { ...it, extraMs: Math.max(0, cut - it.extraAt), extraDoneAt: now };
+    }),
   };
 }
 

@@ -57,6 +57,7 @@ export default function ExtraTimeAnnouncer({
     if (Number.isFinite(Number(serverNow))) offsetRef.current = Number(serverNow) - Date.now();
   }, [serverNow]);
   const dataRef = useRef({ raw, players, speak, getSettings });
+  const lastPauseRef = useRef<number | null>(null);
   dataRef.current = { raw, players, speak, getSettings };
 
   const hasWindows = extraWindows(normalizeRepairs(raw), Date.now() + offsetRef.current, 10_000).length > 0;
@@ -68,16 +69,36 @@ export default function ExtraTimeAnnouncer({
       const { announce, lang } = gs();
       const now = Date.now() + offsetRef.current;
       const nameOf = (id: string) => ps.find((p) => String(p.id) === String(id))?.name ?? "?";
-      const ws: ExtraWindow[] = extraWindows(normalizeRepairs(r), now, 10_000);
+      const rep = normalizeRepairs(r);
+      const ws: ExtraWindow[] = extraWindows(rep, now, 10_000);
       const once = (k: string) => {
         if (said.has(k)) return false;
         said.add(k);
         return true;
       };
 
+      // ⏸ Pause / ▶ weiter (für alle)
+      const pAt = rep.extraPausedAt;
+      if (pAt != null) {
+        if (once(`pause|${pAt}`) && lastPauseRef.current !== pAt) {
+          lastPauseRef.current = pAt;
+          say(lang === "de" ? "Nachspielzeit angehalten." : "Extra time paused.");
+        }
+        lastPauseRef.current = pAt;
+        return;
+      }
+      if (lastPauseRef.current != null) {
+        const was = lastPauseRef.current;
+        lastPauseRef.current = null;
+        if (once(`resume|${was}`)) {
+          say(lang === "de" ? "Nachspielzeit läuft weiter." : "Extra time continues.");
+          return;
+        }
+      }
+
       // ▶ Start (gleichzeitig beginnende zusammen ansagen)
       // 2,5 s später, damit "Time's up" des Timers (nahtloser Übergang) nicht abgeschnitten wird
-      const starting = ws.filter((w) => now >= w.startAt + 2500 && now < w.startAt + 8000 && once(`${w.key}|start`));
+      const starting = ws.filter((w) => !w.done && now >= w.startAt + 2500 && now < w.startAt + 8000 && once(`${w.key}|start`));
       if (starting.length && announce.getReady !== false) {
         if (starting.length === 1) {
           const w = starting[0];
@@ -91,7 +112,7 @@ export default function ExtraTimeAnnouncer({
       }
 
       for (const w of ws) {
-        if (now < w.startAt) continue;
+        if (now < w.startAt || w.done) continue; // ✅ Spieler hat selbst beendet → keine Ansagen mehr
         const left = w.endsAt - now;
         const name = nameOf(w.playerId);
         // ⏰ Ende

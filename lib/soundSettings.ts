@@ -24,6 +24,14 @@ export type SoundSettings = {
     countdown: boolean;
     timesUp: boolean;
   };
+  /** 🔧 Reparatur-Alarm beim Admin (neue Flipper-Meldung) */
+  repairAlarm: {
+    on: boolean;
+    /** Lautstärke (0–1) */
+    vol: number;
+    /** wiederholen alle … Sekunden, solange die Meldung offen ist (0 = nicht wiederholen) */
+    repeatSec: number;
+  };
 };
 
 export const SOUND_SETTINGS_KEY = "sound_settings";
@@ -37,7 +45,11 @@ export const DEFAULT_SOUND_SETTINGS: SoundSettings = {
   defaultMinutes: 10,
   prestartSec: 15,
   announce: { getReady: true, halftime: true, oneMinute: true, countdown: true, timesUp: true },
+  repairAlarm: { on: true, vol: 0.8, repeatSec: 30 },
 };
+
+/** wählbare Wiederholung des Reparatur-Alarms (Sekunden, 0 = aus) */
+export const REPAIR_ALARM_REPEAT_OPTIONS = [0, 15, 30, 60] as const;
 
 /** wählbare Timer-Dauern (Minuten) */
 export const TIMER_MINUTE_OPTIONS = [3, 5, 8, 10, 15, 20] as const;
@@ -54,6 +66,8 @@ const bool = (v: unknown, def: boolean) => (typeof v === "boolean" ? v : def);
 export function normalizeSoundSettings(raw: unknown): SoundSettings {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, any>;
   const a = (r.announce && typeof r.announce === "object" ? r.announce : {}) as Record<string, unknown>;
+  const ra = (r.repairAlarm && typeof r.repairAlarm === "object" ? r.repairAlarm : {}) as Record<string, unknown>;
+  const rep = Number(ra.repeatSec);
   const d = DEFAULT_SOUND_SETTINGS;
   const minutes = Number(r.defaultMinutes);
   return {
@@ -70,6 +84,11 @@ export function normalizeSoundSettings(raw: unknown): SoundSettings {
       oneMinute: bool(a.oneMinute, d.announce.oneMinute),
       countdown: bool(a.countdown, d.announce.countdown),
       timesUp: bool(a.timesUp, d.announce.timesUp),
+    },
+    repairAlarm: {
+      on: bool(ra.on, d.repairAlarm.on),
+      vol: num(ra.vol, d.repairAlarm.vol, 0, 1),
+      repeatSec: (REPAIR_ALARM_REPEAT_OPTIONS as readonly number[]).includes(rep) ? rep : d.repairAlarm.repeatSec,
     },
   };
 }

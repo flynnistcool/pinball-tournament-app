@@ -3,6 +3,7 @@
 
 import { useEffect, useMemo, useState, useRef, useCallback, Fragment } from "react";
 import { createPortal } from "react-dom";
+import { useChoiceDialog } from "@/components/ChoiceDialog";
 import {
   DndContext,
   PointerSensor,
@@ -33,6 +34,7 @@ import RefreshCountdown, { type RecheckInfo } from "@/components/RefreshCountdow
 import SideFloatingWindow from "@/components/FloatingWindow"; // 📋 rechte Spalte als schwebendes Fenster
 import BodyPortal from "@/components/BodyPortal";
 import ExtraTimeAnnouncer from "@/components/ExtraTimeAnnouncer"; // 🔊 Nachspielzeit-Ansagen
+import { extraWindows as rotExtraWindows, normalizeRepairs as rotNormalizeRepairs } from "@/lib/rotationRepairs"; // ⏹ vorzeitiges Ende
 import RivalryBadge, { RivalryBar, rtpRefreshKey, useRivalry, useRivalryData, useRivalryDataShared } from "@/components/RivalryBadge";
 import { RivalryEventToasts, useRivalryEvents } from "@/components/RivalryEvents";
 import LiveTicker, { postFeedItems } from "@/components/LiveTicker";
@@ -994,6 +996,7 @@ function PlayersList({
   const [playedIds, setPlayedIds] = useState<string[]>([]); // schon gespielt → "pausieren" statt "kommt später"
   const [missingIds, setMissingIds] = useState<string[]>([]); // 🕐 später hinzugefügt, noch ohne Flipper → Nachzügler
   const [presenceBusy, setPresenceBusy] = useState<string | null>(null);
+  const [askChoice, choiceDialog] = useChoiceDialog(); // Nachzügler: "ist da / kommt später / abbrechen"
   useEffect(() => {
     if (!rotationPresence || !code) {
       setAwayIds([]);
@@ -1063,9 +1066,17 @@ function PlayersList({
         const v = nm.preview ?? {};
         const names: string[] = v.machineNames ?? [];
         const flipperText = names.length > 1 ? `${names.length} neue Flipper (${names.join(", ")})` : `neuer Flipper „${names[0] ?? "?"}“`;
-        const here = window.confirm(
-          `➕ ${name}: ${flipperText} ${names.length > 1 ? "kommen" : "kommt"} dazu – niemand muss pausieren.\n\nIst ${name} schon da?\n\nOK = ✅ ja, spielt sofort mit\nAbbrechen = 🕐 kommt später (Flipper werden übersprungen, bis er da ist)`
-        );
+        const choice = await askChoice({
+          title: `➕ ${name} einplanen`,
+          text: `${flipperText} ${names.length > 1 ? "kommen" : "kommt"} dazu – niemand muss pausieren.\n\nIst ${name} schon da?\n(Danach kommt noch eine Vorschau – erst dort wird gespeichert.)`,
+          choices: [
+            { value: "here", label: "✅ Ist da", hint: "spielt sofort mit", tone: "primary" },
+            { value: "later", label: "🕐 Kommt später", hint: "seine Flipper werden übersprungen, bis er da ist", tone: "secondary" },
+            { value: "cancel", label: "✖ Abbrechen", hint: "nichts ändern", tone: "cancel" },
+          ],
+        });
+        if (choice !== "here" && choice !== "later") return;
+        const here = choice === "here";
         const lines = [
           `➕ ${flipperText} für ${name}?`,
           "",
@@ -1120,6 +1131,7 @@ function PlayersList({
 
   return (
     <Card>
+      {choiceDialog}
       <CardHeader>
         <div className="flex items-center justify-between">
           <div>Spieler</div>
@@ -1279,7 +1291,8 @@ const kBadgeClass =
                             : "Kommt später – seine Flipper werden übersprungen, bis er da ist (ohne Elo/Statistik)"
                         }
                       >
-                        {playedIds.includes(String(p.id)) ? "⏸️" : "🕐"}
+                        {/* Aktion mit Text (nur Symbol sah aus wie ein Zustand "pausiert") */}
+                        ⏸️ pausieren
                       </button>
                     )
                   ) : null}
@@ -9682,7 +9695,10 @@ disabled={
                     className={
                       // 🧩 Aufteilung: oben Name + Badges (volle Breite), darunter 2/3 Infos · 1/3 Platz/Punkte/Form
                       "grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] items-start gap-x-3 gap-y-1 rounded-xl border px-3 py-2 sm:px-3 sm:py-2 " +
-                      (isWinner
+                      // 🕐 nicht angetreten: grau + gestrichelt = "erledigt, aber nicht gespielt"
+                      (isAbsentSlot && !hasSavedScore
+                        ? "bg-neutral-100 border-dashed border-neutral-300 opacity-70"
+                        : isWinner
                         ? "bg-amber-200 border-amber-300"
                         : hasSavedScore
                         ? "bg-emerald-50 border-emerald-200"
@@ -9724,6 +9740,14 @@ disabled={
     ) : null}
     {ifpaBadgeOnMatch && !playersById?.[mp.player_id]?.isBot ? <IfpaBadge data={playersById?.[mp.player_id]?.ifpaData} /> : null}
     {pos ? <Pill><span className="text-[11px]">#{pos}</span></Pill> : <Pill>—</Pill>}
+    {isAbsentSlot && !hasSavedScore ? (
+      <span
+        className="inline-flex shrink-0 items-center rounded-full border border-neutral-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-neutral-600"
+        title="Nicht angetreten: keine Platzierung, 0 Punkte, keine Elo/Statistik – der Platz gilt als erledigt"
+      >
+        🕐 nicht angetreten
+      </span>
+    ) : null}
     {isWinner ? <Pill><span className="text-[11px]">🏆 Sieger</span> </Pill>: null}
     <StreakFire n={winStreaks[String(mp.player_id)]} mode={winStreakMode} />
     {/* 🛡️ Titelverteidiger (gleiche Besetzung am gleichen Flipper zuletzt gewonnen) – nur solange das Match läuft */}
@@ -14639,6 +14663,64 @@ useEffect(() => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAdmin, isRotationFormat, code, rotTimer?.endAt, rotTimer?.remainingMs, rotPrestartEndAt]);
 
+  // 🧹 Server meint noch "Timer läuft", obwohl er längst abgelaufen ist ("aus" ging verloren, z. B. Seite neu geladen)
+  //    → abmelden, sonst zeigen die Handys weiter "⏰ Zeit abgelaufen – bitte Score eintragen"
+  const rotSrvTimer = (data as any)?.tournament?.rotation_timer ?? null;
+  const rotSrvNow = Number((data as any)?.tournament?.rotation_repairs_server_now);
+  const rotSrvStale =
+    rotSrvTimer?.state === "running" &&
+    typeof rotSrvTimer?.endAt === "number" &&
+    Number.isFinite(rotSrvNow) &&
+    rotSrvTimer.endAt + 5000 < rotSrvNow;
+  // ♻️ Admin-Seite neu geladen / abgestürzt: laufenden bzw. pausierten Timer vom Server übernehmen
+  //    (Handys, Displays und Nachspielzeit zählen ja weiter) – einmal je Turnier, nur wenn hier gerade nichts läuft
+  const rotRestoredRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isAdmin || !isRotationFormat || !code || !data?.tournament) return;
+    if (String(data.tournament.code ?? "").toUpperCase() !== String(code).toUpperCase()) return;
+    if (rotRestoredRef.current === code) return;
+    if (!("rotation_timer" in data.tournament)) return; // Timer-Stand noch nicht mitgeladen
+    rotRestoredRef.current = code;
+    if (rotTimer?.endAt != null || rotTimer?.remainingMs != null || rotPrestartEndAt != null) return;
+    const st = rotSrvTimer?.state;
+    const dur = Math.max(60, Number(rotSrvTimer?.durationSec) || rotTimer?.durationSec || 600);
+    const off = Number.isFinite(rotSrvNow) ? rotSrvNow - Date.now() : 0; // Server- minus iPad-Uhr
+    let left: number | null = null;
+    let next: { endAt: number | null; remainingMs: number | null; durationSec: number } | null = null;
+    if (st === "running" && typeof rotSrvTimer?.endAt === "number" && rotSrvTimer.endAt - (Date.now() + off) > 1500) {
+      left = rotSrvTimer.endAt - (Date.now() + off);
+      next = { endAt: Date.now() + left, remainingMs: null, durationSec: dur };
+    } else if (st === "paused" && Number(rotSrvTimer?.remainingMs) > 1000) {
+      left = Number(rotSrvTimer.remainingMs);
+      next = { endAt: null, remainingMs: left, durationSec: dur };
+    }
+    if (!next || left == null) return;
+    // schon vorbeigegangene Ansagen nicht nachholen
+    rotHalfAnnouncedRef.current = left <= (dur * 1000) / 2;
+    rotOneMinuteAnnouncedRef.current = left <= 60_000;
+    rotFinalCountdownRef.current = null;
+    rotFinishedAnnouncedRef.current = false;
+    rotEndSoundPlayedRef.current = false;
+    setRotTimer(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin, isRotationFormat, code, !!data?.tournament, data?.tournament?.code, "rotation_timer" in (data?.tournament ?? {})]);
+
+  const rotStaleSentRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!isAdmin || !isRotationFormat || !code || !rotSrvStale) return;
+    if (typeof rotTimer?.endAt === "number" && rotTimer.endAt > Date.now()) return; // hier läuft gerade ein Timer
+    if (rotStaleSentRef.current === rotSrvTimer.endAt) return; // nur einmal je altem Timer
+    rotStaleSentRef.current = rotSrvTimer.endAt;
+    fetch("/api/tournaments/rotation-timer", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, state: "off", remainingMs: 0, durationSec: 0 }),
+    }).catch(() => {
+      /* egal – der nächste Timer-Start überschreibt den Stand */
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin, isRotationFormat, code, rotSrvStale, rotSrvTimer?.endAt]);
+
   useEffect(() => {
   if (!isRotationFormat) {
     rotMusicStop();
@@ -14777,6 +14859,60 @@ useEffect(() => {
   _rotTimerTick,
   rotTimer?.durationSec,
 ]);
+
+// ⏹ Alle Scores des laufenden Durchgangs eingetragen → Timer bzw. ⏱️ Nachspielzeit vorzeitig beenden (nur Admin-Gerät)
+//    Erkennung: der Durchgang (blaue Felder) springt weiter / ist fertig, während Timer oder Nachspielzeit laufen.
+const rotEarlyProgressKey = (() => {
+  if (!isRotationFormat) return "";
+  const p = rotationProgress(
+    (data?.matches ?? []).map((x: any) => String(x.id)),
+    (data?.match_players ?? []) as any[],
+    undefined,
+    rotationBlocksFrom(data?.rounds ?? [], data?.matches ?? [])
+  );
+  return `${p.current}|${p.done ? 1 : 0}`;
+})();
+const rotEarlyRef = useRef<string | null>(null);
+useEffect(() => {
+  if (!isAdmin || !isRotationFormat || !rotEarlyProgressKey) return;
+  const rr = rotNormalizeRepairs((data as any)?.tournament?.rotation_repairs ?? null);
+  const nowMs = Date.now();
+  const extraOpen = rotExtraWindows(rr, nowMs, 0).some((w) => w.endsAt > nowMs || w.paused);
+  const live = rotRunning || extraOpen;
+  const prev = rotEarlyRef.current;
+  rotEarlyRef.current = rotEarlyProgressKey;
+  if (!live || prev == null || prev === rotEarlyProgressKey) return;
+  const de = speechLangRef.current === "de";
+  if (rotRunning) {
+    rotResetGlobal();
+    if (soundRef.current.announce.timesUp) {
+      rotSpeak(de ? "Alle Scores sind eingetragen – der Timer wurde vorzeitig beendet." : "All scores are in – the timer has been stopped early.");
+    }
+    postFeedItems(code, [
+      {
+        key: `rotEarly|${prev}`,
+        kind: "roundDone",
+        icon: "⏹",
+        title: "Durchgang vorzeitig beendet",
+        body: "Alle Scores sind eingetragen – der Timer wurde vorzeitig beendet.",
+      },
+    ]);
+  } else if (soundRef.current.announce.timesUp) {
+    rotSpeak(de ? "Alle Scores sind eingetragen – die Nachspielzeit wurde vorzeitig beendet." : "All scores are in – the extra time has been stopped early.");
+  }
+  if (extraOpen) {
+    fetch("/api/tournaments/rotation-repairs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, action: "extra_end_all" }),
+    })
+      .then(() => reloadAll())
+      .catch(() => {
+        /* nächstes Laden zeigt den Stand */
+      });
+  }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+}, [isAdmin, isRotationFormat, rotEarlyProgressKey, rotRunning]);
 
 
 
@@ -16790,6 +16926,7 @@ const tasksById = useMemo(() => {
           serverNow={(data as any)?.tournament?.rotation_repairs_server_now ?? null}
           players={((data as any)?.players ?? []).map((p: any) => ({ id: String(p.id), name: p.name ?? null, profile_id: p.profile_id ?? null }))}
           onChanged={() => void reloadAll()}
+          alarm={soundSettings.repairAlarm}
         />
       );
       return (

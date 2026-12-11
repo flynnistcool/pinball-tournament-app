@@ -7,6 +7,7 @@ import {
   activeRepairOf,
   applyTimerChange,
   emptyRepairs,
+  fmtRepairMs,
   normalizeRepairs,
   setRepairStatus,
   startRepair,
@@ -126,6 +127,54 @@ export async function repairFeed(
   }
 }
 
+/**
+ * 📣 Ticker: "✅ <Flipper> läuft wieder" + Nachspielzeit je Spieler (Reparatur id und verknüpfte Uhren,
+ * z. B. 👑 Admin repariert mit). Nach dem Beenden (stopRepair/selfStopRepair) aufrufen.
+ */
+export async function repairFixedFeed(
+  sb: SupabaseClient,
+  tournamentId: string,
+  repairs: RotationRepairs,
+  id: string,
+  now: number
+): Promise<void> {
+  try {
+    const main = repairs.items.find((x) => x.id === id);
+    if (!main) return;
+    // Hauptmeldung = die Reparatur, an deren Flipper repariert wurde (nicht die Admin-Uhr)
+    const root = main.linkedTo ? repairs.items.find((x) => x.id === main.linkedTo) ?? main : main;
+    const group = repairs.items.filter((it) => it.id === root.id || it.linkedTo === root.id);
+    const ids = Array.from(new Set(group.map((it) => it.playerId)));
+    const { data: pl } = await sb.from("players").select("id, name").in("id", ids);
+    const names = new Map(((pl ?? []) as { id: string; name: string | null }[]).map((p) => [String(p.id), String(p.name ?? "?")]));
+    const parts: string[] = [];
+    let anyLater = false;
+    for (const it of group) {
+      if (it.status !== "confirmed") continue;
+      const ms = it.extraMs ?? 0;
+      if (ms < 1000 || (it.extraAt == null && !it.extraWait)) continue;
+      if (it.extraWait || (it.extraAt != null && it.extraAt > now + 1000)) anyLater = true;
+      const where = it.machineName && it.machineName !== root.machineName ? ` (an ${it.machineName})` : "";
+      parts.push(`${names.get(it.playerId) ?? "?"} ${fmtRepairMs(ms)}${where}`);
+    }
+    const body = parts.length
+      ? `⏱️ Nachspielzeit ${anyLater ? "ab Timer-Ende" : "ab jetzt"}:\n${parts.join("\n")}`
+      : root.status === "confirmed"
+      ? "Keine Nachspielzeit nötig."
+      : "Nachspielzeit nach Bestätigung durch den Admin.";
+    await repairFeed(
+      sb,
+      tournamentId,
+      `repair-fixed:${root.id}`,
+      `✅ ${root.machineName ?? "Flipper"} läuft wieder`,
+      body,
+      ids
+    );
+  } catch {
+    /* Ticker ist nur Zusatz */
+  }
+}
+
 export async function timerOf(sb: SupabaseClient, tournamentId: string): Promise<TimerLike> {
   const { data } = await sb.from("tournaments").select("rotation_timer").eq("id", tournamentId).maybeSingle();
   return (data as { rotation_timer?: { state?: string; endAt?: number | null } | null } | null)?.rotation_timer ?? null;
@@ -163,6 +212,8 @@ export async function attachAdminRepair(
   let next = repairs;
   const admin = next.adminPlayerId;
   if (!item || !admin || admin === item.playerId) return { repairs: next, note: null };
+  // Flipper läuft schon wieder (Spieler hat selbst beendet) → keine Admin-Uhr mehr
+  if (!item.active) return { repairs: next, note: null };
   if (activeRepairOf(next, admin)) return { repairs: next, note: "Für dich läuft schon eine Reparatur-Uhr." };
   const cur = await currentRotationMatchOf(sb, tournamentId, admin);
   if (!cur) return { repairs: next, note: "Du bist gerade an keinem Flipper dran – für dich läuft keine Uhr." };

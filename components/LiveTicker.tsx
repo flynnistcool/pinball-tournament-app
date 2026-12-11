@@ -628,7 +628,26 @@ export default function LiveTicker({
                           : "block text-[11px] leading-snug text-neutral-600"
                       }
                     >
-                      {x.kind === "roundDone" ? (
+                      {x.kind === "repair" && x.body.includes("\n") ? (
+                        // 🔧 "läuft wieder": je Spieler eine Zeile (Name fett)
+                        <>
+                          {x.body.split("\n").map((line, i) => {
+                            const m = i > 0 ? line.match(/^(.+?) (\d+:\d{2})(.*)$/) : null;
+                            return (
+                              <span key={i} className="block">
+                                {m ? (
+                                  <>
+                                    <b className={tv ? "font-bold text-white" : "font-semibold text-neutral-800"}>{m[1]}</b> {m[2]}
+                                    {m[3]}
+                                  </>
+                                ) : (
+                                  line
+                                )}
+                              </span>
+                            );
+                          })}
+                        </>
+                      ) : x.kind === "roundDone" ? (
                         <RoundDoneBody body={x.body} tv={tv} />
                       ) : (x.kind === "matchShort" || x.kind === "waveShort") && shortLines(x).length ? (
                         <ShortNewsBody item={x} tv={tv} />

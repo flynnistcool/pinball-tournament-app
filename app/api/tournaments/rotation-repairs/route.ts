@@ -16,7 +16,12 @@ import {
   fmtRepairMs,
   setAdminPlayer,
   setRepairStatus,
-  startExtraNow,
+  adjustGroup,
+  discardExtra,
+  endExtraEarly,
+  pauseExtra,
+  resumeExtra,
+  startExtraGroup,
   startRepair,
   stopRepair,
 } from "@/lib/rotationRepairs";
@@ -26,6 +31,7 @@ import {
   currentRotationMatchOf,
   loadRepairs,
   repairFeed,
+  repairFixedFeed,
   saveRepairs,
   timerOf,
 } from "@/lib/rotationRepairsServer";
@@ -147,12 +153,14 @@ export async function POST(req: Request) {
     if (target.status === "rejected") return fail("Abgelehnte Meldungen zählen nicht", 400);
     const delta = Math.round(Number(body.delta_ms) || 0);
     if (!delta || Math.abs(delta) > 10 * 60_000) return fail("Ungültige Korrektur", 400);
-    repairs = adjustRepair(repairs, id, delta, now);
+    // Gruppe (gleicher Spieler + Flipper zusammengefasst) oder einzelne Reparatur
+    const gids = Array.isArray(body.ids) ? (body.ids as unknown[]).map(String).filter(Boolean) : [];
+    repairs = gids.length > 1 ? adjustGroup(repairs, gids, delta, now) : adjustRepair(repairs, id, delta, now);
   } else if (action === "stop") {
     if (!id) return fail("id fehlt", 400);
     // ⏱️ Nachspielzeit hängt vom Timer ab (läuft → ab Timer-Ende, aus → sofort)
     repairs = stopRepair(repairs, id, now, await timerOf(sb, tid));
-    await extraFeed(repairs, id);
+    await repairFixedFeed(sb, tid, repairs, id, now); // 📣 "✅ … läuft wieder" + Nachspielzeit je Spieler
   } else if (action === "confirm" || action === "reject") {
     if (!id) return fail("id fehlt", 400);
     if (!repairs.items.some((it) => it.id === id)) return fail("Meldung nicht gefunden", 404);
@@ -172,11 +180,27 @@ export async function POST(req: Request) {
     }
     repairs = setAdminPlayer(repairs, pid || null);
   } else if (action === "extra_start") {
-    if (!id) return fail("id fehlt", 400);
-    const r = startExtraNow(repairs, id, now);
+    // ⏱️ von Hand starten – eine Reparatur (id) oder mehrere zusammen (ids: gleicher Spieler / "alle starten")
+    const ids = Array.isArray(body.ids) ? (body.ids as unknown[]).map(String).filter(Boolean) : id ? [id] : [];
+    if (!ids.length) return fail("id fehlt", 400);
+    const r = startExtraGroup(repairs, ids, now);
     if (!r.ok) return fail(r.error, 400);
     repairs = r.repairs;
-    await extraFeed(repairs, id);
+    for (const x of ids) await extraFeed(repairs, x);
+  } else if (action === "extra_pause") {
+    const r = pauseExtra(repairs, now);
+    if (!r.ok) return fail(r.error, 400);
+    repairs = r.repairs;
+  } else if (action === "extra_discard") {
+    // 🗑 wartende Nachspielzeit(en) verwerfen
+    const ids = Array.isArray(body.ids) ? (body.ids as unknown[]).map(String).filter(Boolean) : id ? [id] : [];
+    if (!ids.length) return fail("id fehlt", 400);
+    repairs = discardExtra(repairs, ids, now);
+  } else if (action === "extra_end_all") {
+    // ⏹ alle Scores des Durchgangs eingetragen → Nachspielzeiten vorzeitig beenden
+    repairs = endExtraEarly(repairs, now);
+  } else if (action === "extra_resume") {
+    repairs = resumeExtra(repairs, now);
   } else {
     return fail("Unbekannte Aktion", 400);
   }

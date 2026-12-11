@@ -8,6 +8,7 @@ import {
   activeRepairOf,
   creditTotals,
   extraSlotFor,
+  needsExtraStart,
   fmtRepairMs,
   normalizeRepairs,
   repairCreditMs,
@@ -88,11 +89,19 @@ export function PhoneRepairBox({
     }
   }, [pendingSig]);
 
-  if (extraSlotFor(repairs, meId, now)) return null; // ⏱️ meine Nachspielzeit → eigene Anzeige (PhoneExtraTime)
+  {
+    // ⏱️ meine Nachspielzeit läuft/pausiert → eigene Anzeige (PhoneExtraTime); vorher (Timer läuft noch) darf ich wieder melden
+    const xs = extraSlotFor(repairs, meId, now);
+    if (xs && (xs.started || xs.paused)) return null;
+  }
 
   const lastMine = repairs.items.filter((it) => it.playerId === String(meId)).slice(-1)[0] ?? null;
   const rejected = lastMine && !lastMine.active && lastMine.status === "rejected" ? lastMine : null;
-  const credit = creditTotals(repairs, now).filter((s) => s.playerId === String(meId));
+  // 🔧 nur Gutschrift, deren Nachspielzeit noch auf den Start wartet (gespielte/verworfene zählen nicht mehr)
+  const credit = creditTotals(
+    { ...repairs, items: repairs.items.filter((it) => it.playerId === String(meId) && needsExtraStart(it, now)) },
+    now
+  );
   // 👑 bin ich der Admin-Spieler? → Meldungen der anderen hier bestätigen, eigener Knopf "Ich repariere"
   const iAmAdmin = !!repairs.adminPlayerId && repairs.adminPlayerId === String(meId);
   const othersPending = iAmAdmin ? repairs.items.filter((it) => it.status === "pending" && it.playerId !== String(meId)) : [];
@@ -139,7 +148,7 @@ export function PhoneRepairBox({
               onClick={() => void act("confirm", it.id)}
               className="flex-1 rounded-xl bg-emerald-600 px-3 py-2 text-sm font-black text-white disabled:opacity-50"
             >
-              ✅ Ich repariere
+              ✅ Ich repariere mit
             </button>
             <button
               type="button"
@@ -155,37 +164,77 @@ export function PhoneRepairBox({
     </div>
   ) : null;
 
+  // 👑 Admin-Handy: Mitteilungen über frühere Meldungen anderer (zum Nachlesen, zugeklappt)
+  const log = iAmAdmin
+    ? repairs.items
+        .filter((it) => it.playerId !== String(meId) && it.status !== "pending" && !it.linkedTo)
+        .slice(-8)
+        .reverse()
+    : [];
+  const hhmm = (ms: number) => {
+    const d = new Date(ms);
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  };
+  const logBox = log.length ? (
+    <details className="rounded-xl bg-white/80 px-3 py-2 text-xs text-neutral-700 shadow-sm ring-1 ring-neutral-200">
+      <summary className="cursor-pointer select-none font-semibold">🔧 Flipper-Meldungen ({log.length})</summary>
+      <div className="mt-1.5 space-y-1">
+        {log.map((it) => (
+          <div key={it.id} className="flex flex-wrap items-baseline gap-x-1.5">
+            <span className="tabular-nums text-neutral-400">{hhmm(it.createdAt)}</span>
+            <b>{nameOf ? nameOf(it.playerId) : "Spieler"}</b>
+            <span className="text-neutral-500">{it.machineName ?? "Flipper"}</span>
+            <span className="font-mono tabular-nums">{fmtRepairMs(repairCreditMs(it, now))}</span>
+            <span>
+              {it.active
+                ? "🔧 läuft noch"
+                : it.status === "rejected"
+                ? "❌ abgelehnt"
+                : it.selfFixed
+                ? "✅ selbst behoben"
+                : "✅ behoben"}
+            </span>
+          </div>
+        ))}
+      </div>
+    </details>
+  ) : null;
+
   if (mine) {
+    // 👑 Admin repariert bei einem anderen mit → dessen Flipper anzeigen (eigene Zeit zählt an meinem Flipper)
+    const fixing = mine.linkedTo ? repairs.items.find((it) => it.id === mine.linkedTo) ?? null : null;
     return (
       <div className="space-y-2">
       {pendingBox}
+      {logBox}
       <div className="rounded-2xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 shadow-sm">
         <div className="flex items-center justify-between gap-2">
-          <div className="font-black">{iAmAdmin ? "🔧 Du reparierst" : "🔧 Reparatur gemeldet"}</div>
+          <div className="font-black">
+            {iAmAdmin ? "🔧 Du reparierst" : "🔧 Reparatur"} · {fixing?.machineName ?? mine.machineName ?? "Flipper"}
+            {fixing && nameOf ? <span className="font-semibold"> ({nameOf(fixing.playerId)})</span> : null}
+          </div>
           <div className="font-mono text-lg font-black tabular-nums">{fmtRepairMs(repairCreditMs(mine, now))}</div>
         </div>
-        <div className="mt-0.5 text-xs">
-          {mine.machineName ?? "Flipper"} ·{" "}
-          {mine.status === "confirmed" ? "✅ vom Admin bestätigt" : "⏳ der Admin prüft die Meldung"}
-          {mine.since == null ? " · Uhr steht (Timer läuft nicht)" : ""}
+        <div className="mt-0.5 text-xs text-amber-900/80">
+          {fixing
+            ? `Deine Zeit an ${mine.machineName ?? "deinem Flipper"} wird dir gutgeschrieben und dort nachgespielt.`
+            : "Die Zeit wird dir gutgeschrieben und nachgespielt."}
         </div>
-        <div className="mt-1 text-xs text-amber-900/80">
-          Die Zeit wird dir gutgeschrieben und am Ende als Nachspielzeit an diesem Flipper nachgeholt.
-        </div>
-        {iAmAdmin ? (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void act("stop")}
-            className="mt-2 w-full rounded-xl bg-sky-600 px-3 py-2 text-sm font-black text-white disabled:opacity-50"
-          >
-            ▶ Flipper läuft wieder
-          </button>
-        ) : (
-          <div className="mt-2 rounded-xl bg-white/70 px-3 py-2 text-center text-xs font-semibold text-amber-900">
-            🔧 Reparatur läuft – der Admin beendet sie, sobald der Flipper wieder läuft.
+        {mine.status !== "confirmed" || mine.since == null ? (
+          <div className="mt-0.5 text-[11px] text-amber-900/60">
+            {mine.status !== "confirmed" ? "⏳ der Admin prüft die Meldung" : ""}
+            {mine.status !== "confirmed" && mine.since == null ? " · " : ""}
+            {mine.since == null ? "Uhr steht (Timer läuft nicht)" : ""}
           </div>
-        )}
+        ) : null}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void act("stop")}
+          className="mt-2 w-full rounded-xl bg-sky-600 px-3 py-3 text-base font-black text-white disabled:opacity-50"
+        >
+          ▶ Flipper läuft wieder
+        </button>
         {err ? <div className="mt-1 text-xs text-red-600">{err}</div> : null}
       </div>
       </div>
@@ -193,11 +242,12 @@ export function PhoneRepairBox({
   }
 
   // nichts anzuzeigen → kein leerer Abstand (Knopf sitzt in der Namenszeile)
-  if (!pendingBox && !rejected && !credit.length && !(canReport && (ask || !onAskChange))) return null;
+  if (!pendingBox && !logBox && !rejected && !credit.length && !(canReport && (ask || !onAskChange))) return null;
 
   return (
     <div className="space-y-2">
       {pendingBox}
+      {logBox}
       {rejected ? (
         <div className="rounded-xl bg-neutral-100 px-3 py-2 text-xs text-neutral-700">
           ❌ Deine Reparatur-Meldung ({rejected.machineName ?? "Flipper"}) wurde vom Admin abgelehnt.
@@ -206,8 +256,8 @@ export function PhoneRepairBox({
       {credit.length ? (
         <div className="rounded-xl bg-indigo-50 px-3 py-2 text-xs text-indigo-900">
           🔧 Gutschrift:{" "}
-          {credit.map((s) => `${fmtRepairMs(s.ms)} an ${s.machineName ?? "Flipper"}`).join(", ")} – wird dir als ⏱️
-          Nachspielzeit an diesem Flipper angehängt.
+          {credit.map((s) => `${fmtRepairMs(s.ms)} an ${s.machineName ?? "Flipper"}`).join(", ")} – der Admin startet
+          deine ⏱️ Nachspielzeit an diesem Flipper.
         </div>
       ) : null}
       {canReport ? (
@@ -278,6 +328,16 @@ export function PhoneExtraTime({
           Wenn der Timer abläuft, spielst du einfach weiter – noch {fmtRepairMs(mine.slot.ms)} länger. Erst danach deinen Score
           eintragen.
         </div>
+      </div>
+    );
+  }
+  // ⏸ vom Admin pausiert
+  if (mine.paused) {
+    return (
+      <div className="rounded-2xl bg-amber-100 p-3 text-center text-amber-950 shadow-sm ring-1 ring-amber-300">
+        <div className="text-xs font-semibold uppercase tracking-wide opacity-80">⏱️ Nachspielzeit · {mine.slot.machineName ?? "dein Flipper"}</div>
+        <div className="font-mono text-4xl font-black tabular-nums">⏸ {fmtRepairMs(mine.leftMs)}</div>
+        <div className="mt-1 text-xs">Pause – der Admin hat die Nachspielzeit angehalten. Es geht gleich weiter.</div>
       </div>
     );
   }

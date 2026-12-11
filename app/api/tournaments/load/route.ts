@@ -43,6 +43,9 @@ async function handle(codeRaw: string) {
     const { data: rr, error: rrErr } = await sb.from("tournaments").select("rotation_repairs").eq("id", t.id).maybeSingle();
     (t as any).rotation_repairs = rrErr ? null : (rr as any)?.rotation_repairs ?? null;
     (t as any).rotation_repairs_server_now = Date.now();
+    // ⏱️ Timer-Stand beim Server (Admin räumt einen abgelaufenen "running" auf → Handys zeigen kein altes "Zeit abgelaufen")
+    const { data: rt, error: rtErr } = await sb.from("tournaments").select("rotation_timer").eq("id", t.id).maybeSingle();
+    (t as any).rotation_timer = rtErr ? null : (rt as any)?.rotation_timer ?? null;
   }
   // ⏱️ Spielzeit je Flipper (supabase_play_minutes.sql) – eigene Abfrage
   const { data: pmRow } = await sb.from("tournaments").select("play_minutes").eq("id", t.id).maybeSingle();
