@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useState, useRef, useCallback, Fragment } from "react";
 import { createPortal } from "react-dom";
 import { useChoiceDialog } from "@/components/ChoiceDialog";
+import { fixDigitLookalikes } from "@/lib/ocrScores"; // 📷 O→0, I→1 … neben Ziffern
 import {
   DndContext,
   PointerSensor,
@@ -7424,7 +7425,7 @@ async function fileToDownscaledDataUrl(file: File, maxW = 1400, quality = 0.85) 
 
 // LCD OCR Parsing (pragmatisch): nimm "plausible" Zahlen
 function parseScoresFromText(text: string, wantCount: number) {
-  const t = (text || "").replace(/\u00A0/g, " ");
+  const t = fixDigitLookalikes((text || "").replace(/\u00A0/g, " "));
 
   // 1) Label-basierte Erkennung: SPIELER 1 / PLAYER 1 / P1 / PL 1
   const byIdx: Array<number | null> = new Array(wantCount).fill(null);
@@ -7550,6 +7551,16 @@ async function runOcrForMatch(matchId: string, playerCount: number, dataUrlOverr
   } catch (e: any) {
     setOcr(matchId, { busy: false, error: e?.message || "OCR failed" });
   }
+}
+
+// 📷 OCR-Ziel: wer bekommt die erkannten Scores?
+// Normal: alle Spieler in Startreihenfolge. Round the Pinball: NUR der Spieler, der gerade dran ist (blau).
+function ocrTargetIds(matchId: string, mpsOfMatch: any[]): string[] {
+  const ids = (mpsOfMatch ?? []).map((x: any) => x.player_id).filter(Boolean);
+  const all = (localStartOrderByMatchId[matchId] ?? ids).map(String);
+  if (!isRotationFormat) return all;
+  const active = rotationActiveByMatch[String(matchId)];
+  return active ? [String(active)] : [];
 }
 
 async function applyOcrScoresToMatch(
@@ -9105,7 +9116,8 @@ disabled={
                                                   setOcr(m.id, { dataUrl, error: "", text: "", scores: [] });
 
                                                   // OCR automatisch starten (WICHTIG: Override mitgeben!)
-                                                  runOcrForMatch(m.id, mps.length, dataUrl);
+                                                  // (Round the Pinball: nur 1 Score – für den Spieler, der dran ist)
+                                                  runOcrForMatch(m.id, isRotationFormat ? 1 : mps.length, dataUrl);
 
                                                   // input resetten, damit man das gleiche Foto nochmal wählen kann
                                                   (e.target as HTMLInputElement).value = "";
@@ -9151,8 +9163,10 @@ disabled={
           Erkannte Punkte (Reihenfolge = Startreihenfolge im Match):
 
           {(() => {
-            const ids = mps.map((x: any) => x.player_id).filter(Boolean);
-            const orderIds = (localStartOrderByMatchId[m.id] ?? ids).map(String);
+            const orderIds = ocrTargetIds(m.id, mps);
+            if (isRotationFormat && !orderIds.length) {
+              return <div className="mt-2 text-sm text-amber-700">Gerade ist hier niemand dran (kein blauer Spieler) – Score bitte von Hand eintragen.</div>;
+            }
 
             return (
               <div className="mt-2 text-sm text-gray-600">
@@ -9186,8 +9200,19 @@ disabled={
           <Button
             disabled={locked || ocrByMatch[m.id]?.busy}
             onClick={async () => {
-              const ids = mps.map((x: any) => x.player_id).filter(Boolean);
-              const orderIds = (localStartOrderByMatchId[m.id] ?? ids).map(String);
+              const orderIds = ocrTargetIds(m.id, mps);
+
+              // 🔵 Round the Pinball: nur der Spieler, der gerade dran ist, bekommt den Score – keine Auto-Platzierung
+              if (isRotationFormat) {
+                const s = (ocrByMatch[m.id].scores ?? [])[0];
+                if (!orderIds.length || typeof s !== "number") {
+                  setOcr(m.id, { notice: "Gerade ist hier niemand dran (kein blauer Spieler) – Score bitte von Hand eintragen." });
+                  return;
+                }
+                await applyOcrScoresToMatch(m.id, orderIds, [s]);
+                setOcr(m.id, { dataUrl: "", text: "", scores: [], error: "", notice: "", busy: false });
+                return;
+              }
 
               const scores = ocrByMatch[m.id].scores ?? [];
               const playerCount = orderIds.length;
