@@ -65,11 +65,13 @@ export default function PhoneRoundsList({ data, meId }: { data: MmData; meId: st
       if (l) l.push(mp);
       else byMatch.set(k, [mp]);
     }
-    // 🧱 Round the Pinball: Runden mit gleichem created_at = ein Block; nur der neueste Block ist "aktuell"
+    // 🧱 Round the Pinball: Runden mit gleichem created_at = ein Block. "Aktuell" ist der erste Block, der noch nicht
+    //    fertig ist (bei gleich angelegten 2 Blöcken läuft erst Block 1); alles fertig → der neueste Block.
     const isRotation = String(data.tournament?.format ?? "").toLowerCase() === "rotation";
     const created = data.rounds.map((r) => String(r.created_at ?? "")).filter(Boolean);
     const latestBlock = isRotation && new Set(created).size > 1 ? created.sort()[created.length - 1] : null;
     const out: RoundView[] = [];
+    const blockOf = new Map<string, string>();
     for (const r of data.rounds) {
       const matches: MatchView[] = [];
       for (const m of data.matches.filter((x) => String(x.round_id) === String(r.id))) {
@@ -92,9 +94,15 @@ export default function PhoneRoundsList({ data, meId }: { data: MmData; meId: st
         id: String(r.id),
         number: Number(r.number) || 0,
         done: matches.every((m) => m.done),
-        oldBlock: latestBlock != null && String(r.created_at ?? "") !== latestBlock,
+        oldBlock: false,
         matches,
       });
+      blockOf.set(String(r.id), String(r.created_at ?? ""));
+    }
+    if (latestBlock != null) {
+      const openKeys = out.filter((r) => !r.done).map((r) => blockOf.get(r.id) ?? "").sort();
+      const current = openKeys.length ? openKeys[0] : latestBlock;
+      for (const r of out) r.oldBlock = (blockOf.get(r.id) ?? "") < current;
     }
     out.sort((a, b) => b.number - a.number);
     return out;

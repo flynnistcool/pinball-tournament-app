@@ -394,6 +394,8 @@ export async function POST(req: Request) {
   const rotationMachineCountRaw = Number(body.rotationMachineCount);
   const rotationMachineCount =
     Number.isFinite(rotationMachineCountRaw) && rotationMachineCountRaw >= 1 ? Math.floor(rotationMachineCountRaw) : null;
+  // 🧱 Round the Pinball: gleich 2 Blöcke anlegen (nur beim ersten Erzeugen; Block 2 = zuerst noch freie Flipper)
+  const rotationTwoBlocks = body.rotationTwoBlocks === true;
 
   const allowedDiffs = ["easy", "medium", "hard"] as const;
   type TaskDifficulty = (typeof allowedDiffs)[number];
@@ -749,7 +751,32 @@ if (!machinesToValidate.length) {
     const machinesForRotation = [...firstOfName, ...dupes].slice(0, useMachineCount);
     const usedMachineIds = new Set(machinesForRotation.filter((m: any) => isUsed(m)).map((m: any) => String(m.id)));
 
-    if (addingBlock) {
+    // 🧱 Gleich 2 Blöcke (Nutzer 2026-12-12): Block 2 gleich groß, zuerst Flipper, die in Block 1 nicht vorkommen,
+    //    der Rest aus Block 1 (zufällig). Block 2 bekommt einen späteren created_at → zählt wie ein nachgelegter Block.
+    const twoBlocks = rotationTwoBlocks && !addingBlock && machinesForRotation.length > 0;
+    let machinesBlock2: any[] = [];
+    if (twoBlocks) {
+      const b1Names = new Set(machinesForRotation.map(nameKey));
+      const freshNames = new Set<string>();
+      const fresh: any[] = [];
+      for (const m of shuffle(allMachines.filter((m: any) => !b1Names.has(nameKey(m))))) {
+        if (freshNames.has(nameKey(m))) continue;
+        freshNames.add(nameKey(m));
+        fresh.push(m);
+      }
+      machinesBlock2 = [...fresh, ...shuffle(machinesForRotation.slice())].slice(0, machinesForRotation.length);
+    }
+    const machinesAll = twoBlocks ? [...machinesForRotation, ...machinesBlock2] : machinesForRotation;
+    const block1At = new Date();
+    const block2At = new Date(block1At.getTime() + 1000);
+
+    if (twoBlocks) {
+      const fresh2 = machinesBlock2.filter((m: any) => !machinesForRotation.some((x: any) => nameKey(x) === nameKey(m))).length;
+      warnings.push(
+        `Round the Pinball: 2 Blöcke mit je ${machinesForRotation.length} Flippern erzeugt` +
+          ` (Block 2: ${fresh2} neue Flipper, ${machinesBlock2.length - fresh2} aus Block 1). Block 2 startet, sobald Block 1 fertig ist.`
+      );
+    } else if (addingBlock) {
       const fresh = machinesForRotation.filter((m: any) => !usedMachineIds.has(String(m.id))).length;
       const again = machinesForRotation.length - fresh;
       warnings.push(
@@ -770,12 +797,14 @@ if (!machinesToValidate.length) {
       );
     }
     // 1) Runden anlegen (1 pro Maschine)
-    const roundsToInsert = (machinesForRotation ?? []).map((m: any, i: number) => ({
+    const roundsToInsert = (machinesAll ?? []).map((m: any, i: number) => ({
       tournament_id: t.id,
       format: "rotation",
       number: nextRoundNumber + i,
       status: "open",
       elo_enabled: useElo,
+      // 🧱 2 Blöcke: created_at trennt die Blöcke (lib/rotationTurn.ts rotationBlocksFrom)
+      ...(twoBlocks ? { created_at: (i < machinesForRotation.length ? block1At : block2At).toISOString() } : {}),
     }));
 
     const { data: newRounds, error: roundsErr } = await sb
@@ -875,8 +904,8 @@ if (!machinesToValidate.length) {
 
     const baseOrder = shuffle((players as any[]).slice());
 
-    for (let i = 0; i < (machinesForRotation ?? []).length; i++) {
-      const machine = (machinesForRotation as any[])[i];
+    for (let i = 0; i < (machinesAll ?? []).length; i++) {
+      const machine = (machinesAll as any[])[i];
       const round = (newRounds as any[])[i];
       if (!machine?.id || !round?.id) continue;
 

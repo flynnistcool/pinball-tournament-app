@@ -25,7 +25,8 @@ export default function RotationRoundsDialog({
   adding?: boolean;
   /** davon im Turnier noch nicht gespielte Flipper (werden zuerst genommen) */
   unplayed?: number;
-  onConfirm: (machineCount: number) => void;
+  /** twoBlocks: gleich 2 Blöcke anlegen (Block 2 startet nach Block 1) */
+  onConfirm: (machineCount: number, twoBlocks?: boolean) => void;
   onCancel: () => void;
 }) {
   const initial = Math.max(1, Math.min(players || 1, maxMachines || 1));
@@ -43,6 +44,9 @@ export default function RotationRoundsDialog({
 
   const plan = rotationPlan(players, count);
   const smoothCounts = smoothMachineCounts(players, maxMachines);
+  // 🧱 Doppelt so viele Durchgänge gehen nicht in einem Block (zu wenig Flipper) → gleich 2 Blöcke anbieten
+  const offerTwoBlocks = !adding && plan.smooth && count * 2 > maxMachines;
+  const freshInBlock2 = Math.max(0, Math.min(count, maxMachines - count));
 
   const change = (n: number) => {
     setCount(Math.max(1, Math.min(maxMachines, n)));
@@ -126,6 +130,28 @@ export default function RotationRoundsDialog({
             </div>
           )}
         </div>
+
+        {offerTwoBlocks && !confirming ? (
+          <div className="mt-3 rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm text-sky-950">
+            <div className="mb-1 font-semibold">🧱 Mehr Durchgänge?</div>
+            <div className="mb-2">
+              Für {plan.turns * 2} Durchgänge in einem Block fehlen Flipper. Du kannst aber gleich{" "}
+              <b>2 Blöcke</b> anlegen ({plan.turns} + {plan.turns} = {plan.turns * 2} Durchgänge): Block 2 nimmt{" "}
+              {freshInBlock2 >= count
+                ? `${count} andere Flipper`
+                : `zuerst die ${freshInBlock2} noch freien Flipper + ${count - freshInBlock2} aus Block 1`}{" "}
+              und startet, sobald Block 1 fertig ist.
+            </div>
+            <button
+              type="button"
+              onClick={() => onConfirm(count, true)}
+              disabled={busy || count < 1 || players < 1}
+              className="rounded-xl bg-sky-600 px-4 py-2 font-semibold text-white disabled:opacity-50"
+            >
+              🧱 2 Blöcke erzeugen ({plan.turns * 2} Durchgänge)
+            </button>
+          </div>
+        ) : null}
 
         {confirming && !plan.smooth ? (
           <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">

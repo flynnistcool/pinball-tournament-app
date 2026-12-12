@@ -2,7 +2,7 @@
 // Gespeichert in tournaments.rotation_repairs (supabase_rotation_repairs.sql). Logik: lib/rotationRepairs.ts
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { rotationActiveMap } from "@/lib/rotationTurn";
+import { rotationActiveMap, rotationBlocksFrom } from "@/lib/rotationTurn";
 import {
   activeRepairOf,
   applyTimerChange,
@@ -68,17 +68,18 @@ export async function currentRotationMatchOf(
   tournamentId: string,
   playerId: string
 ): Promise<{ matchId: string; machineName: string | null } | null> {
-  const { data: rounds } = await sb.from("rounds").select("id, number").eq("tournament_id", tournamentId);
+  const { data: rounds } = await sb.from("rounds").select("id, number, created_at").eq("tournament_id", tournamentId);
   const roundIds = (rounds ?? []).map((r: { id: string }) => r.id);
   if (!roundIds.length) return null;
-  const { data: matches } = await sb.from("matches").select("id, machine_id").in("round_id", roundIds);
+  const { data: matches } = await sb.from("matches").select("id, machine_id, round_id").in("round_id", roundIds);
   const allIds = (matches ?? []).map((x: { id: string }) => String(x.id));
   if (!allIds.length) return null;
   const { data: mps } = await sb
     .from("match_players")
     .select("match_id, player_id, start_position, score, absent")
     .in("match_id", allIds);
-  const active = rotationActiveMap(allIds, mps ?? []);
+  // 🧱 mehrere Blöcke: dran ist man nur im ersten noch nicht fertigen Block
+  const active = rotationActiveMap(allIds, mps ?? [], undefined, rotationBlocksFrom(rounds ?? [], matches ?? []));
   const mine = allIds.filter((id) => active[id] === String(playerId));
   if (!mine.length) return null;
   // mehrere (selten): der, an dem am wenigsten Spieler vor ihm standen (wie am Handy)

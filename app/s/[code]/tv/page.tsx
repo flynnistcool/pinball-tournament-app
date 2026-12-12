@@ -349,8 +349,8 @@ function initials(name: string): string {
 // Farben für Platz 1–3 (Gold, Silber, Bronze)
 const PODIUM = {
   1: { badge: "bg-gradient-to-b from-amber-300 to-amber-500 text-amber-950 shadow-[0_0_14px_rgba(251,191,36,0.55)]", row: "from-amber-400/15", bar: "bg-amber-400" },
-  2: { badge: "bg-gradient-to-b from-slate-100 to-slate-400 text-slate-900 shadow-[0_0_10px_rgba(226,232,240,0.35)]", row: "from-slate-300/10", bar: "bg-slate-300" },
-  3: { badge: "bg-gradient-to-b from-orange-300 to-orange-600 text-orange-950 shadow-[0_0_10px_rgba(251,146,60,0.4)]", row: "from-orange-400/10", bar: "bg-orange-400" },
+  2: { badge: "bg-gradient-to-b from-slate-100 to-slate-400 text-slate-900 shadow-[0_0_10px_rgba(226,232,240,0.35)]", row: "from-slate-300/15", bar: "bg-slate-300" }, // Verlauf so deutlich wie Gold (Nutzer 2026-12-12)
+  3: { badge: "bg-gradient-to-b from-orange-300 to-orange-600 text-orange-950 shadow-[0_0_10px_rgba(251,146,60,0.4)]", row: "from-orange-400/15", bar: "bg-orange-400" },
 } as const;
 
 function podium(place: number) {
@@ -565,7 +565,9 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
       const rotationActive: Record<string, string | null> = isRotation
         ? rotationActiveMap(
             matches.map((m) => m.id),
-            mps
+            mps,
+            undefined,
+            rotBlocks // 🧱 blau nur im ersten noch nicht fertigen Block
           )
         : Object.fromEntries(matches.map((m) => [m.id, bsLive ? bsPlayingAt(bsLive.games, m.id)?.player_id ?? null : null]));
       const sorted = [...matches].sort(
@@ -2080,7 +2082,9 @@ function RotationTable({
     }
   }
   const blockStartCol = (i: number) => lastBlock > 1 && i > 0 && columns[i - 1].block !== columns[i].block;
-  const oldBlock = (c: Column) => lastBlock > 1 && c.block < lastBlock;
+  // aktueller Block = erster noch nicht fertiger (bei gleich angelegten 2 Blöcken läuft erst Block 1), sonst der letzte
+  const curBlock = blockGroups.find((g) => !g.done)?.block ?? lastBlock;
+  const oldBlock = (c: Column) => lastBlock > 1 && c.block < curBlock;
 
   return (
     <div className="overflow-hidden rounded-3xl bg-white/[0.04] ring-1 ring-white/10 shadow-2xl backdrop-blur">
@@ -2099,7 +2103,7 @@ function RotationTable({
                   <div
                     className={
                       "mx-auto w-fit rounded-full px-3 py-0.5 text-xs font-bold uppercase tracking-widest ring-1 " +
-                      (g.block < lastBlock
+                      (g.block < curBlock
                         ? "bg-white/5 text-white/45 ring-white/15"
                         : "bg-sky-500/20 text-sky-200 ring-sky-300/40")
                     }
@@ -2165,7 +2169,7 @@ function RotationTable({
                     className={
                       "w-px whitespace-nowrap bg-white/[0.04] px-2 pb-3 pt-4 text-right text-xs font-semibold uppercase tracking-normal " +
                       (i === 0 ? "border-l border-white/10 " : "") +
-                      (i + 1 < lastBlock ? "text-white/40" : "text-sky-200/80")
+                      (i + 1 < curBlock ? "text-white/40" : "text-sky-200/80")
                     }
                     title={`Punkte aus Block ${i + 1}`}
                   >
@@ -2291,7 +2295,7 @@ function RotationTable({
                           className={
                             "w-px whitespace-nowrap bg-white/[0.04] px-2 py-2 text-right text-[1.05em] font-bold tabular-nums " +
                             (i === 0 ? "border-l border-white/10 " : "") +
-                            (i + 1 < lastBlock ? "text-white/45" : "text-sky-100/90")
+                            (i + 1 < curBlock ? "text-white/45" : "text-sky-100/90")
                           }
                         >
                           {v}

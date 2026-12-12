@@ -13,7 +13,7 @@
 import { useEffect, useRef } from "react";
 import type { RivalryData } from "@/components/RivalryBadge";
 import { bestInsightForMatch, insightFeedItem } from "@/lib/rivalryInsights";
-import { rotationActiveMap } from "@/lib/rotationTurn";
+import { rotationActiveMap, rotationBlocksFrom } from "@/lib/rotationTurn";
 import type { FeedItemInput } from "@/lib/feed";
 import {
   defenderAnnounceItem,
@@ -155,9 +155,9 @@ type AnyData = {
   tournament?: { format?: string | null; status?: string | null; code?: string | null } | null;
   players?: { id: unknown; name?: string | null }[] | null;
   machines?: { id: unknown; name?: string | null; icon_emoji?: string | null }[] | null;
-  rounds?: { id: unknown; status?: unknown }[] | null;
+  rounds?: { id: unknown; status?: unknown; created_at?: string | null }[] | null;
   matches?: { id: unknown; round_id?: unknown; machine_id?: unknown; status?: unknown }[] | null;
-  match_players?: { match_id: unknown; player_id: unknown; position?: number | null; score?: unknown; start_position?: number | null }[] | null;
+  match_players?: { match_id: unknown; player_id: unknown; position?: number | null; score?: unknown; start_position?: number | null; absent?: boolean | null }[] | null;
 };
 
 export function TitleDefenderWatcher({
@@ -210,7 +210,14 @@ export function TitleDefenderWatcher({
                 player_id: String(x.player_id),
                 start_position: x.start_position ?? null,
                 score: (x.score as number | string | null | undefined) ?? null,
-              }))
+                absent: x.absent ?? null,
+              })),
+              undefined,
+              // 🧱 mehrere Blöcke: blau nur im ersten noch nicht fertigen Block
+              rotationBlocksFrom(
+                d.rounds.map((r) => ({ id: String(r.id), created_at: r.created_at ?? null })),
+                d.matches.map((m) => ({ id: String(m.id), round_id: String(m.round_id ?? "") }))
+              )
             )
           : {};
         // Titelverteidiger-Daten passen zu den Flippern, die gerade laufen?

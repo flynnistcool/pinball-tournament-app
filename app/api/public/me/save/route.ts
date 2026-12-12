@@ -16,7 +16,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { readPlayerToken } from "@/lib/playerLink";
 import { entryMode, eliminationExpected, positionsFromScores, toScore } from "@/lib/myMatch";
-import { rotationActiveMap } from "@/lib/rotationTurn";
+import { rotationActiveMap, rotationBlocksFrom } from "@/lib/rotationTurn";
 import { extraSlotFor } from "@/lib/rotationRepairs";
 import { loadRepairs } from "@/lib/rotationRepairsServer";
 import { POST as setScorePost } from "@/app/api/match_players/set-score/route";
@@ -121,16 +121,17 @@ export async function POST(req: Request) {
   // Round the Pinball: nur an dem Flipper, an dem man GERADE dran ist (Wellen-Regel über alle Flipper)
   let extraTime = false;
   if (mode === "own") {
-    const { data: rounds } = await sb.from("rounds").select("id").eq("tournament_id", t.id);
+    const { data: rounds } = await sb.from("rounds").select("id, created_at").eq("tournament_id", t.id);
     const roundIds = (rounds ?? []).map((r: { id: string }) => r.id);
     const { data: allMatches } = roundIds.length
-      ? await sb.from("matches").select("id").in("round_id", roundIds)
-      : { data: [] as { id: string }[] };
+      ? await sb.from("matches").select("id, round_id").in("round_id", roundIds)
+      : { data: [] as { id: string; round_id: string }[] };
     const allIds = (allMatches ?? []).map((x: { id: string }) => String(x.id));
     const { data: allMps } = allIds.length
       ? await sb.from("match_players").select("match_id, player_id, start_position, score, absent").in("match_id", allIds)
       : { data: [] };
-    const active = rotationActiveMap(allIds, allMps ?? []);
+    // 🧱 mehrere Blöcke: dran ist man nur im ersten noch nicht fertigen Block
+    const active = rotationActiveMap(allIds, allMps ?? [], undefined, rotationBlocksFrom(rounds ?? [], allMatches ?? []));
     if (active[matchId] !== String(myId)) {
       // ⏱️ Nachspielzeit (Reparatur-Gutschrift): an "seinem" Flipper darf er nochmal eintragen
       const rr = await loadRepairs(sb, String(t.id));

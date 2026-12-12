@@ -148,11 +148,20 @@ function currentLevelPlan(ordered: Map<string, TurnPlayer[]>): LevelPlan {
 export function rotationActiveMap(
   matchIds: readonly string[],
   players: readonly TurnPlayer[],
-  orderOverride?: Record<string, readonly string[] | undefined>
+  orderOverride?: Record<string, readonly string[] | undefined>,
+  blocks?: RotationBlocks
 ): Record<string, string | null> {
-  const ordered = orderedByMatch(matchIds, players, orderOverride);
   const out: Record<string, string | null> = {};
-  for (const id of Array.from(ordered.keys())) out[id] = null;
+  for (const id of matchIds) out[String(id)] = null;
+  // 🧱 mehrere Blöcke: blau nur im ersten noch nicht fertigen Block (Block 1 komplett, dann Block 2 …)
+  if (blocks && splitBlocks(matchIds, blocks).length > 1) {
+    const open = rotationOpenBlock(matchIds, players, blocks);
+    if (!open.length) return out;
+    const set = new Set(open);
+    Object.assign(out, rotationActiveMap(open, players.filter((x) => set.has(String(x.match_id))), orderOverride));
+    return out;
+  }
+  const ordered = orderedByMatch(matchIds, players, orderOverride);
 
   const plan = currentLevelPlan(ordered);
   if (plan.level < 0) return out;
@@ -173,8 +182,21 @@ export function rotationActiveMap(
 export function rotationNextMatchFor(
   matchIds: readonly string[],
   players: readonly TurnPlayer[],
-  playerId: string
+  playerId: string,
+  blocks?: RotationBlocks
 ): string | null {
+  // 🧱 mehrere Blöcke: der Reihe nach, ab dem ersten noch nicht fertigen Block
+  const parts = splitBlocks(matchIds, blocks);
+  if (parts.length > 1) {
+    for (const ids of parts) {
+      const set = new Set(ids.map(String));
+      const rows = players.filter((x) => set.has(String(x.match_id)));
+      if (!rows.some((x) => !isDone(x))) continue;
+      const next = rotationNextMatchFor(ids, rows, playerId);
+      if (next) return next;
+    }
+    return null;
+  }
   const ordered = orderedByMatch(matchIds, players);
   const plan = currentLevelPlan(ordered);
   if (plan.level < 0) return null;

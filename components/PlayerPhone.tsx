@@ -1261,7 +1261,7 @@ function initials(name: string): string {
 const MEDAL: Record<number, { badge: string; row: string; bar: string }> = {
   1: { badge: "bg-gradient-to-br from-amber-300 to-amber-500 text-amber-950 shadow", row: "from-amber-50", bar: "bg-amber-400" },
   2: { badge: "bg-gradient-to-br from-slate-200 to-slate-400 text-slate-800 shadow", row: "from-slate-50", bar: "bg-slate-300" },
-  3: { badge: "bg-gradient-to-br from-orange-200 to-orange-400 text-orange-950 shadow", row: "from-orange-50", bar: "bg-orange-300" },
+  3: { badge: "bg-gradient-to-br from-orange-300 to-orange-600 text-orange-950 shadow", row: "from-orange-50", bar: "bg-orange-400" }, // Bronze wie TV
 };
 
 function Avatar({ name, icon, color }: { name: string; icon: string | null; color: string | null }) {

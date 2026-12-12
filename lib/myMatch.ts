@@ -2,7 +2,7 @@
 // Reine Logik, keine Datenbank (Daten kommen aus /api/public/tournament).
 
 import { matchPoints, computeProvisionalRotationPoints } from "@/lib/points";
-import { rotationActiveMap, rotationNextMatchFor } from "@/lib/rotationTurn";
+import { rotationActiveMap, rotationBlocksFrom, rotationNextMatchFor } from "@/lib/rotationTurn";
 
 export type MmPlayer = { id: string; name: string | null; active?: boolean | null; profile_id?: string | null };
 export type MmMachine = { id: string; name: string | null; icon_emoji?: string | null };
@@ -113,10 +113,14 @@ export function findMyMatch(
     else byMatch.set(k, [mp]);
   }
   const order = new Map(data.matches.map((m, i) => [String(m.id), i]));
+  // 🧱 mehrere Blöcke: blau nur im ersten noch nicht fertigen Block
+  const rotBlocks = isRotation ? rotationBlocksFrom(data.rounds, data.matches) : undefined;
   const activeByMatch = isRotation
     ? rotationActiveMap(
         data.matches.map((m) => String(m.id)),
-        data.match_players
+        data.match_players,
+        undefined,
+        rotBlocks
       )
     : {};
   const mine = data.matches
@@ -165,7 +169,8 @@ export function findMyMatch(
       const nextId = rotationNextMatchFor(
         data.matches.map((m) => String(m.id)),
         data.match_players,
-        String(playerId)
+        String(playerId),
+        rotBlocks
       );
       const x = nextId ? all.find((y) => !y.done && String(y.match.id) === nextId) : undefined;
       if (x) {

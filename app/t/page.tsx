@@ -75,6 +75,7 @@ import {
 } from "@/lib/speechTexts";
 import { findHalfSavedMatches } from "@/lib/halfSaved";
 import RotationRoundsDialog from "@/components/RotationRoundsDialog";
+import RotationMachinePlan from "@/components/RotationMachinePlan"; // 🧩 Flipper-Plan je Block
 import BestScoreStartDialog from "@/components/BestScoreStartDialog"; // 🏆 Best-Score
 import BestScoreBoard from "@/components/BestScoreBoard"; // 🏆 Best-Score
 import BestScoreStats from "@/components/BestScoreStats"; // 🏆 Best-Score
@@ -4755,10 +4756,17 @@ function Stats({ code, tournamentName }: { code: string; tournamentName: string 
               const ph = !!r.isPlaceholder; // 🚫 Platzhalter / Ghost
               const place = ph ? 0 : competitionPlaces[index] ?? index + 1;
 
-              const medal = ph ? "" : medalForPlace(place);
-              const medalClass =
-                place === 1 ? "text-lg leaderboard-glow" : "text-lg";
-              const hasMedal = medal !== "";
+              // 🥇 runder Platz-Kreis wie Handy + TV; Gold/Silber/Bronze + "Champion" erst ab > 0 Punkten
+              // (sonst stehen zu Beginn alle mit 0 Punkten auf Platz 1 und wären alle "Champion")
+              const hasPts = Number(r.points ?? 0) > 0;
+              const podiumCls = !ph && hasPts
+                ? ({
+                    1: "bg-gradient-to-br from-amber-300 to-amber-500 text-amber-950 shadow",
+                    2: "bg-gradient-to-br from-slate-200 to-slate-400 text-slate-800 shadow",
+                    3: "bg-gradient-to-br from-orange-300 to-orange-600 text-orange-950 shadow",
+                  } as Record<number, string>)[place]
+                : undefined;
+              const isChampion = place === 1 && hasPts;
 
               return (
                 <div
@@ -4768,18 +4776,24 @@ function Stats({ code, tournamentName }: { code: string; tournamentName: string 
                 >
                   <button
                     className={`w-full grid grid-cols-12 gap-2 sm:gap-4 px-2 py-3 items-center text-left hover:bg-neutral-50 ${
-                      place === 1 ? "leaderboard-first" : ""
+                      isChampion ? "leaderboard-first" : ""
                     }`}
                     onClick={() => setOpenId(openId === r.id ? null : r.id)}
                   >
-                    {/* Platz-Spalte: Medaille (1–3) oder Platz-Zahl (ab 4) */}
-                    <div className="col-span-2 sm:col-span-1 flex flex-col items-center justify-center text-xs tabular-nums">
-                      {hasMedal && <span className={medalClass}>{medal}</span>}
-                      {!hasMedal && <span className="font-semibold">{ph ? "–" : `${place}.`}</span>}
+                    {/* Platz-Spalte: runder Kreis (1–3 Gold/Silber/Bronze, sonst grau) */}
+                    <div className="col-span-2 sm:col-span-1 flex flex-col items-center justify-center">
+                      <span
+                        className={
+                          "inline-flex h-7 w-7 items-center justify-center rounded-full text-sm font-extrabold tabular-nums " +
+                          (podiumCls ?? "bg-neutral-100 text-neutral-500")
+                        }
+                      >
+                        {ph ? "–" : place}
+                      </span>
                     </div>
 
                     {/* Badge schwebend */}
-                    {place === 1 && (
+                    {isChampion && (
                       <span className="absolute -top-3 left-0 winner-ribbon">
                         Champion
                       </span>
@@ -5149,7 +5163,8 @@ function MiniLeaderboard({
       })),
       { finished: lbFinished || rows.some((r: any) => r?.isBot) }
     );
-    return { ...res, show: res.show && finalStyle !== "off", markOf: (i: number) => res.marks[i] ?? null };
+    // applicable: Markierung wäre überhaupt möglich (≥ 5 echte Spieler, keine Bots, Turnier läuft) → nur dann Schalter zeigen
+    return { ...res, applicable: res.show, show: res.show && finalStyle !== "off", markOf: (i: number) => res.marks[i] ?? null };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [top, topPlaces, rows, lbFinished, rotation, finalStyle]);
 
@@ -5160,7 +5175,7 @@ function MiniLeaderboard({
         <div className="flex items-center justify-between gap-1.5">
           <div className="flex items-center gap-1 text-sm font-semibold whitespace-nowrap">
             Leaderboard (live)
-            <FinalMarkSwitch />
+            {finalMark.applicable ? <FinalMarkSwitch /> : null}
           </div>
           {rotation && top.length > 0 ? (
             <div className="flex gap-1.5 text-[11px] font-medium text-neutral-500 tabular-nums">
@@ -5191,6 +5206,12 @@ function MiniLeaderboard({
                   .join("") || "?";
 
               const fm = finalMark.show ? finalMark.markOf(index) : null;
+              // 🥇 Plätze 1–3: leichter Farbverlauf + Streifen links (wie Handy); nicht bei Variante "Farbe" für Finalisten
+              const lbPlace = topPlaces[index] ?? index + 1;
+              const medalRow =
+                !r.isPlaceholder && valueOf(r) > 0 && !(finalStyle === "bg" && fm)
+                  ? ({ 1: ["from-amber-50", "bg-amber-400"], 2: ["from-slate-50", "bg-slate-300"], 3: ["from-orange-50", "bg-orange-400"] } as Record<number, [string, string]>)[lbPlace] ?? null
+                  : null;
 
               return (
                 <Fragment key={r.id ?? r.player_id ?? index}>
@@ -5204,8 +5225,9 @@ function MiniLeaderboard({
                 ) : null}
                 <div
                   className={
-                    "flex items-start gap-1.5 text-sm" +
+                    "flex items-center gap-1.5 py-0.5 text-sm" + // mittig ausgerichtet (Platz-Kreis, Avatar, Name, Punkte)
                     (r.isPlaceholder ? " opacity-40" : "") +
+                    (medalRow ? ` relative -mx-1 rounded-md bg-gradient-to-r ${medalRow[0]} to-transparent px-1` : "") +
                     // 🏆 Variante B: Finalisten farbig hinterlegt, Gleichstand an der Grenze gestrichelt
                     (finalStyle === "bg" && fm === "in" ? " -mx-1 rounded-md bg-amber-50 px-1 ring-1 ring-amber-200" : "") +
                     (finalStyle === "bg" && fm === "tie" ? " -mx-1 rounded-md border border-dashed border-amber-400 bg-amber-50/50 px-1" : "")
@@ -5220,34 +5242,46 @@ function MiniLeaderboard({
                           : undefined
                   }
                 >
-                  <div className="w-5 shrink-0 text-right tabular-nums text-neutral-500 pt-0.5">
+                  {medalRow ? <span className={`absolute inset-y-0.5 left-0 w-1 rounded-r ${medalRow[1]}`} /> : null}
+                  <div className="ml-1.5 w-5 shrink-0 leading-none">{/* ml: Abstand zum Medaillen-Streifen */}
                     {(() => {
-                      if (r.isPlaceholder) return <span className="font-semibold">–</span>;
-                      const place = topPlaces[index] ?? index + 1;
-                      // Medaille erst ab > 0 Punkten (sonst hat zu Beginn jeder Gold)
-                      const medal = valueOf(r) > 0 ? medalForPlace(place) : null;
-                      return medal ? (
-                        <span className="text-base">{medal}</span>
-                      ) : (
-                        <span className="font-semibold">{place}.</span>
+                      // 🥇 runder Platz-Kreis wie Handy + TV (Gold/Silber/Bronze erst ab > 0 Punkten, sonst grau)
+                      const place = r.isPlaceholder ? null : topPlaces[index] ?? index + 1;
+                      const podium =
+                        place != null && valueOf(r) > 0
+                          ? ({
+                              1: "bg-gradient-to-br from-amber-300 to-amber-500 text-amber-950 shadow-sm",
+                              2: "bg-gradient-to-br from-slate-200 to-slate-400 text-slate-800 shadow-sm",
+                              3: "bg-gradient-to-br from-orange-300 to-orange-600 text-orange-950 shadow-sm",
+                            } as Record<number, string>)[place]
+                          : undefined;
+                      return (
+                        <span
+                          className={
+                            "inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-extrabold tabular-nums " +
+                            (podium ?? "bg-neutral-100 text-neutral-500")
+                          }
+                        >
+                          {place ?? "–"}
+                        </span>
                       );
                     })()}
                   </div>
-                  <div className="flex items-start gap-1.5 flex-1 min-w-0">
+                  <div className="flex items-center gap-1.5 flex-1 min-w-0">
                     <span
-                      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border bg-white/70 text-xs mt-0.5"
+                      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border bg-white/70 text-xs"
                       style={color ? { background: color } : {}}
                     >
                       {emoji || initials}
                     </span>
                     <span className="truncate font-medium">{r.name}</span>
                     {fm === "in" && finalStyle === "line" ? (
-                      <span className="shrink-0 text-xs pt-0.5" title="Wäre jetzt im Super-Finale (Top 4)">🏆</span>
+                      <span className="shrink-0 text-xs" title="Wäre jetzt im Super-Finale (Top 4)">🏆</span>
                     ) : fm === "tie" ? (
-                      <span className="shrink-0 text-xs pt-0.5" title="Gleichstand um den letzten Finalplatz – beim Finale-Start entscheiden Siege und Direktvergleich">⚖️</span>
+                      <span className="shrink-0 text-xs" title="Gleichstand um den letzten Finalplatz – beim Finale-Start entscheiden Siege und Direktvergleich">⚖️</span>
                     ) : null}
                     <StreakFire n={winStreaks[String(r.id)]} mode={winStreakMode} />
-                    <PauseBadge count={pausesByPlayer[String(r.id)]} className="mt-0.5" />
+                    <PauseBadge count={pausesByPlayer[String(r.id)]} />
                   </div>
                   {rotation ? (
                     <div className="flex shrink-0 gap-1.5 pl-1 tabular-nums">
@@ -7723,9 +7757,10 @@ async function autoAssignPositionsByExplicitScores(
       rotationActiveMap(
         (matches ?? []).map((x: any) => String(x.id)),
         (matchPlayers ?? []) as any[],
-        localStartOrderByMatchId
+        localStartOrderByMatchId,
+        rotationBlocksFrom(rounds ?? [], matches ?? []) // 🧱 blau nur im ersten noch nicht fertigen Block
       ),
-    [matches, matchPlayers, localStartOrderByMatchId]
+    [matches, matchPlayers, localStartOrderByMatchId, rounds]
   );
 
 
@@ -9018,7 +9053,12 @@ disabled={
                                           new Set(uses.filter((u) => u.block < myBlock).map((u) => u.block))
                                         );
                                         return (
-                                          <option key={id} value={id}>
+                                          <option
+                                            key={id}
+                                            value={id}
+                                            // 🚫 Rotation: Flipper, der im selben Block schon vorkommt, ist nicht wählbar (Nutzer 2026-12-12)
+                                            disabled={otherRounds.length > 0 && String(id) !== String(m.machine_id ?? "")}
+                                          >
                                             {info.name}
                                             {otherRounds.length > 0
                                               ? ` (schon in ${otherRounds.join(", ")})`
@@ -15388,6 +15428,8 @@ if (rotEndTimeoutRef.current != null) {
         useElo,      // Elo-Flag für die Runde
         // 🎰 Round the Pinball: gewählte Anzahl Flipper
         rotationMachineCount: isRotationFormat ? rotationMachineCount : undefined,
+        // 🧱 gleich 2 Blöcke (Fenster "Anzahl Flipper")
+        rotationTwoBlocks: isRotationFormat && opts?.rotationTwoBlocks === true ? true : undefined,
         // 🎱 DYP: Gewicht aus dem Geräte-Mix-Fenster
         dypPinballWeight: dypWeight ?? undefined,
 
@@ -15893,9 +15935,9 @@ const tasksById = useMemo(() => {
         unplayed={rotDialogUnplayed}
         busy={busy}
         onCancel={() => setRotRoundsDialogOpen(false)}
-        onConfirm={(n) => {
+        onConfirm={(n, twoBlocks) => {
           setRotRoundsDialogOpen(false);
-          void createRound({ rotationMachineCount: n });
+          void createRound({ rotationMachineCount: n, rotationTwoBlocks: twoBlocks === true });
         }}
       />
 
@@ -16815,6 +16857,17 @@ const tasksById = useMemo(() => {
         ⚔️ Noch kein Kampf – starte ihn oben auf der Karte.
       </div>
     ) : (
+    <>
+    {isRotationFormat && !pbArcade && !pbAdventure && isAdmin && (rounds ?? []).length > 0 ? (
+      <RotationMachinePlan
+        rounds={rounds ?? []}
+        matches={matches ?? []}
+        matchPlayers={matchPlayers ?? []}
+        machines={(data as any)?.machines ?? []}
+        locked={locked}
+        onSaved={() => void reloadAll()}
+      />
+    ) : null}
     <RoundMatchesCard
       code={code}
       rounds={pbAdventure ? [advLastRound] : rounds}
@@ -16828,6 +16881,7 @@ const tasksById = useMemo(() => {
       tournament={(data as any)?.tournament}
       playersCount={(data as any)?.players?.length ?? null}
     />
+    </>
     )}
   </div>
 
@@ -16915,7 +16969,9 @@ const tasksById = useMemo(() => {
         // 🔵 wer gerade blau ist → Klick springt zum Flipper (jede Runde = ein Flipper)
         const active = rotationActiveMap(
           (matches ?? []).map((x: any) => String(x.id)),
-          (matchPlayers ?? []) as any[]
+          (matchPlayers ?? []) as any[],
+          undefined,
+          rotationBlocksFrom(rounds ?? [], matches ?? []) // 🧱 blau nur im ersten noch nicht fertigen Block
         );
         const roundNo = (rid: any) =>
           Number((rounds ?? []).find((r: any) => String(r.id) === String(rid))?.number ?? 0);

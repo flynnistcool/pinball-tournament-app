@@ -472,15 +472,11 @@ async function displayGet(req: Request) {
           sb.from("matches").select("id, round_id, machine_id").in("round_id", chunk).order("id")
         );
         if (mRes.error) return fail(`Matches laden fehlgeschlagen: ${mRes.error.message}`, 500);
-        // 🧱 nachgelegte Runden: jeder Block steht für sich – nur der neueste Block zählt (Highscore, wer dran ist)
+        // 🧱 nachgelegte Runden: jeder Block steht für sich – nur der laufende Block zählt (Highscore, wer dran ist)
         const blocks = rotationBlocksFrom(
           (rounds ?? []) as { id: string; created_at: string | null }[],
           mRes.data
         );
-        const newest = blocks ? Object.values(blocks).sort().pop() : undefined;
-        const inBlock = (id: string) => !newest || blocks?.[String(id)] === newest;
-        const blockMatches = mRes.data.filter((m) => inBlock(String(m.id)));
-        const matchIds = blockMatches.map((m) => String(m.id));
         const allMatchIds = mRes.data.map((m) => String(m.id));
         const mpAll = await fetchAllIn<{
           match_id: string;
@@ -496,6 +492,20 @@ async function displayGet(req: Request) {
             .order("player_id")
         );
         if (mpAll.error) return fail(`Scores laden fehlgeschlagen: ${mpAll.error.message}`, 500);
+        // aktueller Block = erster mit offenem Platz (kein Score, nicht "nicht angetreten") – bei gleich angelegten
+        // 2 Blöcken läuft erst Block 1; alles fertig → der neueste Block (wie bisher)
+        const blockKeysAll = blocks ? Array.from(new Set(Object.values(blocks))).sort() : [];
+        const openKeys = new Set<string>();
+        if (blocks) {
+          for (const mp of mpAll.data as { match_id: string; score: unknown; absent?: boolean | null }[]) {
+            const open = (mp.score == null || mp.score === "") && mp.absent !== true;
+            if (open) openKeys.add(blocks[String(mp.match_id)] ?? "");
+          }
+        }
+        const newest = blocks ? blockKeysAll.find((k) => openKeys.has(k)) ?? blockKeysAll[blockKeysAll.length - 1] : undefined;
+        const inBlock = (id: string) => !newest || blocks?.[String(id)] === newest;
+        const blockMatches = mRes.data.filter((m) => inBlock(String(m.id)));
+        const matchIds = blockMatches.map((m) => String(m.id));
         const blockIdSet = new Set(matchIds);
         const mpRes = { data: mpAll.data.filter((mp) => blockIdSet.has(String(mp.match_id))) };
 
