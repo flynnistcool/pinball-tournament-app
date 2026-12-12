@@ -7,7 +7,7 @@
 //   Infobildschirm), Spielerkarten zum Wischen, später weitere. Die Reiter-Leiste bleibt oben kleben.
 // Aktualisiert sich alle paar Sekunden selbst (nur solange die Seite sichtbar ist).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ScoreInput from "@/components/ScoreInput";
 import PhoneOcrButton from "@/components/PhoneOcrButton"; // 📷 Score per Foto
 import ScorePhotosDialog from "@/components/ScorePhotosDialog"; // 🖼️ eigene Score-Fotos
@@ -47,10 +47,14 @@ import LiveTicker from "@/components/LiveTicker";
 import PhoneFeedCards from "@/components/PhoneFeedCards";
 import PhoneScoreBalance from "@/components/PhoneScoreBalance";
 import PhoneRoundsList from "@/components/PhoneRoundsList"; // 🎰 alle Runden mit Flipper + Plätzen
+import PauseBadge from "@/components/PauseBadge"; // ⏭️ verpasste Durchgänge
+import { computePauseCounts } from "@/lib/pauseCount";
 import ArcadeTower, { arcadeViewOf } from "@/components/ArcadeTower";
 import ArcadeOverlay, { ArcadeBar, useArcadeMoment } from "@/components/ArcadeOverlay";
 import { arcadeModeDef } from "@/lib/arcade";
 import { AdventurePhone } from "@/components/AdventurePublicView";
+import { computeFinalMarks, FINAL_MARK_TITLES } from "@/lib/finalMark"; // 🏆 Super-Finale-Markierung (Top 4)
+import { applyFinalMarkStyle, useFinalMarkStyle } from "@/components/useFinalMarkStyle";
 
 const POLL_MS = 6000;
 /** nach dem Speichern so lange Pause (Admin-Seite aktualisiert alle 12 s) */
@@ -104,6 +108,7 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
       }
       setLoadError(null);
       setData(j as MmData);
+      applyFinalMarkStyle(j.final_mark_style); // 🏆 Admin-Schalter sofort übernehmen
       // 📷 Foto-Pflicht kann der Admin jederzeit umschalten → bei jedem Laden übernehmen
       if (typeof j.photo_required === "boolean") {
         const req = j.photo_required as boolean;
@@ -1341,6 +1346,25 @@ function BoardTab({ data, meId }: { data: MmData; meId: string }) {
   );
   const isRotation = String(data.tournament?.format ?? "").toLowerCase() === "rotation";
   const ifpaOn = useBadgeOn("player:ifpa"); // 🌍 IFPA-Weltrang am Namen
+  // 🏆 Super-Finale (Top 4) – gleiche Logik wie Admin + TV, Darstellung per Admin-Schalter
+  const finalStyle = useFinalMarkStyle();
+  const fmRes = useMemo(
+    () =>
+      computeFinalMarks(
+        rows.map((r) => ({ place: r.place, value: r.total, placeholder: !!r.placeholder, isBot: !!r.isBot })),
+        { finished }
+      ),
+    [rows, finished]
+  );
+  const fmShow = fmRes.show && finalStyle !== "off";
+  // ⏭️ verpasste Durchgänge (nur Round the Pinball)
+  const pauses = useMemo(
+    () =>
+      isRotation
+        ? computePauseCounts(data.matches.map((m) => String(m.id)), data.match_players, rotationBlocksFrom(data.rounds, data.matches))
+        : {},
+    [data, isRotation]
+  );
 
   return (
     <div className="overflow-hidden rounded-2xl bg-white shadow-sm">
@@ -1349,17 +1373,28 @@ function BoardTab({ data, meId }: { data: MmData; meId: string }) {
         <span>Pkt</span>
       </div>
       <div>
-        {rows.map((r) => {
+        {rows.map((r, idx) => {
           const isMe = r.id === String(meId);
           const medal = r.total > 0 ? MEDAL[r.place] : undefined;
+          const fm = fmShow ? fmRes.marks[idx] : null;
           return (
+            <Fragment key={r.id}>
+            {/* 🏆 Linie "Super-Finale" über Platz 1 */}
+            {fmShow && finalStyle === "line" && idx === 0 ? (
+              <div className="flex items-center gap-2 border-t border-neutral-100 px-3 py-1 text-[10px] font-bold uppercase tracking-widest text-amber-600" title={FINAL_MARK_TITLES.in}>
+                <span className="h-px flex-1 bg-amber-300" />
+                🏆 Super-Finale
+                <span className="h-px flex-1 bg-amber-300" />
+              </div>
+            ) : null}
             <div
-              key={r.id}
               className={
                 "relative flex items-center gap-2.5 border-t border-neutral-100 px-3 py-2 " +
                 (r.placeholder ? "opacity-40 " : "") + // 🚫 Platzhalter / Ghost: blass, ohne Platz
+                (fm && finalStyle === "bg" ? (fm === "in" ? "bg-amber-50 ring-1 ring-inset ring-amber-200 " : "bg-amber-50/50 outline-dashed outline-1 -outline-offset-2 outline-amber-400 ") : "") +
                 (medal ? `bg-gradient-to-r ${medal.row} to-transparent` : "")
               }
+              title={fm ? FINAL_MARK_TITLES[fm] : undefined}
             >
               {medal ? <span className={"absolute inset-y-1 left-0 w-1 rounded-r " + medal.bar} /> : null}
               <span
@@ -1379,7 +1414,10 @@ function BoardTab({ data, meId }: { data: MmData; meId: string }) {
                       du
                     </span>
                   ) : null}
+                  {fm === "in" && finalStyle === "line" ? <span className="shrink-0 text-xs">🏆</span> : null}
+                  {fm === "tie" ? <span className="shrink-0 text-xs">⚖️</span> : null}
                   <StreakFire n={streaks[r.id]} mode={sMode} />
+                  <PauseBadge count={pauses[r.id]} />
                 </div>
                 {r.isBot ? (
                   <BotEloBadge elo={r.eloNow ?? r.eloStart} className="text-[10px]" />
@@ -1398,6 +1436,9 @@ function BoardTab({ data, meId }: { data: MmData; meId: string }) {
                 ) : null}
               </span>
             </div>
+            {/* 🏆 schlichte Linie unter dem letzten Finalplatz */}
+            {fmShow && finalStyle === "line" && idx === fmRes.cutAfter ? <div className="mx-3 h-0.5 rounded bg-amber-300" title="Bis hier: Super-Finale (Top 4)" /> : null}
+            </Fragment>
           );
         })}
         {rows.length === 0 ? <div className="px-4 py-6 text-center text-neutral-500">Noch keine Spieler.</div> : null}

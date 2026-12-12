@@ -9,7 +9,9 @@
 //
 // Punkte kommen aus lib/points.ts – identisch zum Live-Leaderboard im Admin.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { computeFinalMarks, FINAL_MARK_TITLES, type FinalMark, type FinalMarkStyle } from "@/lib/finalMark"; // 🏆 Super-Finale (Top 4)
+import { applyFinalMarkStyle, useFinalMarkStyle } from "@/components/useFinalMarkStyle";
 import { matchPoints, computeProvisionalRotationPoints } from "@/lib/points";
 import { calcRoundsPerCycle, mainRoundBars, type MainRoundBar } from "@/lib/roundProgress";
 import FlawlessCelebration from "@/components/FlawlessCelebration";
@@ -57,6 +59,8 @@ import { getChanceSnapshot, saveChanceSnapshot } from "@/lib/chanceSnapshots";
 import ChanceChip, { chanceTone } from "@/components/ChanceChip";
 import PlayerQrWall, { loadPlayerLinks, type QrWallPlayer } from "@/components/PlayerQrWall";
 import { rotationActiveMap, rotationBlocksFrom, rotationProgress } from "@/lib/rotationTurn";
+import { computePauseCounts } from "@/lib/pauseCount"; // ⏭️ verpasste Durchgänge
+import PauseBadge from "@/components/PauseBadge";
 import RotationProgressBar from "@/components/RotationProgressBar";
 import RotationTurnSplash from "@/components/RotationTurnSplash";
 import { type RotationTimerState } from "@/components/RotationTimerBadge";
@@ -295,6 +299,7 @@ type Row = {
   tpBonus?: number; // davon Superfinale-Bonus (für "+6 TP +2 🔥")
   streak?: number; // 🔥 Serie (nur laufendes Turnier, siehe lib/winStreaks.ts)
   streakMode?: StreakMode;
+  pauses?: number; // ⏭️ verpasste Durchgänge (Round the Pinball)
 };
 
 // Turnierserie (gleiche Kategorie) – aus /api/public/series
@@ -395,6 +400,7 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
         }
         setError("");
         setData(j);
+        applyFinalMarkStyle((j as { final_mark_style?: unknown }).final_mark_style); // 🏆 Admin-Schalter sofort übernehmen
         setUpdatedAt(new Date());
         // 🏁 Turnier beendet → nichts ändert sich mehr: Abfragen stoppen (spart Server-Rechenzeit)
         if (j?.tournament?.status === "finished") {
@@ -506,6 +512,9 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
       });
     }
 
+    // ⏭️ verpasste Durchgänge (abgeschlossen, ohne Score)
+    const pausesBy = isRotation ? computePauseCounts(matches.map((m) => String(m.id)), mps, rotBlocks) : {};
+
     // Leaderboard-Zeilen
     const rowsUnsorted = players.map((p) => {
       const prof = p.profile_id ? profileById[p.profile_id] : undefined;
@@ -530,6 +539,7 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
         // 🚫 Platzhalter / Ghost: blass, ohne Platz (0 = "–"); nach Turnierende ausgeblendet
         placeholder: prof?.exclude_from_stats === true && prof?.is_bot !== true,
         ifpaData: prof?.is_bot ? null : prof?.ifpa_data ?? null,
+        pauses: pausesBy[p.id],
       };
     });
     rowsUnsorted.sort((a, b) => b.total - a.total || b.real - a.real || a.name.localeCompare(b.name));
@@ -1996,6 +2006,28 @@ function AutoCountdown({ timer }: { timer: TabTimer }) {
   return <span className="ml-1.5 inline-block min-w-[2.2em] tabular-nums text-emerald-200/80">{left}s</span>;
 }
 
+// 🏆 Super-Finale-Markierung (TV, dunkel): Zeilen-Klassen für Variante "bg"
+function finalRowClass(fm: FinalMark, style: FinalMarkStyle): string {
+  if (!fm || style !== "bg") return "";
+  return fm === "in"
+    ? "bg-amber-300/[0.08] outline outline-1 -outline-offset-1 outline-amber-300/40 "
+    : "bg-amber-300/[0.04] outline-dashed outline-1 -outline-offset-2 outline-amber-300/60 ";
+}
+function FinalNameMark({ fm, style }: { fm: FinalMark; style: FinalMarkStyle }) {
+  if (fm === "tie") return <span className="shrink-0 text-[0.8em]" title={FINAL_MARK_TITLES.tie}>⚖️</span>;
+  if (fm === "in" && style === "line") return <span className="shrink-0 text-[0.8em]" title={FINAL_MARK_TITLES.in}>🏆</span>;
+  return null;
+}
+function FinalHeadLine() {
+  return (
+    <div className="flex items-center gap-3 px-4 py-1 text-xs font-bold uppercase tracking-[0.2em] text-amber-300/90">
+      <span className="h-px flex-1 bg-amber-300/50" />
+      🏆 Super-Finale
+      <span className="h-px flex-1 bg-amber-300/50" />
+    </div>
+  );
+}
+
 function RotationTable({
   rows,
   columns,
@@ -2013,6 +2045,18 @@ function RotationTable({
   /** Turnier beendet → nur "Pkt" (endgültig), sonst nur "vorl." (inkl. laufender Flipper) */
   finished?: boolean;
 }) {
+  // 🏆 Super-Finale (Top 4) – gleiche Logik wie Admin + Handy
+  const finalStyle = useFinalMarkStyle();
+  const fmRes = useMemo(
+    () =>
+      computeFinalMarks(
+        rows.map((r) => ({ place: r.place, value: finished ? r.real : r.total, placeholder: !!r.placeholder, isBot: !!r.isBot })),
+        { finished }
+      ),
+    [rows, finished]
+  );
+  const fmShow = fmRes.show && finalStyle !== "off";
+
   // gemeinsamer Takt für alle Spalten (alle wechseln gleichzeitig)
   const [recPhase, setRecPhase] = useState(0);
   useEffect(() => {
@@ -2141,12 +2185,20 @@ function RotationTable({
           </tr>
         </thead>
         <tbody>
-          {rows.map((r) => {
+          {rows.map((r, idx) => {
             const p = r.total > 0 ? podium(r.place) : null;
+            const fm = fmShow ? fmRes.marks[idx] : null;
             return (
+              <Fragment key={r.id}>
+              {fmShow && finalStyle === "line" && idx === 0 ? (
+                <tr>
+                  <td colSpan={999} className="p-0">
+                    <FinalHeadLine />
+                  </td>
+                </tr>
+              ) : null}
               <tr
-                key={r.id}
-                className={`group border-t border-white/[0.07] transition-colors hover:bg-indigo-500/30 hover:outline hover:outline-[3px] hover:-outline-offset-[3px] hover:outline-indigo-300 ${r.placeholder ? "opacity-40 " : ""}${
+                className={`group border-t border-white/[0.07] transition-colors hover:bg-indigo-500/30 hover:outline hover:outline-[3px] hover:-outline-offset-[3px] hover:outline-indigo-300 ${r.placeholder ? "opacity-40 " : ""}${finalRowClass(fm, finalStyle)}${
                   p ? `bg-gradient-to-r ${p.row} to-transparent` : ""
                 }`}
               >
@@ -2163,7 +2215,9 @@ function RotationTable({
                         <span className="truncate font-bold leading-tight transition-colors group-hover:text-indigo-100">
                           {r.name}
                         </span>
+                        <FinalNameMark fm={fm} style={finalStyle} />
                         <StreakFire n={r.streak} mode={r.streakMode} variant="tv" />
+                        <PauseBadge count={r.pauses} dark />
                         <TpChip tp={r.tp} bonus={r.tpBonus} />
                       </div>
                       <EloLine row={r} eloOn={eloOn} />
@@ -2253,6 +2307,14 @@ function RotationTable({
                   {finished ? r.real : r.total}
                 </td>
               </tr>
+              {fmShow && finalStyle === "line" && idx === fmRes.cutAfter ? (
+                <tr>
+                  <td colSpan={999} className="p-0">
+                    <div className="mx-4 h-0.5 rounded bg-amber-300/60" />
+                  </td>
+                </tr>
+              ) : null}
+              </Fragment>
             );
           })}
         </tbody>
@@ -2320,6 +2382,17 @@ function MatchTvView({
   /** 📈 Verlauf-Graph (fertig gerendert) */
   race?: React.ReactNode;
 }) {
+  // 🏆 Super-Finale (Top 4) – gleiche Logik wie Admin + Handy
+  const finalStyle = useFinalMarkStyle();
+  const fmRes = useMemo(
+    () =>
+      computeFinalMarks(
+        rows.map((r) => ({ place: r.place, value: r.real, placeholder: !!r.placeholder, isBot: !!r.isBot })),
+        { finished: isFinished }
+      ),
+    [rows, isFinished]
+  );
+  const fmShow = fmRes.show && finalStyle !== "off";
   const rowById: Record<string, Row> = {};
   for (const r of rows) rowById[r.id] = r;
   const cur = mv.current;
@@ -2449,12 +2522,14 @@ function MatchTvView({
             <span>Leaderboard</span>
             <span>Pkt</span>
           </div>
-          {rows.map((r) => {
+          {rows.map((r, idx) => {
             const p = r.real > 0 ? podium(r.place) : null;
+            const fm = fmShow ? fmRes.marks[idx] : null;
             return (
+              <Fragment key={r.id}>
+              {fmShow && finalStyle === "line" && idx === 0 ? <FinalHeadLine /> : null}
               <div
-                key={r.id}
-                className={`relative flex items-center gap-3 border-t border-white/[0.07] px-4 py-1 ${r.placeholder ? "opacity-40 " : ""}${
+                className={`relative flex items-center gap-3 border-t border-white/[0.07] px-4 py-1 ${r.placeholder ? "opacity-40 " : ""}${finalRowClass(fm, finalStyle)}${
                   p ? `bg-gradient-to-r ${p.row} to-transparent` : ""
                 }`}
               >
@@ -2464,7 +2539,9 @@ function MatchTvView({
                 <div className="min-w-0 flex-1 text-[20px]">
                   <div className="flex items-center gap-2">
                     <span className="truncate font-bold leading-tight">{r.name}</span>
+                    <FinalNameMark fm={fm} style={finalStyle} />
                     <StreakFire n={r.streak} mode={r.streakMode} variant="tv" />
+                    <PauseBadge count={r.pauses} dark />
                     <TpChip tp={r.tp} bonus={r.tpBonus} />
                   </div>
                   <EloLine row={r} eloOn={eloOn} />
@@ -2480,6 +2557,8 @@ function MatchTvView({
                 </div>
                 <div className="w-12 text-right text-[28px] font-extrabold tabular-nums">{r.real}</div>
               </div>
+              {fmShow && finalStyle === "line" && idx === fmRes.cutAfter ? <div className="mx-4 h-0.5 rounded bg-amber-300/60" /> : null}
+              </Fragment>
             );
           })}
         </div>
@@ -2699,6 +2778,7 @@ function MatchCardView({
                   ) : null}
                   {ifpaOnCard && !r.isBot ? <IfpaBadge data={r.ifpaData} variant="tv" className="text-sm" /> : null}
                   <StreakFire n={r.streak} mode={r.streakMode} variant="tv" />
+                  <PauseBadge count={r.pauses} dark />
                   {defenderOn && defender && defender.playerId === String(p.id) ? (
                     <DefenderBadge variant="tv" at={defender.at} machine={m.machineName} />
                   ) : null}
@@ -3592,6 +3672,7 @@ function LeaderboardOnly({ rows, eloOn }: { rows: Row[]; eloOn: boolean }) {
                       <div className="flex items-center gap-2">
                         <span className="truncate font-bold leading-tight">{r.name}</span>
                         <StreakFire n={r.streak} mode={r.streakMode} variant="tv" />
+                        <PauseBadge count={r.pauses} dark />
                         <TpChip tp={r.tp} bonus={r.tpBonus} />
                       </div>
                       <EloLine row={r} eloOn={eloOn} />

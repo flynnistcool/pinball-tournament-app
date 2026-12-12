@@ -282,6 +282,8 @@ const rows = (players ?? []).map((p: any) => {
 
     // 🚫 Platzhalter / Ghost (profiles.exclude_from_stats): im Leaderboard blass, ohne Platz; nach Turnierende ausgeblendet
     isPlaceholder: profileId ? exclusions.placeholderProfileIds.has(String(profileId)) && !exclusions.botProfileIds.has(String(profileId)) : false,
+    // 🤖 KI-Bot (mit Bots gibt es kein Super-Finale → keine 🏆-Markierung)
+    isBot: profileId ? exclusions.botProfileIds.has(String(profileId)) : false,
   };
 });
 

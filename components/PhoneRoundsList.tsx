@@ -3,7 +3,8 @@
 // 📱 Handy, Reiter "📊 Turnier": alle Runden mit ihren Flippern und den Plätzen je Match.
 // - Platz eingetragen → endgültiger Platz
 // - sonst Platz nach den bisherigen Scores ("vorl."), wer noch keinen Score hat, steht unten mit "–"
-// Neueste Runde oben; laufende Runden offen, fertige zugeklappt. Reine Anzeige aus den Daten, die das Handy ohnehin lädt.
+// Neueste Runde oben; alle Runden offen – nur bei Round the Pinball sind Runden aus einem früheren Block
+// (vor "Runden nachlegen") zugeklappt (Nutzer 2026-12-12). Jede Runde per Antippen auf-/zuklappbar. Reine Anzeige aus den Daten, die das Handy ohnehin lädt.
 
 import { useMemo, useState } from "react";
 import { toScore, type MmData, type MmMatchPlayer } from "@/lib/myMatch";
@@ -19,7 +20,7 @@ type Line = {
   absent: boolean;
 };
 type MatchView = { id: string; machine: string; icon: string | null; done: boolean; lines: Line[] };
-type RoundView = { id: string; number: number; done: boolean; matches: MatchView[] };
+type RoundView = { id: string; number: number; done: boolean; oldBlock: boolean; matches: MatchView[] };
 
 function matchLines(list: MmMatchPlayer[], nameOf: (id: string) => string): { done: boolean; lines: Line[] } {
   const present = list.filter((mp) => !mp.absent);
@@ -64,6 +65,10 @@ export default function PhoneRoundsList({ data, meId }: { data: MmData; meId: st
       if (l) l.push(mp);
       else byMatch.set(k, [mp]);
     }
+    // 🧱 Round the Pinball: Runden mit gleichem created_at = ein Block; nur der neueste Block ist "aktuell"
+    const isRotation = String(data.tournament?.format ?? "").toLowerCase() === "rotation";
+    const created = data.rounds.map((r) => String(r.created_at ?? "")).filter(Boolean);
+    const latestBlock = isRotation && new Set(created).size > 1 ? created.sort()[created.length - 1] : null;
     const out: RoundView[] = [];
     for (const r of data.rounds) {
       const matches: MatchView[] = [];
@@ -87,6 +92,7 @@ export default function PhoneRoundsList({ data, meId }: { data: MmData; meId: st
         id: String(r.id),
         number: Number(r.number) || 0,
         done: matches.every((m) => m.done),
+        oldBlock: latestBlock != null && String(r.created_at ?? "") !== latestBlock,
         matches,
       });
     }
@@ -94,7 +100,7 @@ export default function PhoneRoundsList({ data, meId }: { data: MmData; meId: st
     return out;
   }, [data, meId]);
 
-  // laufende Runden immer offen; fertige zu, per Antippen auf-/zuklappbar
+  // offen, außer Runden aus einem früheren Block; jede per Antippen auf-/zuklappbar
   const [open, setOpen] = useState<Record<string, boolean>>({});
 
   if (!rounds.length) {
@@ -104,18 +110,18 @@ export default function PhoneRoundsList({ data, meId }: { data: MmData; meId: st
   return (
     <div className="space-y-2">
       {rounds.map((r) => {
-        const isOpen = r.done ? open[r.id] ?? false : true;
+        const isOpen = open[r.id] ?? !r.oldBlock;
         // nur ein Flipper in der Runde → Flipper oben in die Runden-Zeile (statt eigener Kopfzeile im Kasten)
         const single = r.matches.length === 1 ? r.matches[0] : null;
         return (
           <div key={r.id} className="overflow-hidden rounded-2xl bg-white shadow-sm">
             <button
               type="button"
-              onClick={() => r.done && setOpen((o) => ({ ...o, [r.id]: !isOpen }))}
+              onClick={() => setOpen((o) => ({ ...o, [r.id]: !isOpen }))}
               className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left"
             >
               <span className="min-w-0 truncate font-black">
-                {r.done ? <span className="mr-1.5 text-neutral-400">{isOpen ? "▾" : "▸"}</span> : null}
+                <span className="mr-1.5 text-neutral-400">{isOpen ? "▾" : "▸"}</span>
                 Runde {r.number || "?"}
                 {single ? (
                   <span className="ml-2 font-bold text-neutral-700">

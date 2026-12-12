@@ -5,6 +5,11 @@ import { useEffect, useMemo, useState, useRef, useCallback, Fragment } from "rea
 import { createPortal } from "react-dom";
 import { useChoiceDialog } from "@/components/ChoiceDialog";
 import { fixDigitLookalikes } from "@/lib/ocrScores"; // 📷 O→0, I→1 … neben Ziffern
+import { computeFinalMarks } from "@/lib/finalMark"; // 🏆 Super-Finale-Markierung (Top 4)
+import { useFinalMarkStyle } from "@/components/useFinalMarkStyle";
+import FinalMarkSwitch from "@/components/FinalMarkSwitch";
+import { computePauseCounts } from "@/lib/pauseCount";
+import PauseBadge from "@/components/PauseBadge";
 import {
   DndContext,
   PointerSensor,
@@ -5031,6 +5036,19 @@ function MiniLeaderboard({
     [rotation, matches, matchPlayers]
   );
 
+  // ⏭️ verpasste Durchgänge (lib/pauseCount.ts)
+  const pausesByPlayer = useMemo(
+    () =>
+      rotation
+        ? computePauseCounts(
+            (matches ?? []).map((m: any) => String(m.id)),
+            matchPlayers ?? [],
+            rotationBlocksFrom(rounds ?? [], matches ?? [])
+          )
+        : {},
+    [rotation, matches, matchPlayers, rounds]
+  );
+
   // Wenn sich gespeicherte Plätze ändern: echte Punkte sofort neu laden
   // (sonst springt "vorl." bis zum nächsten Poll kurz zurück). Signatur aller Plätze → auch
   // Korrekturen (Platz geändert, Anzahl gleich) lösen das Neuladen aus.
@@ -5118,12 +5136,32 @@ function MiniLeaderboard({
     [top, rotation]
   );
 
+  // 🏆 Super-Finale (Top 4): wer wäre drin, wenn jetzt ein Finale gespielt würde? (lib/finalMark.ts, gleiche Logik wie Handy + TV)
+  // Darstellung global per Admin-Schalter (FinalMarkSwitch): "line" | "bg" | "off"
+  const finalStyle = useFinalMarkStyle();
+  const finalMark = useMemo(() => {
+    const res = computeFinalMarks(
+      top.map((r: any, i: number) => ({
+        place: r?.isPlaceholder ? null : topPlaces[i] ?? i + 1,
+        value: valueOf(r),
+        placeholder: !!r?.isPlaceholder,
+        isBot: false,
+      })),
+      { finished: lbFinished || rows.some((r: any) => r?.isBot) }
+    );
+    return { ...res, show: res.show && finalStyle !== "off", markOf: (i: number) => res.marks[i] ?? null };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [top, topPlaces, rows, lbFinished, rotation, finalStyle]);
+
   return (
     <Card>
       {/* Kompaktere Ränder als CardHeader/CardBody, damit Namen mehr Platz haben */}
       <div className="px-2.5 pt-4 pb-2.5 border-b">
         <div className="flex items-center justify-between gap-1.5">
-          <div className="text-sm font-semibold whitespace-nowrap">Leaderboard (live)</div>
+          <div className="flex items-center gap-1 text-sm font-semibold whitespace-nowrap">
+            Leaderboard (live)
+            <FinalMarkSwitch />
+          </div>
           {rotation && top.length > 0 ? (
             <div className="flex gap-1.5 text-[11px] font-medium text-neutral-500 tabular-nums">
               <span className="w-6 text-right">Pkt</span>
@@ -5152,11 +5190,35 @@ function MiniLeaderboard({
                   .map((s: string) => s[0]?.toUpperCase())
                   .join("") || "?";
 
+              const fm = finalMark.show ? finalMark.markOf(index) : null;
+
               return (
+                <Fragment key={r.id ?? r.player_id ?? index}>
+                {/* 🏆 Variante A: Überschrift "Finale" über den Finalisten */}
+                {finalStyle === "line" && finalMark.show && index === 0 ? (
+                  <div className="flex items-center gap-1.5 pb-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-600" title="Wäre jetzt im Super-Finale (Top 4)">
+                    <span className="h-px flex-1 bg-amber-300" />
+                    🏆 Super-Finale
+                    <span className="h-px flex-1 bg-amber-300" />
+                  </div>
+                ) : null}
                 <div
-                  key={r.id ?? r.player_id ?? index}
-                  className={"flex items-start gap-1.5 text-sm" + (r.isPlaceholder ? " opacity-40" : "")}
-                  title={r.isPlaceholder ? "🚫 Platzhalter / Ghost – zählt nicht (kein Platz, keine Turnierpunkte)" : undefined}
+                  className={
+                    "flex items-start gap-1.5 text-sm" +
+                    (r.isPlaceholder ? " opacity-40" : "") +
+                    // 🏆 Variante B: Finalisten farbig hinterlegt, Gleichstand an der Grenze gestrichelt
+                    (finalStyle === "bg" && fm === "in" ? " -mx-1 rounded-md bg-amber-50 px-1 ring-1 ring-amber-200" : "") +
+                    (finalStyle === "bg" && fm === "tie" ? " -mx-1 rounded-md border border-dashed border-amber-400 bg-amber-50/50 px-1" : "")
+                  }
+                  title={
+                    r.isPlaceholder
+                      ? "🚫 Platzhalter / Ghost – zählt nicht (kein Platz, keine Turnierpunkte)"
+                      : finalStyle === "bg" && fm === "in"
+                        ? "Wäre jetzt im Super-Finale (Top 4)"
+                        : finalStyle === "bg" && fm === "tie"
+                          ? "Gleichstand um den letzten Finalplatz – beim Finale-Start entscheiden Siege und Direktvergleich"
+                          : undefined
+                  }
                 >
                   <div className="w-5 shrink-0 text-right tabular-nums text-neutral-500 pt-0.5">
                     {(() => {
@@ -5179,7 +5241,13 @@ function MiniLeaderboard({
                       {emoji || initials}
                     </span>
                     <span className="truncate font-medium">{r.name}</span>
+                    {fm === "in" && finalStyle === "line" ? (
+                      <span className="shrink-0 text-xs pt-0.5" title="Wäre jetzt im Super-Finale (Top 4)">🏆</span>
+                    ) : fm === "tie" ? (
+                      <span className="shrink-0 text-xs pt-0.5" title="Gleichstand um den letzten Finalplatz – beim Finale-Start entscheiden Siege und Direktvergleich">⚖️</span>
+                    ) : null}
                     <StreakFire n={winStreaks[String(r.id)]} mode={winStreakMode} />
+                    <PauseBadge count={pausesByPlayer[String(r.id)]} className="mt-0.5" />
                   </div>
                   {rotation ? (
                     <div className="flex shrink-0 gap-1.5 pl-1 tabular-nums">
@@ -5202,6 +5270,13 @@ function MiniLeaderboard({
                     </div>
                   )}
                 </div>
+                {/* 🏆 schlichte Linie unter dem letzten Finalplatz */}
+                {finalStyle === "line" && finalMark.show && index === finalMark.cutAfter && index < top.length - 1 ? (
+                  <div className="py-1" title="Bis hier: Super-Finale (Top 4)">
+                    <div className="h-px bg-amber-300" />
+                  </div>
+                ) : null}
+                </Fragment>
               );
             })}
           </div>

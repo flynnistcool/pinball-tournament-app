@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
+import { FINAL_MARK_STYLE_KEY, normalizeFinalMarkStyle } from "@/lib/finalMark";
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
@@ -187,8 +188,16 @@ const { data: matchPlayers, error: mpErr } = matchIds.length
     if (!pqErr) photoRequired = (pq as { photo_required?: boolean | null } | null)?.photo_required === true;
   }
 
+  // 🏆 Super-Finale-Markierung (globaler Admin-Schalter) – kommt mit jedem Laden, damit Handy + TV sofort umschalten
+  let finalMarkStyle: string | null = null;
+  {
+    const { data: fm, error: fmErr } = await sb.from("app_settings").select("value").eq("key", FINAL_MARK_STYLE_KEY).maybeSingle();
+    if (!fmErr) finalMarkStyle = normalizeFinalMarkStyle((fm as { value?: { style?: unknown } } | null)?.value?.style);
+  }
+
   return NextResponse.json({
     tournament: { ...t, ...(arcade ?? {}), ...(adventure ? { adventure: true } : {}) },
+    final_mark_style: finalMarkStyle,
     final,
     rotation_timer: rotationTimer,
     rotation_repairs: rotationRepairs,
