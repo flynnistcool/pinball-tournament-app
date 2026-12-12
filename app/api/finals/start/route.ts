@@ -1,11 +1,31 @@
+// 🏆 Super-Finale starten
+// POST { code, preview?, targetPoints?: 4|5, chosenIds?: string[] }
+//   preview true → nur Finalisten zeigen (nichts wird geschrieben)
+//   Finalisten = Top 4 wie die Tabelle (Punkte → Siege) + Direktvergleich (lib/finalSeeding.ts);
+//   nicht entscheidbarer Gleichstand an der Grenze → chosenIds (Admin wählt nach Stechen) nötig.
+//   Startpunkte wie bisher nach Punkten (3/2/1/0, gleiche Punkte = gleiche Startpunkte).
+
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { getStartPointsForSeed } from "@/lib/finals";
+import { computeFinalSeeding, type SeedRow } from "@/lib/finalSeeding";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
+const FINAL_SIZE = 4;
+
+function fail(error: string, status: number, extra?: Record<string, unknown>) {
+  return NextResponse.json({ ok: false, error, ...(extra ?? {}) }, { status });
+}
 
 export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
   const code = String(body.code ?? "").trim().toUpperCase();
-  if (!code) return NextResponse.json({ error: "Code fehlt" }, { status: 400 });
+  if (!code) return fail("Code fehlt", 400);
+  const preview = body.preview === true;
+  const targetPoints = Number(body.targetPoints) === 5 ? 5 : 4; // 🏁 Race to 4 (Standard) oder 5
+  const chosenIds: string[] = Array.isArray(body.chosenIds) ? body.chosenIds.map((x: unknown) => String(x)) : [];
 
   const sb = supabaseAdmin();
 
@@ -15,9 +35,7 @@ export async function POST(req: Request) {
     .eq("code", code)
     .single();
 
-  if (!t) {
-    return NextResponse.json({ error: "Turnier nicht gefunden" }, { status: 404 });
-  }
+  if (!t) return fail("Turnier nicht gefunden", 404);
 
   // Spieler + Match-Resultate holen für Seed-Berechnung
   const { data: players } = await sb
@@ -26,9 +44,7 @@ export async function POST(req: Request) {
     .eq("tournament_id", t.id)
     .order("created_at");
 
-  if (!players || players.length === 0) {
-    return NextResponse.json({ error: "Keine Spieler im Turnier" }, { status: 400 });
-  }
+  if (!players || players.length === 0) return fail("Keine Spieler im Turnier", 400);
 
   // 🤖 Mit KI-Bots im Turnier gibt es kein Super-Finale
   {
@@ -38,66 +54,70 @@ export async function POST(req: Request) {
       ? await sb.from("profiles").select("id").in("id", profileIds).eq("is_bot", true).limit(1)
       : { data: [] as any[] };
     if (botProfiles && botProfiles.length > 0) {
-      return NextResponse.json(
-        { ok: false, error: "🤖 Mit KI-Bots im Turnier gibt es kein Super-Finale." },
-        { status: 400 }
-      );
+      return fail("🤖 Mit KI-Bots im Turnier gibt es kein Super-Finale.", 400);
     }
   }
 
   const { data: rows } = await sb
     .from("match_players")
-    .select(
-      "player_id, position, matches!inner(rounds!inner(tournament_id))"
-    )
+    .select("player_id, position, match_id, matches!inner(rounds!inner(tournament_id, format))")
     .eq("matches.rounds.tournament_id", t.id);
 
-  const points: Record<string, number> = {};
-  for (const p of players) points[p.id] = 0;
+  const seedRows: SeedRow[] = ((rows ?? []) as any[]).map((r) => ({
+    player_id: String(r.player_id),
+    match_id: String(r.match_id),
+    position: r.position == null ? null : Number(r.position),
+    format: r.matches?.rounds?.format ?? null,
+  }));
 
-  for (const r of (rows ?? []) as any[]) {
-    const pid = r.player_id as string;
-    const pos = r.position as number | null;
-    if (!pid || pos == null) continue;
+  const active = (players as any[]).filter((p) => p.active).map((p) => ({ id: String(p.id), name: String(p.name ?? "") }));
+  if (active.length < 2) return fail("Zu wenige aktive Spieler für ein Super-Finale", 400);
 
-    // simple mapping: 1->4, 2->2, 3->1, 4->0
-    const map4: Record<number, number> = { 1: 4, 2: 2, 3: 1, 4: 0 };
-    points[pid] = (points[pid] ?? 0) + (map4[pos] ?? 0);
-  }
+  const seeding = computeFinalSeeding(active, seedRows, FINAL_SIZE);
+  const entryById = new Map(seeding.order.map((e) => [e.id, e]));
+  const nameOf = (id: string) => entryById.get(id)?.name ?? "?";
 
-  const standings = (players ?? [])
-    .filter((p: any) => p.active)
-    .map((p: any) => ({
-      id: p.id,
-      name: p.name,
-      points: points[p.id] ?? 0,
-    }))
-    .sort((a, b) => b.points - a.points || a.name.localeCompare(b.name));
-
-  // Competition-Ranking (1,1,1,4 ...) basierend auf Turnierpunkten.
-  // Dadurch bekommen Spieler mit gleichem Turnierstand dieselben Startpunkte.
-  const competitionRankByPlayerId: Record<string, number> = {};
-  let currentRank = 1;
-  let prevPoints: number | null = null;
-  for (let i = 0; i < standings.length; i++) {
-    const p = standings[i];
-    const pts = Number(p.points ?? 0);
-    if (prevPoints !== null && pts < prevPoints) {
-      // Bei weniger Punkten: Rank springt auf die echte Position (Competition Ranking)
-      currentRank = i + 1;
+  // Finalisten bestimmen (bei offenem Gleichstand nur mit gültiger Auswahl)
+  let finalistIds: string[] | null = null;
+  if (!seeding.tie) {
+    finalistIds = seeding.order.slice(0, FINAL_SIZE).map((e) => e.id);
+  } else {
+    const cand = new Set(seeding.tie.candidates);
+    const picked = Array.from(new Set(chosenIds)).filter((id) => cand.has(id));
+    if (picked.length === seeding.tie.slots) {
+      // Reihenfolge wie in der Tabelle beibehalten
+      const keep = new Set([...seeding.sure, ...picked]);
+      finalistIds = seeding.order.filter((e) => keep.has(e.id)).map((e) => e.id);
     }
-    competitionRankByPlayerId[p.id] = currentRank;
-    prevPoints = pts;
   }
 
-  if (standings.length < 2) {
-    return NextResponse.json(
-      { error: "Zu wenige aktive Spieler für ein Super-Finale" },
-      { status: 400 }
+  const finalistsOut = (ids: string[]) =>
+    ids.map((id) => {
+      const e = entryById.get(id)!;
+      return { player_id: id, name: e.name, seed: e.pointsRank, start_points: getStartPointsForSeed(e.pointsRank), points: e.points, wins: e.wins };
+    });
+
+  const tieOut = seeding.tie
+    ? { slots: seeding.tie.slots, candidates: seeding.tie.candidates.map((id) => ({ id, name: nameOf(id) })) }
+    : null;
+
+  if (preview) {
+    return NextResponse.json({
+      ok: true,
+      preview: true,
+      sure: finalistsOut(seeding.tie ? seeding.sure : seeding.order.slice(0, FINAL_SIZE).map((e) => e.id)),
+      tie: tieOut,
+      notes: seeding.notes,
+    });
+  }
+
+  if (!finalistIds) {
+    return fail(
+      `Gleichstand um Platz ${FINAL_SIZE}: bitte auswählen, wer ins Finale kommt (${seeding.tie!.slots} von ${seeding.tie!.candidates.length}).`,
+      409,
+      { tie: tieOut }
     );
   }
-
-  const finalists = standings.slice(0, 4);
 
   // Prüfen, ob es schon ein Finale gibt
   const { data: existing } = await sb
@@ -108,9 +128,7 @@ export async function POST(req: Request) {
     .limit(1);
 
   if (existing && existing.length && existing[0].status === "open") {
-    return NextResponse.json({
-      error: "Es läuft bereits ein Super-Finale",
-    }, { status: 400 });
+    return fail("Es läuft bereits ein Super-Finale", 400);
   }
 
   // Finale anlegen
@@ -118,27 +136,21 @@ export async function POST(req: Request) {
     .from("finales")
     .insert({
       tournament_id: t.id,
-      target_points: 4,
+      target_points: targetPoints,
       status: "open",
     })
     .select("id, target_points")
     .single();
 
-  if (fErr || !final) {
-    return NextResponse.json(
-      { error: fErr?.message ?? "Finale konnte nicht angelegt werden" },
-      { status: 500 }
-    );
-  }
+  if (fErr || !final) return fail(fErr?.message ?? "Finale konnte nicht angelegt werden", 500);
 
-  // Finalspieler anlegen
-  const finalPlayers = finalists.map((row, index) => {
-    // Seed + Startpunkte nach Competition-Ranking (bei Tie gleiche Seed/Startpunkte)
-    const seed = competitionRankByPlayerId[row.id] ?? index + 1;
+  // Finalspieler anlegen – Seed + Startpunkte nach Competition-Ranking der Punkte (bei Tie gleiche Startpunkte)
+  const finalPlayers = finalistIds.map((id) => {
+    const seed = entryById.get(id)!.pointsRank;
     const startPoints = getStartPointsForSeed(seed);
     return {
       final_id: final.id,
-      player_id: row.id,
+      player_id: id,
       seed,
       start_points: startPoints,
       points: startPoints,
@@ -146,17 +158,13 @@ export async function POST(req: Request) {
   });
 
   const { error: fpErr } = await sb.from("final_players").insert(finalPlayers);
-  if (fpErr) {
-    return NextResponse.json(
-      { error: fpErr.message ?? "Finalspieler konnten nicht angelegt werden" },
-      { status: 500 }
-    );
-  }
+  if (fpErr) return fail(fpErr.message ?? "Finalspieler konnten nicht angelegt werden", 500);
 
   return NextResponse.json({
     ok: true,
     final_id: final.id,
     target_points: final.target_points,
     finalists: finalPlayers,
+    notes: seeding.notes,
   });
 }

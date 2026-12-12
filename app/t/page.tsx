@@ -172,6 +172,7 @@ import { matchPointsForDisplay } from "@/lib/pointsDisplay";
 import { findOpenMatches } from "@/lib/openMatches";
 import { FormDots, usePlayerForms } from "@/components/PlayerFormDots";
 import SuperFinalRace from "@/components/SuperFinalRace";
+import FinalStartDialog, { type FinalStartResult } from "@/components/FinalStartDialog";
 
 
 function getExpectedPlayersForEliminationRound__DEPRECATED__nested(
@@ -12294,6 +12295,7 @@ async function setSpeechRoundEnabled(next: boolean) {
   const [tournamentChampion, setTournamentChampion] = useState<string | null>(
     null
   );
+  const [finalDialogOpen, setFinalDialogOpen] = useState(false); // 🏆 Fenster "Super-Finale starten"
   const [superFinalChampion, setSuperFinalChampion] = useState<string | null>(
     null
   );
@@ -12685,19 +12687,14 @@ if (!hasAtLeastOneFinishedRound) {
   return;
 }
 
-    setBusy(true);
     setNotice(null);
-    const res = await fetch("/api/finals/start", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code }),
-    });
-    const j = await res.json().catch(() => ({}));
-    setBusy(false);
-    if (!res.ok) {
-      setNotice(j.error ?? "Super-Finale konnte nicht gestartet werden");
-      return;
-    }
+    // 🏆 Fenster: Finalisten (Tabelle + Direktvergleich), Gleichstand-Auswahl, Race to 4 / 5
+    setFinalDialogOpen(true);
+  }
+
+  async function onSuperFinalStarted(j: FinalStartResult) {
+    setFinalDialogOpen(false);
+    if (Array.isArray(j?.notes) && j.notes.length) setNotice(`⚖️ ${j.notes.join(" · ")}`);
     // 📣 🏆 Superfinale gestartet
     if (isAdmin && Array.isArray(j?.finalists)) {
       postFeedItems(code, [
@@ -17094,6 +17091,9 @@ const tasksById = useMemo(() => {
                   Super-Finale starten
                 </Button>
               </div>
+              {finalDialogOpen ? (
+                <FinalStartDialog code={code} onClose={() => setFinalDialogOpen(false)} onStarted={onSuperFinalStarted} />
+              ) : null}
             </div>
           ) : (
             <div className="space-y-4">
