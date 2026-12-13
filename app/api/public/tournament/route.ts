@@ -187,6 +187,15 @@ const { data: matchPlayers, error: mpErr } = matchIds.length
   }
 
   // 📷 Foto-Pflicht (supabase_score_photos.sql) – Handy übernimmt sie bei jedem Laden; fehlt die Spalte → null (Handy behält seinen Stand)
+  // ⏱️ Minuten je Durchgang (Round the Pinball) – Spalte fehlt evtl. → ohne
+  let playMinutes: number | null = null;
+  {
+    const { data: pmRow, error: pmErr } = await sb.from("tournaments").select("play_minutes").eq("id", t.id).maybeSingle();
+    if (!pmErr) {
+      const v = Number((pmRow as { play_minutes?: number | null } | null)?.play_minutes ?? NaN);
+      playMinutes = Number.isFinite(v) && v > 0 ? v : null;
+    }
+  }
   let photoRequired: boolean | null = null;
   {
     const { data: pq, error: pqErr } = await sb.from("tournaments").select("photo_required").eq("id", t.id).maybeSingle();
@@ -201,7 +210,7 @@ const { data: matchPlayers, error: mpErr } = matchIds.length
   }
 
   return NextResponse.json({
-    tournament: { ...t, ...(arcade ?? {}), ...(adventure ? { adventure: true } : {}) },
+    tournament: { ...t, play_minutes: playMinutes, ...(arcade ?? {}), ...(adventure ? { adventure: true } : {}) },
     final_mark_style: finalMarkStyle,
     final,
     rotation_timer: rotationTimer,

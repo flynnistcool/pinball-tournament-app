@@ -5,6 +5,9 @@
 
 import { liveLeaderboard, toScore, type LiveRow, type MmData } from "@/lib/myMatch";
 import { pointsHistory } from "@/lib/rankChange";
+import { computePauseCounts } from "@/lib/pauseCount";
+import { computeProvisionalRotationPoints, matchPoints } from "@/lib/points";
+import { rotationBlocksFrom, rotationWaveMap } from "@/lib/rotationTurn";
 
 export type RecapFinal = {
   status: string | null;
@@ -30,21 +33,31 @@ export type TournamentRecap = {
   eloWinner: (RecapPerson & { delta: number; now: number }) | null;
   facts: { players: number; games: number; machines: number; scoreSum: number };
   /** 📋 Endstand wie im Live-Leaderboard (ohne Platzhalter) */
-  standings: (RecapPerson & { place: number; points: number; wins: number; games: number; eloDelta: number | null; isBot: boolean })[];
+  standings: (RecapPerson & { place: number; points: number; wins: number; games: number; eloDelta: number | null; eloEnd: number | null; pauses: number; avgPos: number | null; blockPoints: number[] | null; isBot: boolean })[];
   /** 📈 Platz je Durchgang/Runde (Index 0 = nach Schritt 1) */
   placeHistory: { steps: number; lines: (RecapPerson & { finalPlace: number; places: number[] })[] };
-  /** 🎯 meiste Punkte in einem einzigen Durchgang/Runde */
-  bestStep: (RecapPerson & { points: number; step: number }) | null;
+  /** 🔥 längste Siegesserie: Platz 1 in aufeinanderfolgenden Durchgängen/Runden (mind. 2) */
+  winStreak: { names: string[]; length: number; from: number; to: number } | null;
+  /** ⏭️ alle, die ausgesetzt haben (nur Round the Pinball, ohne Bots), meiste zuerst */
+  paused: { name: string; count: number }[];
   /** 🧊 am seltensten Letzter (mind. 3 Spiele) */
   steady: (RecapPerson & { lasts: number; games: number }) | null;
-  /** 🎰 Flipper mit den knappsten Ergebnissen (Abstand Platz 1 → 2) */
-  closestMachine: {
+  /** ⚡ die 5 knappsten Abstände zwischen zwei Nachbar-Plätzen (in % des höheren Scores, über alle Flipper) */
+  closest: {
     machine: string;
     machineIcon: string | null;
-    avgGapPct: number;
-    games: number;
-    closest: { a: string; b: string; gap: number };
-  } | null;
+    a: string;
+    b: string;
+    /** Platz, um den es ging (Platz des Vorderen) */
+    place: number;
+    gap: number;
+    pct: number;
+  }[];
+  /** Kopf: Format, Minuten je Durchgang (Round the Pinball), Datum, Ort */
+  format: string;
+  playMinutes: number | null;
+  date: string | null;
+  location: string | null;
 };
 
 function placesOf(points: Record<string, number>, ids: string[]): Map<string, number> {
@@ -216,11 +229,45 @@ export function tournamentRecap(data: MmData, final: RecapFinal = null): Tournam
   // 📋 Endstand (alle Zeilen, Bots inklusive – wie im Leaderboard)
   const winsAll: Record<string, number> = {};
   const gamesAll: Record<string, number> = {};
+  const posSumAll: Record<string, number> = {};
   for (const mp of data.match_players) {
     if (mp.absent || mp.position == null) continue;
     const id = String(mp.player_id);
     gamesAll[id] = (gamesAll[id] ?? 0) + 1;
+    posSumAll[id] = (posSumAll[id] ?? 0) + Number(mp.position);
     if (Number(mp.position) === 1) winsAll[id] = (winsAll[id] ?? 0) + 1;
+  }
+  // ⏭️ verpasste Durchgänge (nur Round the Pinball)
+  const pauses: Record<string, number> = rotation
+    ? computePauseCounts(
+        data.matches.map((m) => String(m.id)),
+        data.match_players as any,
+        rotationBlocksFrom(data.rounds as any, data.matches as any)
+      )
+    : {};
+  // 🧱 Round the Pinball mit nachgelegten Blöcken: Punkte je Block (wie TV-Spalten B1, B2 …)
+  const blockPts: Record<string, number[]> = {};
+  if (rotation) {
+    const blocks = rotationBlocksFrom(data.rounds as any, data.matches as any) as Record<string, string>;
+    const keys = Array.from(new Set(Object.values(blocks ?? {}))).sort();
+    if (keys.length > 1) {
+      const fmtOf = new Map(data.rounds.map((r) => [String(r.id), (r as { format?: string | null }).format ?? null]));
+      keys.forEach((key, bi) => {
+        const bMatches = data.matches.filter((m) => blocks[String(m.id)] === key);
+        const bIds = new Set(bMatches.map((m) => String(m.id)));
+        const bMps = data.match_players.filter((mp) => bIds.has(String(mp.match_id)));
+        const bExtra = computeProvisionalRotationPoints(bMatches as any, bMps as any);
+        for (const r of rows) {
+          let pts = 0;
+          for (const m of bMatches) {
+            const list = bMps.filter((x) => String(x.match_id) === String(m.id));
+            const mine = list.find((x) => String(x.player_id) === r.id);
+            if (mine?.position != null) pts += matchPoints(Number(mine.position), list.length, fmtOf.get(String(m.round_id)) ?? null);
+          }
+          (blockPts[r.id] ||= [])[bi] = pts + (bExtra[r.id] ?? 0);
+        }
+      });
+    }
   }
   const standings = rows
     .slice()
@@ -232,6 +279,11 @@ export function tournamentRecap(data: MmData, final: RecapFinal = null): Tournam
       wins: winsAll[r.id] ?? 0,
       games: gamesAll[r.id] ?? 0,
       eloDelta: lb.eloOn && !r.isBot && r.eloStart != null && r.eloNow != null ? Math.round(r.eloNow - r.eloStart) : null,
+      // Elo am Turnierende (bei beendeten Turnieren kommt eloNow schon aus end_ratings)
+      eloEnd: lb.eloOn && !r.isBot && r.eloNow != null ? Math.round(r.eloNow) : null,
+      pauses: pauses[r.id] ?? 0,
+      blockPoints: blockPts[r.id] ?? null,
+      avgPos: gamesAll[r.id] ? Math.round((posSumAll[r.id] / gamesAll[r.id]) * 100) / 100 : null,
       isBot: !!r.isBot,
     }));
 
@@ -252,19 +304,60 @@ export function tournamentRecap(data: MmData, final: RecapFinal = null): Tournam
     })),
   };
 
-  // 🎯 bester Durchgang / beste Runde
-  let bestStep: TournamentRecap["bestStep"] = null;
-  if (stepCount >= 2) {
-    for (let i = 0; i < stepCount; i++) {
-      for (const r of rows) {
-        if (r.isBot) continue;
-        const gain = (hist[i][r.id] ?? 0) - (i > 0 ? hist[i - 1][r.id] ?? 0 : 0);
-        if (gain > 0 && (!bestStep || gain > bestStep.points)) bestStep = { ...person(r), points: gain, step: i + 1 };
+  // 🔥 Siegesserie: je Spieler Platz je Durchgang (Rotation) bzw. Runde, längste Folge von Platz 1
+  let winStreak: TournamentRecap["winStreak"] = null;
+  {
+    const stepOf = new Map<string, number>(); // "match|player" → Schritt
+    if (rotation) {
+      const matchIds = data.matches.map((m) => String(m.id));
+      const blocks = rotationBlocksFrom(data.rounds as any, data.matches as any);
+      const wm = rotationWaveMap(matchIds, data.match_players as any, undefined, blocks);
+      for (const [k, w] of Array.from(wm.entries())) stepOf.set(k, Number(w));
+    } else {
+      const roundNo = new Map(data.rounds.map((r) => [String(r.id), Number(r.number ?? 0)]));
+      for (const mp of data.match_players) {
+        const no = roundNo.get(String(matchById.get(String(mp.match_id))?.round_id ?? "")) ?? 0;
+        if (no > 0) stepOf.set(String(mp.match_id) + "|" + String(mp.player_id), no);
       }
+    }
+    // Spieler → Schritt → bester Platz
+    const posBy = new Map<string, Map<number, number>>();
+    let maxStep = 0;
+    for (const mp of data.match_players) {
+      if (mp.absent || mp.position == null) continue;
+      const st = stepOf.get(String(mp.match_id) + "|" + String(mp.player_id));
+      if (!st) continue;
+      maxStep = Math.max(maxStep, st);
+      const m = posBy.get(String(mp.player_id)) ?? new Map<number, number>();
+      m.set(st, Math.min(m.get(st) ?? Infinity, Number(mp.position)));
+      posBy.set(String(mp.player_id), m);
+    }
+    let best = 1; // erst ab 2 in Folge interessant
+    const holders: { name: string; from: number; to: number }[] = [];
+    for (const r of rows) {
+      if (r.isBot) continue;
+      const m = posBy.get(r.id);
+      if (!m) continue;
+      let cur = 0;
+      for (let st = 1; st <= maxStep; st++) {
+        if (m.get(st) === 1) cur++;
+        else cur = 0;
+        if (cur > best) {
+          best = cur;
+          holders.length = 0;
+        }
+        // je Spieler nur einmal (die zuerst erreichte Serie dieser Länge)
+        if (cur === best && cur >= 2 && !holders.some((h) => h.name === r.name)) {
+          holders.push({ name: r.name, from: st - cur + 1, to: st });
+        }
+      }
+    }
+    if (holders.length) {
+      winStreak = { names: holders.map((h) => h.name), length: best, from: holders[0].from, to: holders[0].to };
     }
   }
 
-  // 🧊 Mister Konstant + 🎰 Flipper des Abends – je Spiel (Match) auswerten
+  // 🧊 Mister Konstant + ⚡ knappste Ergebnisse – je Spiel (Match) auswerten
   const perMatch = new Map<string, { id: string; pos: number | null; score: number | null }[]>();
   for (const mp of data.match_players) {
     if (mp.absent) continue;
@@ -274,7 +367,7 @@ export function tournamentRecap(data: MmData, final: RecapFinal = null): Tournam
     perMatch.set(k, list);
   }
   const lasts: Record<string, number> = {};
-  const machineGaps = new Map<string, { sum: number; n: number; best: { a: string; b: string; gap: number; pct: number } | null }>();
+  const closeAll: TournamentRecap["closest"] = [];
   const timeplay = String(data.tournament?.format ?? "").toLowerCase() === "timeplay";
   for (const [mid, list] of Array.from(perMatch.entries())) {
     const placed = list.filter((x) => x.pos != null);
@@ -284,17 +377,22 @@ export function tournamentRecap(data: MmData, final: RecapFinal = null): Tournam
     }
     if (timeplay) continue;
     const scored = list.filter((x) => x.score != null && (x.score as number) > 0).sort((a, b) => (b.score as number) - (a.score as number));
-    const mach = matchById.get(mid)?.machine_id;
-    if (scored.length < 2 || !mach) continue;
-    const gap = (scored[0].score as number) - (scored[1].score as number);
-    const pct = gap / (scored[0].score as number);
-    const g = machineGaps.get(String(mach)) ?? { sum: 0, n: 0, best: null };
-    g.sum += pct;
-    g.n++;
-    if (!g.best || pct < g.best.pct) {
-      g.best = { a: rowById.get(scored[0].id)?.name ?? "?", b: rowById.get(scored[1].id)?.name ?? "?", gap, pct };
+    const machId = matchById.get(mid)?.machine_id;
+    if (scored.length < 2 || !machId) continue;
+    const mach = machineById.get(String(machId));
+    for (let i = 0; i + 1 < scored.length; i++) {
+      const hi = scored[i].score as number;
+      const gap = hi - (scored[i + 1].score as number);
+      closeAll.push({
+        machine: String(mach?.name ?? "?"),
+        machineIcon: (mach?.icon_emoji ?? "").trim() || null,
+        a: rowById.get(scored[i].id)?.name ?? "?",
+        b: rowById.get(scored[i + 1].id)?.name ?? "?",
+        place: scored[i].pos ?? i + 1,
+        gap,
+        pct: Math.round((gap / hi) * 10000) / 100,
+      });
     }
-    machineGaps.set(String(mach), g);
   }
   let steady: TournamentRecap["steady"] = null;
   for (const r of rows) {
@@ -306,27 +404,11 @@ export function tournamentRecap(data: MmData, final: RecapFinal = null): Tournam
       steady = { ...person(r), lasts: l, games: g };
     }
   }
-  let closestMachine: TournamentRecap["closestMachine"] = null;
-  {
-    const entries = Array.from(machineGaps.entries());
-    const minGames = entries.some(([, g]) => g.n >= 2) ? 2 : 1;
-    let bestAvg = Infinity;
-    for (const [mid, g] of entries) {
-      if (g.n < minGames || !g.best) continue;
-      const avg = g.sum / g.n;
-      if (avg < bestAvg) {
-        bestAvg = avg;
-        const mach = machineById.get(mid);
-        closestMachine = {
-          machine: String(mach?.name ?? "?"),
-          machineIcon: (mach?.icon_emoji ?? "").trim() || null,
-          avgGapPct: Math.round(avg * 1000) / 10,
-          games: g.n,
-          closest: { a: g.best.a, b: g.best.b, gap: g.best.gap },
-        };
-      }
-    }
-  }
+  const closest = closeAll.sort((a, b) => a.pct - b.pct || a.gap - b.gap).slice(0, 5);
+
+  // Kopf
+  const tAny = data.tournament as { created_at?: string | null; play_minutes?: number | null; locations?: { name?: string | null } | null };
+  const pm = Number(tAny.play_minutes ?? NaN);
 
   return {
     name: String(data.tournament?.name ?? "Turnier"),
@@ -350,8 +432,16 @@ export function tournamentRecap(data: MmData, final: RecapFinal = null): Tournam
     },
     standings,
     placeHistory,
-    bestStep,
+    winStreak,
+    paused: rows
+      .filter((r) => !r.isBot && (pauses[r.id] ?? 0) > 0)
+      .map((r) => ({ name: r.name, count: pauses[r.id] ?? 0 }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
     steady,
-    closestMachine,
+    closest,
+    format: String(data.tournament?.format ?? ""),
+    playMinutes: rotation && Number.isFinite(pm) && pm > 0 ? pm : null,
+    date: tAny.created_at ?? null,
+    location: (tAny.locations?.name ?? "").trim() || null,
   };
 }

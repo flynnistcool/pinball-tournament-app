@@ -233,6 +233,8 @@ type MatchPlayer = {
   position: number | null;
   score: number | string | null;
   start_position?: number | null;
+  /** 🕐 nicht angetreten (pausiert / Nachzügler) – zählt als erledigt */
+  absent?: boolean | null;
 };
 type PublicTournament = {
   /** ⏱️ Round the Pinball: Timer-Stand vom Admin-iPad */
@@ -635,7 +637,8 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
           roundNo: roundById[m.round_id]?.number ?? 0,
           machineName: String(machine?.name ?? "—"),
           machineIcon: (machine?.icon_emoji ?? "").trim() || null,
-          finished: list.length > 0 && list.every((x) => x.position != null),
+          // fertig = jemand hat gespielt und alle haben einen Platz oder sind "nicht angetreten" (wie set-position)
+          finished: list.some((x) => x.position != null) && list.every((x) => x.position != null || x.absent === true),
           activePlayerId,
           highscore,
           holder,
@@ -819,7 +822,7 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
           const list = [...(mpsByMatch[m.id] ?? [])].sort(
             (a, b) => (a.start_position ?? 9999) - (b.start_position ?? 9999)
           );
-          const finished = list.length > 0 && list.every((x) => x.position != null);
+          const finished = list.some((x) => x.position != null) && list.every((x) => x.position != null || x.absent === true);
           // "▶ spielt" nur, wenn in diesem Match schon Scores eingetragen werden
           const usesScores = list.some((x) => toScore(x.score) != null);
           const activeId =
@@ -1410,6 +1413,11 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
   const contentRef = useRef<HTMLDivElement | null>(null);
   const [natural, setNatural] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   const [scale, setScale] = useState(1);
+  // verfügbare Fläche (für die RtP-Tabelle: Flipper-Spalten so breit, dass der Inhalt den Bildschirm füllt)
+  const [avail, setAvail] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  // Mindestbreite der Kopfzeile (Titel + Reiter) – hängt nicht von der Tabelle ab
+  const headerRef = useRef<HTMLDivElement | null>(null);
+  const [headerNeed, setHeaderNeed] = useState(0);
 
   useLayoutEffect(() => {
     const el = contentRef.current;
@@ -1424,6 +1432,13 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
       const availW = vp.clientWidth - 2 * FIT_PAD;
       const availH = vp.clientHeight - 2 * FIT_PAD;
       const s = Math.max(MIN_SCALE, Math.min(MAX_SCALE, availW / w, availH / h));
+      setAvail((prev) => (prev.w === availW && prev.h === availH ? prev : { w: availW, h: availH }));
+      const hd = headerRef.current;
+      if (hd) {
+        const kids = Array.from(hd.children) as HTMLElement[];
+        const need = kids.reduce((a, k) => a + k.offsetWidth, 0) + Math.max(0, kids.length - 1) * 40; // gap-10
+        setHeaderNeed((prev) => (Math.abs(prev - need) <= 2 ? prev : need));
+      }
       setNatural((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
       setScale((prev) => (Math.abs(prev - s) < 0.002 ? prev : s));
     };
@@ -1488,7 +1503,7 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
           }}
         >
           {/* Kopfzeile */}
-          <div className="mb-5 flex items-end justify-between gap-10">
+          <div ref={headerRef} className="mb-5 flex items-end justify-between gap-10">
             <div className="min-w-0">
               <div className="flex items-center gap-3 text-base font-semibold uppercase tracking-[0.2em] text-indigo-300">
                 <span>{FORMAT_LABEL[format] ?? format}</span>
@@ -1852,6 +1867,8 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
                   <RotationTable
                     rows={rowsTp}
                     columns={view.columns}
+                    // Zielbreite = Inhaltshöhe × Bildschirm-Seitenverhältnis (hängt nicht von der Tabellenbreite ab → kein Flackern)
+                    fillWidth={Math.max(headerNeed, natural.h > 0 && avail.h > 0 ? Math.floor((natural.h * avail.w) / avail.h) : 0)}
                     eloOn={view.eloOn}
                     recLookup={recLookup}
                     finished={isFinished}
@@ -2048,12 +2065,15 @@ function FinalHeadLine() {
 
 function RotationTable({
   rows,
-  columns,
+  columns: allColumns,
   eloOn,
   recLookup,
   finished = false,
   corner,
+  fillWidth = 0,
 }: {
+  /** gewünschte Gesamtbreite (Inhalt füllt den Bildschirm) – nur für die Scroll-Ansicht ab 8 Flippern */
+  fillWidth?: number;
   rows: Row[];
   columns: Column[];
   eloOn: boolean;
@@ -2086,30 +2106,177 @@ function RotationTable({
   }, [recPhase]);
 
   // 🧱 nachgelegte Runden: Spalten nach Block gruppieren (Kopfzeile + Trennstrich, frühere Blöcke blasser)
-  const lastBlock = columns.reduce((mx, c) => Math.max(mx, c.block), 0);
-  const blockGroups: { block: number; count: number; done: boolean }[] = [];
-  if (lastBlock > 1) {
-    for (const c of columns) {
-      const g = blockGroups[blockGroups.length - 1];
+  const groupsOf = (cols: Column[]) => {
+    const out: { block: number; count: number; done: boolean }[] = [];
+    for (const c of cols) {
+      const g = out[out.length - 1];
       if (g && g.block === c.block) {
         g.count++;
         g.done = g.done && c.finished;
-      } else blockGroups.push({ block: c.block, count: 1, done: c.finished });
+      } else out.push({ block: c.block, count: 1, done: c.finished });
     }
-  }
-  const blockStartCol = (i: number) => lastBlock > 1 && i > 0 && columns[i - 1].block !== columns[i].block;
+    return out;
+  };
+  const lastBlock = allColumns.reduce((mx, c) => Math.max(mx, c.block), 0);
+  const allGroups = lastBlock > 1 ? groupsOf(allColumns) : [];
   // aktueller Block = erster noch nicht fertiger (bei gleich angelegten 2 Blöcken läuft erst Block 1), sonst der letzte
-  const curBlock = blockGroups.find((g) => !g.done)?.block ?? lastBlock;
+  const curBlock = allGroups.find((g) => !g.done)?.block ?? lastBlock;
+
+  // 📺 höchstens 7 Flipper sichtbar (sonst wird alles winzig): NUR der Flipper-Bereich scrollt seitlich,
+  //    Platz/Spieler links und Punkte rechts bleiben stehen. Scrollt automatisch zum laufenden Block bzw.
+  //    ersten offenen Flipper; ◀ ▶ blättert je 7 Flipper (Maus/Wischen geht auch).
+  const MAX_COLS = 7;
+  const scrollMode = allColumns.length > MAX_COLS;
+  const columns = allColumns;
+  const autoStart = (() => {
+    if (!scrollMode) return 0;
+    const maxStart = allColumns.length - MAX_COLS;
+    const blockIdx = allColumns.findIndex((c) => c.block === curBlock);
+    const blockLen = allColumns.filter((c) => c.block === curBlock).length;
+    if (lastBlock > 1 && blockIdx >= 0 && blockLen <= MAX_COLS) return Math.min(blockIdx, maxStart);
+    const open = allColumns.findIndex((c) => !c.finished);
+    return open < 0 ? maxStart : Math.min(Math.max(0, open - 1), maxStart);
+  })();
+  // Scroll-Ansicht: Block-Punkte + Summe stecken in EINER festen Zelle (mehrere feste Zellen nebeneinander
+  // lassen bei border-collapse feine Fugen, durch die man die Flipper sieht)
+  const nRight = scrollMode ? 1 : (lastBlock > 1 ? lastBlock : 0) + 1;
+  const tableRef = useRef<HTMLTableElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [geo, setGeo] = useState<{ c0: number; c1: number; col: number; rightW: number; rights: number[] } | null>(null);
+  useLayoutEffect(() => {
+    if (!scrollMode) {
+      setGeo(null);
+      return;
+    }
+    const t = tableRef.current;
+    if (!t) return;
+    const measure = () => {
+      const tr = t.querySelector('tr[data-main="1"]') as HTMLTableRowElement | null;
+      if (!tr) return;
+      const cells = Array.from(tr.cells) as HTMLElement[];
+      if (cells.length < 3 + nRight) return;
+      const c0 = cells[0].offsetWidth;
+      const c1 = cells[1].offsetWidth;
+      const col = cells[2].offsetWidth;
+      const rc = cells.slice(cells.length - nRight);
+      const rights = rc.map((_, i) => rc.slice(i + 1).reduce((a, c) => a + c.offsetWidth, 0));
+      const rightW = rc.reduce((a, c) => a + c.offsetWidth, 0);
+      setGeo((prev) =>
+        prev && prev.c0 === c0 && prev.c1 === c1 && prev.col === col && prev.rightW === rightW && prev.rights.join() === rights.join()
+          ? prev
+          : { c0, c1, col, rightW, rights }
+      );
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(t);
+    return () => ro.disconnect();
+  }, [scrollMode, nRight, rows.length, allColumns.length]);
+  const sc = scrollMode && geo ? geo : null;
+  // Flipper-Spalten verbreitern, bis die Tabelle die Zielbreite erreicht (höchstens 340 px je Spalte).
+  // Hängt nur von fillWidth und den festen Spalten ab, nicht von der eigenen Breite → stabil.
+  const colMin =
+    sc && fillWidth > 0 ? Math.min(340, Math.max(0, Math.floor((fillWidth - sc.c0 - sc.c1 - sc.rightW) / MAX_COLS))) : 0;
+  const viewW = sc ? sc.c0 + sc.c1 + MAX_COLS * sc.col + sc.rightW : undefined;
+  // automatisch zum laufenden Block (nur wenn er sich ändert – Handscrollen bleibt sonst stehen)
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!sc || !el) return;
+    el.scrollTo({ left: autoStart * sc.col, behavior: "smooth" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoStart, sc?.col]);
+  const [firstVis, setFirstVis] = useState(0);
+  const page = (dir: -1 | 1) => {
+    const el = scrollRef.current;
+    if (!sc || !el) return;
+    el.scrollBy({ left: dir * MAX_COLS * sc.col, behavior: "smooth" });
+  };
+  // feste (sticky) Spalten brauchen einen deckenden Hintergrund
+  const STICKY_BG = "#151838";
+  // 1 px Schatten in Hintergrundfarbe deckt Rundungslücken; Trennlinie links als innerer Schatten
+  // (Tabellen-Rahmen wandern beim Scrollen nicht mit → dort würde man die Flipper durchsehen)
+  const RIGHT_BG = "#1a1d3d";
+  const leftSticky = (left: number): React.CSSProperties | undefined =>
+    sc ? { position: "sticky", left, zIndex: 5, background: STICKY_BG, boxShadow: `0 0 0 1px ${STICKY_BG}` } : undefined;
+  const rightSticky = (k: number): React.CSSProperties | undefined =>
+    sc
+      ? {
+          position: "sticky",
+          right: sc.rights[k] ?? 0,
+          zIndex: 5,
+          background: RIGHT_BG,
+          borderLeftColor: "transparent",
+          // rechts 6 px über den Rand hinaus decken (Rundung/Tabellenrand), links 1 px
+          boxShadow: `6px 0 0 0 ${RIGHT_BG}, 0 0 0 1px ${RIGHT_BG}` + (k === 0 ? ", inset 1px 0 0 rgba(255,255,255,0.12)" : ""),
+        }
+      : undefined;
+
+  const blockGroups = lastBlock > 1 ? groupsOf(columns) : [];
+  const blockStartCol = (i: number) => lastBlock > 1 && i > 0 && columns[i - 1].block !== columns[i].block;
   const oldBlock = (c: Column) => lastBlock > 1 && c.block < curBlock;
 
   return (
     <div className="overflow-hidden rounded-3xl bg-white/[0.04] ring-1 ring-white/10 shadow-2xl backdrop-blur">
+      {scrollMode ? (
+        <div
+          className="flex items-center justify-center gap-4 pb-4 pt-4 text-2xl font-semibold text-white/75"
+          // mittig über dem Flipper-Bereich (nicht über der ganzen Tabelle)
+          style={sc ? { width: viewW, paddingLeft: sc.c0 + sc.c1, paddingRight: sc.rightW } : undefined}
+        >
+          <button
+            type="button"
+            onClick={() => page(-1)}
+            disabled={firstVis <= 0}
+            className="rounded-xl bg-white/15 px-5 py-2 text-3xl font-black leading-none text-white ring-1 ring-white/20 hover:bg-white/25 disabled:opacity-25"
+          >
+            ◀
+          </button>
+          <span className="tabular-nums">
+            Flipper {firstVis + 1}–{Math.min(firstVis + MAX_COLS, allColumns.length)} von {allColumns.length}
+          </span>
+          <button
+            type="button"
+            onClick={() => page(1)}
+            disabled={firstVis + MAX_COLS >= allColumns.length}
+            className="rounded-xl bg-white/15 px-5 py-2 text-3xl font-black leading-none text-white ring-1 ring-white/20 hover:bg-white/25 disabled:opacity-25"
+          >
+            ▶
+          </button>
+        </div>
+      ) : null}
       {/* feste Basisgröße – das Einpassen auf den Bildschirm übernimmt scale() */}
-      <table className="w-full border-collapse text-[20px]">
+      <div className="relative" style={sc ? { width: viewW } : undefined}>
+      {sc ? (
+        // deckende Leiste über dem rechten Rand des Punkte-Kastens (verdeckt die letzten Pixel der Tabelle darunter)
+        <div
+          aria-hidden
+          className="pointer-events-none absolute right-0 top-0 z-20"
+          style={{ width: 4, bottom: 24, background: RIGHT_BG }}
+        />
+      ) : null}
+      <div
+        ref={scrollRef}
+        style={sc ? { width: viewW, overflowX: "auto", overflowY: "hidden", paddingBottom: 18, marginBottom: 6 } : undefined}
+        onScroll={(e) => {
+          if (!sc) return;
+          const v = Math.round((e.currentTarget as HTMLDivElement).scrollLeft / sc.col);
+          setFirstVis((prev) => (prev === v ? prev : v));
+        }}
+      >
+      <table
+        ref={tableRef}
+        // Scroll-Ansicht: getrennte Ränder – bei border-collapse setzt Chrome feste (sticky) Zellen ein paar Pixel
+        // daneben, dann sieht man die Flipper durch. Zeilenlinien dann an den Zellen statt an der Zeile.
+        className={
+          (scrollMode
+            ? "w-max border-separate border-spacing-0 [&_tbody_tr>td]:border-t [&_tbody_tr>td]:border-white/[0.07]"
+            : "w-full border-collapse") + " text-[20px]"
+        }
+      >
         <thead>
-          {blockGroups.length > 1 ? (
+          {lastBlock > 1 && blockGroups.length >= 1 ? (
             <tr>
-              <th colSpan={2} />
+              <th colSpan={2} style={leftSticky(0)} />
               {blockGroups.map((g, i) => (
                 <th
                   key={`${g.block}-${i}`}
@@ -2130,26 +2297,27 @@ function RotationTable({
                 </th>
               ))}
               {/* über den Block-Punktespalten + der Summe */}
-              <th colSpan={lastBlock + 1} className="border-l border-white/10 bg-white/[0.04] px-2 pt-3">
+              <th colSpan={scrollMode ? 1 : lastBlock + 1} style={rightSticky(0) && { ...rightSticky(0), right: 0 }} className={"border-l border-white/10 bg-white/[0.04] px-2 " + (scrollMode ? "pt-6" : "pt-3")}>
                 <div className="text-center text-xs font-semibold uppercase tracking-widest text-white/40">Punkte</div>
               </th>
             </tr>
           ) : null}
           <tr className="align-bottom">
             {corner ? (
-              <th colSpan={2} className="px-3 pb-3 pt-4 text-left align-top font-normal">
+              <th colSpan={2} style={leftSticky(0)} className="px-3 pb-3 pt-4 text-left align-top font-normal">
                 {/* freie Ecke: Duelle des Abends (feste Breite, Text bricht um) */}
                 <div className="w-[16em] whitespace-normal">{corner}</div>
               </th>
             ) : (
               <>
-                <th className="px-3 pb-3 pt-4" />
-                <th className="px-3 pb-3 pt-4" />
+                <th className="px-3 pb-3 pt-4" style={leftSticky(0)} />
+                <th className="px-3 pb-3 pt-4" style={sc ? leftSticky(sc.c0) : undefined} />
               </>
             )}
             {columns.map((c, ci) => (
               <th
                 key={c.matchId}
+                style={scrollMode && colMin > 0 ? { minWidth: colMin } : undefined}
                 className={
                   "px-2 pb-2 pt-3 text-center font-normal" +
                   (blockStartCol(ci) ? " border-l-2 border-sky-300/30" : "")
@@ -2177,11 +2345,34 @@ function RotationTable({
                 </div>
               </th>
             ))}
+            {scrollMode ? (
+              // eine feste Zelle: B1 B2 … PKT nebeneinander
+              <th style={rightSticky(0)} className="w-px whitespace-nowrap px-2 pb-3 pt-4 text-xs font-semibold uppercase tracking-normal">
+                <div className="flex items-end justify-end">
+                  {lastBlock > 1
+                    ? Array.from({ length: lastBlock }, (_, i) => (
+                        <span
+                          key={`bp-${i}`}
+                          className={"w-[44px] text-right " + (i + 1 < curBlock ? "text-white/40" : "text-sky-200/80")}
+                          title={`Punkte aus Block ${i + 1}`}
+                        >
+                          B{i + 1}
+                        </span>
+                      ))
+                    : null}
+                  <span className={"w-[64px] text-right " + (finished ? "text-white/60" : "text-emerald-300/80")}>
+                    {finished ? "Pkt" : "vorl."}
+                  </span>
+                </div>
+              </th>
+            ) : (
+              <>
             {/* 🧱 Punkte je Block (nur bei nachgelegten Runden), danach die Summe */}
             {lastBlock > 1
               ? Array.from({ length: lastBlock }, (_, i) => (
                   <th
                     key={`bp-${i}`}
+                    style={rightSticky(i)}
                     className={
                       "w-px whitespace-nowrap bg-white/[0.04] px-2 pb-3 pt-4 text-right text-xs font-semibold uppercase tracking-normal " +
                       (i === 0 ? "border-l border-white/10 " : "") +
@@ -2195,6 +2386,7 @@ function RotationTable({
               : null}
             {/* nur EINE Punktespalte: vor dem Ende "vorl." (vorläufig), danach "Pkt" (endgültig) */}
             <th
+              style={rightSticky(nRight - 1)}
               className={
                 "w-px whitespace-nowrap border-l border-white/10 bg-white/[0.04] px-2 pb-3 pt-4 text-right text-xs font-semibold uppercase tracking-normal " + // w-px = nur so breit wie nötig
                 (finished ? "text-white/60" : "text-emerald-300/80")
@@ -2202,6 +2394,8 @@ function RotationTable({
             >
               {finished ? "Pkt" : "vorl."}
             </th>
+              </>
+            )}
           </tr>
         </thead>
         <tbody>
@@ -2218,16 +2412,17 @@ function RotationTable({
                 </tr>
               ) : null}
               <tr
+                data-main="1"
                 className={`group border-t border-white/[0.07] transition-colors hover:bg-indigo-500/30 hover:outline hover:outline-[3px] hover:-outline-offset-[3px] hover:outline-indigo-300 ${r.placeholder ? "opacity-40 " : ""}${finalRowClass(fm, finalStyle)}${
                   p ? `bg-gradient-to-r ${p.row} to-transparent` : ""
                 }`}
               >
                 {/* w-px = Platz- und Spielerspalte nur so breit wie nötig → übriger Platz geht an die Flipper-Spalten */}
-                <td className="relative w-px py-2 pl-4 pr-2">
+                <td className="relative w-px py-2 pl-4 pr-2" style={leftSticky(0)}>
                   {p ? <span className={`absolute inset-y-1 left-0 w-1.5 rounded-r ${p.bar}`} /> : null}
                   <PlaceBadge place={r.place} total={r.total} />
                 </td>
-                <td className="w-px px-3 py-2">
+                <td className="w-px px-3 py-2" style={sc ? leftSticky(sc.c0) : undefined}>
                   <div className="flex max-w-[17em] items-center gap-3">
                     <PlayerAvatar row={r} />
                     <div className="min-w-0">
@@ -2302,6 +2497,37 @@ function RotationTable({
                     </td>
                   );
                 })}
+                {scrollMode ? (
+                  <td style={rightSticky(0)} className="w-px whitespace-nowrap px-2 py-2 tabular-nums">
+                    <div className="flex items-baseline justify-end">
+                      {lastBlock > 1
+                        ? Array.from({ length: lastBlock }, (_, i) => {
+                            const bp = r.blockPts?.[i];
+                            const v = bp ? (finished ? bp.real : bp.total) : 0;
+                            return (
+                              <span
+                                key={`bp-${i}`}
+                                className={
+                                  "w-[44px] text-right text-[1.05em] font-bold " +
+                                  (i + 1 < curBlock ? "text-white/45" : "text-sky-100/90")
+                                }
+                              >
+                                {v}
+                              </span>
+                            );
+                          })
+                        : null}
+                      <span
+                        className={`w-[64px] text-right text-[1.4em] font-extrabold ${
+                          !finished && r.extra > 0 ? "text-emerald-300" : "text-white"
+                        }`}
+                      >
+                        {finished ? r.real : r.total}
+                      </span>
+                    </div>
+                  </td>
+                ) : (
+                  <>
                 {lastBlock > 1
                   ? Array.from({ length: lastBlock }, (_, i) => {
                       const bp = r.blockPts?.[i];
@@ -2309,6 +2535,7 @@ function RotationTable({
                       return (
                         <td
                           key={`bp-${i}`}
+                          style={rightSticky(i)}
                           className={
                             "w-px whitespace-nowrap bg-white/[0.04] px-2 py-2 text-right text-[1.05em] font-bold tabular-nums " +
                             (i === 0 ? "border-l border-white/10 " : "") +
@@ -2321,12 +2548,15 @@ function RotationTable({
                     })
                   : null}
                 <td
+                  style={rightSticky(nRight - 1)}
                   className={`w-px whitespace-nowrap border-l border-white/10 bg-white/[0.04] px-2.5 py-2 text-right text-[1.4em] font-extrabold tabular-nums ${
                     !finished && r.extra > 0 ? "text-emerald-300" : "text-white"
                   }`}
                 >
                   {finished ? r.real : r.total}
                 </td>
+                  </>
+                )}
               </tr>
               {fmShow && finalStyle === "line" && idx === fmRes.cutAfter ? (
                 <tr>
@@ -2340,6 +2570,8 @@ function RotationTable({
           })}
         </tbody>
       </table>
+      </div>
+      </div>
     </div>
   );
 }
