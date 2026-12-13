@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { tournamentRecap, type RecapFinal, type RecapPerson } from "@/lib/tournamentRecap";
 import type { MmData } from "@/lib/myMatch";
+import RecapPlaceChart from "@/components/RecapPlaceChart";
 
 const fmt = new Intl.NumberFormat("de-DE");
 
@@ -203,6 +204,34 @@ export default function RecapPage({ params }: { params: { code: string } }) {
             </Tile>
           ) : null}
 
+          {recap.placeHistory.steps >= 2 && recap.placeHistory.lines.length >= 2 ? (
+            <Tile emoji="📈" title="Platz-Verlauf">
+              <RecapPlaceChart history={recap.placeHistory} stepLabel={recap.rotation ? "Durchgang" : "Runde"} />
+            </Tile>
+          ) : null}
+
+          {recap.bestStep || recap.steady ? (
+            <div className="grid grid-cols-2 gap-3">
+              {recap.bestStep ? (
+                <Tile emoji="🎯" title={recap.rotation ? "Bester Durchgang" : "Beste Runde"}>
+                  <div className="text-lg font-black leading-tight">{recap.bestStep.name}</div>
+                  <div className="text-sm text-neutral-500">
+                    <span className="font-bold text-emerald-600">+{recap.bestStep.points} Pkt</span> in{" "}
+                    {recap.rotation ? "Durchgang" : "Runde"} {recap.bestStep.step}
+                  </div>
+                </Tile>
+              ) : null}
+              {recap.steady ? (
+                <Tile emoji="🧊" title="Mister Konstant">
+                  <div className="text-lg font-black leading-tight">{recap.steady.name}</div>
+                  <div className="text-sm text-neutral-500">
+                    {recap.steady.lasts === 0 ? "nie Letzter" : `nur ${recap.steady.lasts}× Letzter`} in {recap.steady.games} Spielen
+                  </div>
+                </Tile>
+              ) : null}
+            </div>
+          ) : null}
+
           {recap.eloWinner ? (
             <Tile emoji="📈" title="Elo-Gewinner">
               <div className="flex items-center gap-3">
@@ -234,6 +263,24 @@ export default function RecapPage({ params }: { params: { code: string } }) {
             </Tile>
           ) : null}
 
+          {recap.closestMachine ? (
+            <Tile emoji="🎰" title="Flipper des Abends">
+              <div className="text-lg font-black">
+                {recap.closestMachine.machineIcon ? <span className="mr-1">{recap.closestMachine.machineIcon}</span> : null}
+                {recap.closestMachine.machine}
+              </div>
+              <div className="text-sm text-neutral-500">
+                die knappsten Spiele: im Schnitt nur {recap.closestMachine.avgGapPct.toLocaleString("de-DE")} % zwischen Platz 1 und 2
+                {recap.closestMachine.games > 1 ? ` (${recap.closestMachine.games} Spiele)` : ""}
+              </div>
+              <div className="mt-1 text-xs text-neutral-500">
+                Knappstes Spiel: {recap.closestMachine.closest.a} vor {recap.closestMachine.closest.b} – nur{" "}
+                <span className="font-bold tabular-nums text-neutral-700">{fmt.format(recap.closestMachine.closest.gap)}</span> Punkte
+                Abstand
+              </div>
+            </Tile>
+          ) : null}
+
           <Tile emoji="🔢" title="In Zahlen">
             <div className="grid grid-cols-2 gap-2 text-center">
               <div>
@@ -254,6 +301,44 @@ export default function RecapPage({ params }: { params: { code: string } }) {
               </div>
             </div>
           </Tile>
+
+          {recap.standings.length ? (
+            <Tile emoji="📋" title={recap.finished ? "Endstand" : "Aktueller Stand"}>
+              <div className="divide-y divide-neutral-100">
+                {recap.standings.map((r) => (
+                  <div key={r.id} className="flex items-center gap-2 py-1.5 text-sm">
+                    <span className="w-7 shrink-0 text-center font-black tabular-nums">
+                      {r.place >= 1 && r.place <= 3 ? medal[r.place] : r.place}
+                    </span>
+                    <Face p={r} size="h-7 w-7 text-sm" />
+                    <span className="min-w-0 flex-1 truncate font-semibold">
+                      {r.name}
+                      {r.isBot ? <span className="ml-1 text-xs">🤖</span> : null}
+                    </span>
+                    <span className="shrink-0 text-xs text-neutral-400" title="Siege">
+                      {r.wins}× 🥇
+                    </span>
+                    {r.eloDelta != null ? (
+                      <span
+                        className={`w-10 shrink-0 text-right text-xs font-semibold tabular-nums ${
+                          r.eloDelta > 0 ? "text-emerald-600" : r.eloDelta < 0 ? "text-rose-600" : "text-neutral-400"
+                        }`}
+                        title="Elo-Änderung"
+                      >
+                        {r.eloDelta > 0 ? "+" : ""}
+                        {r.eloDelta}
+                      </span>
+                    ) : null}
+                    <span className="w-12 shrink-0 text-right font-black tabular-nums">{r.points}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-1 flex justify-end gap-3 text-[10px] text-neutral-400">
+                {recap.standings.some((r) => r.eloDelta != null) ? <span>Elo ±</span> : null}
+                <span>Punkte</span>
+              </div>
+            </Tile>
+          ) : null}
 
           <button
             type="button"

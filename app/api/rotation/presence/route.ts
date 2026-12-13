@@ -71,6 +71,46 @@ function awayPlayers(matchIds: string[], mps: Mp[]): string[] {
   return Array.from(out);
 }
 
+/**
+ * Nach dem Pausieren: in den betroffenen Flippern Plätze nach Score vergeben, wenn alle, die nicht
+ * "nicht angetreten" sind, schon einen Score haben (wie autoAssignPositionsByScore im Admin).
+ * Gleichstand oder schon gesetzte Plätze → nichts anfassen. Danach Match/Runde wie set-position abschließen.
+ */
+async function placeCompletedMatches(sb: Sb, matchIds: string[], absentPlayerId: string): Promise<number> {
+  if (!matchIds.length) return 0;
+  const { data: rows } = await sb
+    .from("match_players")
+    .select("match_id, player_id, score, position, absent")
+    .in("match_id", matchIds);
+  const all = (rows ?? []) as { match_id: string; player_id: string; score: number | null; position: number | null; absent: boolean | null }[];
+  const roundsToCheck = new Set<string>();
+  let placed = 0;
+  for (const mid of matchIds) {
+    const inMatch = all.filter((x) => String(x.match_id) === mid);
+    const playing = inMatch.filter((x) => x.absent !== true && String(x.player_id) !== absentPlayerId);
+    if (!playing.length) continue;
+    if (!playing.every((x) => typeof x.score === "number" && Number.isFinite(x.score))) continue;
+    if (playing.some((x) => x.position != null)) continue;
+    const scores = playing.map((x) => Number(x.score));
+    if (new Set(scores).size !== scores.length) continue; // Gleichstand → Admin entscheidet
+    const sorted = [...playing].sort((a, b) => Number(b.score) - Number(a.score));
+    for (let i = 0; i < sorted.length; i++) {
+      await sb.from("match_players").update({ position: i + 1 }).eq("match_id", mid).eq("player_id", sorted[i].player_id);
+    }
+    await sb.from("matches").update({ status: "finished" }).eq("id", mid);
+    placed++;
+    const { data: mr } = await sb.from("matches").select("round_id").eq("id", mid).maybeSingle();
+    const rid = (mr as { round_id: string | null } | null)?.round_id;
+    if (rid) roundsToCheck.add(String(rid));
+  }
+  for (const rid of Array.from(roundsToCheck)) {
+    const { data: rm } = await sb.from("matches").select("status").eq("round_id", rid);
+    const done = (rm ?? []).length > 0 && ((rm ?? []) as { status: string | null }[]).every((x) => x.status === "finished");
+    if (done) await sb.from("rounds").update({ status: "finished" }).eq("id", rid);
+  }
+  return placed;
+}
+
 export async function GET(req: Request) {
   const code = (new URL(req.url).searchParams.get("code") ?? "").trim().toUpperCase();
   if (!code) return NextResponse.json({ ok: false, error: "code fehlt" }, { status: 400 });
@@ -107,7 +147,10 @@ export async function POST(req: Request) {
       const { error } = await sb.from("match_players").update({ absent: true }).eq("player_id", playerId).in("match_id", ids);
       if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
     }
-    return NextResponse.json({ ok: true, marked: ids.length });
+    // 🏁 Flipper, an denen alle anderen schon einen Score haben → jetzt gleich Plätze vergeben
+    //    (sonst passiert das erst beim nächsten Score-Eintrag – und der kommt dort nie, Nutzer 2026-12-13)
+    const placed = await placeCompletedMatches(sb, ids, playerId);
+    return NextResponse.json({ ok: true, marked: ids.length, placed });
   }
 
   // ✅ ist da: ab der aktuellen Stufe wieder mitspielen (Stufe OHNE seine eigenen Plätze bestimmen – die zählen ja als erledigt)

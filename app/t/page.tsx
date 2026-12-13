@@ -16416,7 +16416,89 @@ const tasksById = useMemo(() => {
     {isFinished ? (
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span>Dieses Turnier ist beendet. Alles Ändernde ist gesperrt (read-only).</span>
-        <RecapLink code={code} />
+        <div className="flex flex-wrap items-center gap-2">
+          <RecapLink code={code} />
+          {/* 🔓 Turnier wieder öffnen (Nutzer 2026-12-13) – nur Admin, nicht bei Arcade/Abenteuer */}
+          {isAdmin && !pbArcade && !pbAdventure ? (
+            <button
+              type="button"
+              disabled={busy}
+              className="rounded-xl border border-amber-300 bg-white px-3 py-1.5 text-sm font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  const cr = await fetch("/api/tournaments/reopen", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ code, check: true }),
+                  });
+                  const cj = await cr.json().catch(() => ({}));
+                  if (!cr.ok || cj?.ok === false) {
+                    alert(cj?.error ?? "Prüfung fehlgeschlagen");
+                    return;
+                  }
+                  type LaterT = { code: string; name: string };
+                  const fin: LaterT[] = Array.isArray(cj?.laterFinished) ? cj.laterFinished : [];
+                  const run: LaterT[] = Array.isArray(cj?.laterRunning) ? cj.laterRunning : [];
+                  const list = (xs: LaterT[]) => xs.map((x) => `• ${x.name}`).join("\n");
+                  if (cj?.blocked) {
+                    alert(
+                      "⛔ Wieder öffnen geht hier nicht.\n\n" +
+                        "Dieses Turnier ist von vor der Elo-Umstellung (18.11.). Beim erneuten Beenden würde die Elo der Spieler " +
+                        "absolut zurückgesetzt – die Elo-Änderungen aus " +
+                        (fin.length + run.length) +
+                        " späteren Turnier(en) mit denselben Spielern gingen verloren:\n" +
+                        list([...fin, ...run])
+                    );
+                    return;
+                  }
+                  let msg =
+                    "🔓 Turnier wieder öffnen?\n\nDanach kannst du wieder Scores eintragen und Runden anlegen. " +
+                    "Am Ende einfach noch einmal „Turnier beenden“ drücken – Wertung und Elo werden dann neu berechnet.";
+                  if (fin.length) {
+                    msg +=
+                      `\n\n⚠️ Achtung: Nach diesem Turnier wurden schon ${fin.length} Turnier(e) mit denselben Spielern beendet:\n` +
+                      list(fin) +
+                      "\n\nÄndert sich hier etwas, wird die Elo-Korrektur nachgebucht – diese späteren Turniere wurden aber mit den alten Elo-Werten gerechnet (Siegchancen und Elo-Verlauf dort leicht ungenau).";
+                  }
+                  if (run.length) {
+                    msg +=
+                      `\n\nℹ️ Danach angelegt und noch laufend: ${run.length} Turnier(e) mit denselben Spielern:\n` +
+                      list(run) +
+                      "\n\nDas wirkt sich nicht aus – die Elo-Änderung wird einfach dazugebucht.";
+                  }
+                  if (!fin.length && !run.length) {
+                    msg += "\n\n✅ Nach diesem Turnier gibt es kein neueres Turnier mit denselben Spielern – keine Probleme mit der Elo.";
+                  }
+                  if (!window.confirm(msg)) return;
+                  if (
+                    fin.length &&
+                    !window.confirm(
+                      `⚠️ Wirklich wieder öffnen?\n\nEs gibt schon ${fin.length} beendete(s) Turnier(e) danach – die Elo-Berechnung dort passt dann nicht mehr ganz genau.`
+                    )
+                  )
+                    return;
+                  const r = await fetch("/api/tournaments/reopen", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ code }),
+                  });
+                  const j = await r.json().catch(() => ({}));
+                  if (!r.ok || j?.ok === false) {
+                    alert(j?.error ?? "Turnier konnte nicht geöffnet werden");
+                    return;
+                  }
+                  setShowCelebration(false);
+                  await reloadAll();
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              🔓 Wieder öffnen
+            </button>
+          ) : null}
+        </div>
       </div>
     ) : (
       <>Du bist als Zuschauer eingeloggt. Änderungen sind deaktiviert.</>
