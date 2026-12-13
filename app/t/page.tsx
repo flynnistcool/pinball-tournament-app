@@ -132,6 +132,9 @@ import { roleOfUser } from "@/lib/authRoles";
 import RotationTimerOverlay from "@/components/RotationTimerOverlay";
 import ScoreInput from "@/components/ScoreInput";
 import { computeProvisionalRotationPoints, SUPER_FINAL_TP_BONUS } from "@/lib/points";
+import { rankChanges } from "@/lib/rankChange";
+import RankChangeBadge from "@/components/RankChangeBadge";
+import RecapLink from "@/components/RecapLink";
 import { PointsSystemButton, PointsSchemeLine, PointsGainBadge } from "@/components/PointsSystemInfo";
 import VersionBadge from "@/components/VersionBadge";
 import LiveTvButton from "@/components/LiveTvButton";
@@ -5150,6 +5153,21 @@ function MiniLeaderboard({
     [top, rotation]
   );
 
+  // ▲▼ Platz-Änderung seit der letzten fertigen Runde / dem letzten fertigen Durchgang (lib/rankChange.ts)
+  // Plätze über ALLE echten Spieler (nicht nur die angezeigten Top 8)
+  const rankDelta = useMemo(
+    () => {
+      const all = (rotation ? top : rows).filter((r: any) => !r?.isPlaceholder);
+      const places = computeCompetitionPlaces(all, valueOf);
+      return rankChanges(
+        { rotation, rounds, matches, match_players: matchPlayers },
+        all.map((r: any, i: number) => ({ id: String(r.id), place: places[i] }))
+      );
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [top, rows, rotation, rounds, matches, matchPlayers]
+  );
+
   // 🏆 Super-Finale (Top 4): wer wäre drin, wenn jetzt ein Finale gespielt würde? (lib/finalMark.ts, gleiche Logik wie Handy + TV)
   // Darstellung global per Admin-Schalter (FinalMarkSwitch): "line" | "bg" | "off"
   const finalStyle = useFinalMarkStyle();
@@ -5210,7 +5228,7 @@ function MiniLeaderboard({
               const lbPlace = topPlaces[index] ?? index + 1;
               const medalRow =
                 !r.isPlaceholder && valueOf(r) > 0 && !(finalStyle === "bg" && fm)
-                  ? ({ 1: ["from-amber-50", "bg-amber-400"], 2: ["from-slate-50", "bg-slate-300"], 3: ["from-orange-50", "bg-orange-400"] } as Record<number, [string, string]>)[lbPlace] ?? null
+                  ? ({ 1: ["from-amber-50", "bg-amber-400"], 2: ["from-slate-100", "bg-slate-400"], 3: ["from-orange-50", "bg-orange-400"] } as Record<number, [string, string]>)[lbPlace] ?? null
                   : null;
 
               return (
@@ -5275,9 +5293,9 @@ function MiniLeaderboard({
                       {emoji || initials}
                     </span>
                     <span className="truncate font-medium">{r.name}</span>
-                    {fm === "in" && finalStyle === "line" ? (
-                      <span className="shrink-0 text-xs" title="Wäre jetzt im Super-Finale (Top 4)">🏆</span>
-                    ) : fm === "tie" ? (
+                    <RankChangeBadge delta={r.isPlaceholder ? null : rankDelta[String(r.id)]} />
+                    {/* 🏆 am Namen entfernt (2026-12-13, zu unruhig) – Linie "Super-Finale" reicht */}
+                    {fm === "tie" ? (
                       <span className="shrink-0 text-xs" title="Gleichstand um den letzten Finalplatz – beim Finale-Start entscheiden Siege und Direktvergleich">⚖️</span>
                     ) : null}
                     <StreakFire n={winStreaks[String(r.id)]} mode={winStreakMode} />
@@ -11764,7 +11782,20 @@ if (joined)
                           </span>
                           📺
                         </a>
-                      ) : null}
+                      ) : (
+                        // 🎬 Beendetes Turnier: Rückblick (neuer Tab), ohne das Turnier zu öffnen
+                        <a
+                          href={`/s/${encodeURIComponent(t.code)}/rueckblick`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          title="Turnier-Rückblick in neuem Tab öffnen"
+                          aria-label="Turnier-Rückblick öffnen"
+                          className="ml-auto inline-flex shrink-0 items-center whitespace-nowrap rounded-full border-2 border-indigo-300 bg-white px-2.5 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-50"
+                        >
+                          🎬
+                        </a>
+                      )}
                     </div>
 
                     <div className="sm:col-[span_6_/_span_6]">
@@ -15981,6 +16012,7 @@ const tasksById = useMemo(() => {
                     <div className="text-2xl font-bold">
                       Glückwunsch! 🏆
                     </div>
+                    <RecapLink code={code} className="mt-2" />
                   </div>
 
                   <button
@@ -16382,7 +16414,10 @@ const tasksById = useMemo(() => {
 {locked && (
   <div className="mb-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-800">
     {isFinished ? (
-      <>Dieses Turnier ist beendet. Alles Ändernde ist gesperrt (read-only).</>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span>Dieses Turnier ist beendet. Alles Ändernde ist gesperrt (read-only).</span>
+        <RecapLink code={code} />
+      </div>
     ) : (
       <>Du bist als Zuschauer eingeloggt. Änderungen sind deaktiviert.</>
     )}

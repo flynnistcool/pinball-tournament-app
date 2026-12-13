@@ -8,6 +8,7 @@
 
 import { useMemo, useState } from "react";
 import { toScore, type MmData, type MmMatchPlayer } from "@/lib/myMatch";
+import { rotationActiveMap, rotationBlocksFrom, rotationProgress, rotationWaveMap } from "@/lib/rotationTurn";
 
 const fmt = new Intl.NumberFormat("de-DE");
 
@@ -18,11 +19,18 @@ type Line = {
   provisional: boolean;
   score: number | null;
   absent: boolean;
+  /** 🔵 Round the Pinball: spielt gerade (blau) / hat an diesem Flipper zuletzt einen Score eingetragen (blau umrandet) */
+  turn: "playing" | "last" | null;
 };
 type MatchView = { id: string; machine: string; icon: string | null; done: boolean; lines: Line[] };
 type RoundView = { id: string; number: number; done: boolean; oldBlock: boolean; matches: MatchView[] };
 
-function matchLines(list: MmMatchPlayer[], nameOf: (id: string) => string): { done: boolean; lines: Line[] } {
+function matchLines(
+  list: MmMatchPlayer[],
+  nameOf: (id: string) => string,
+  playingId: string | null = null,
+  lastId: string | null = null
+): { done: boolean; lines: Line[] } {
   const present = list.filter((mp) => !mp.absent);
   const done = present.length > 0 && present.every((mp) => mp.position != null);
   // vorläufiger Platz nach Score (nur Spieler mit Score; Gleichstand = gleicher Platz)
@@ -46,6 +54,7 @@ function matchLines(list: MmMatchPlayer[], nameOf: (id: string) => string): { do
       provisional: real == null && prov != null,
       score,
       absent,
+      turn: playingId === pid ? "playing" : lastId === pid ? "last" : null,
     };
   });
   const rank = (l: Line) => (l.absent ? 2_000_000 : l.place == null ? 1_000_000 : l.place);
@@ -68,6 +77,22 @@ export default function PhoneRoundsList({ data, meId }: { data: MmData; meId: st
     // 🧱 Round the Pinball: Runden mit gleichem created_at = ein Block. "Aktuell" ist der erste Block, der noch nicht
     //    fertig ist (bei gleich angelegten 2 Blöcken läuft erst Block 1); alles fertig → der neueste Block.
     const isRotation = String(data.tournament?.format ?? "").toLowerCase() === "rotation";
+    // 🔵 wer spielt gerade je Flipper (gleiche Logik wie Admin/Handy-Karte)
+    const rotIds = data.matches.map((m) => String(m.id));
+    const rotBlocks = isRotation ? rotationBlocksFrom(data.rounds, data.matches) : undefined;
+    const activeOf = isRotation ? rotationActiveMap(rotIds, data.match_players, undefined, rotBlocks) : {};
+    // 🔲 Rahmen: wer im LAUFENDEN Durchgang schon seinen Score eingetragen hat (neuer Durchgang → Rahmen weg)
+    const rotProg = isRotation ? rotationProgress(rotIds, data.match_players, undefined, rotBlocks) : null;
+    const waveOf = isRotation ? rotationWaveMap(rotIds, data.match_players, undefined, rotBlocks) : null;
+    // Hat im laufenden Durchgang noch niemand eingetragen → die aus dem Durchgang davor bleiben umrandet
+    let curWave = rotProg && !rotProg.done ? rotProg.current : null;
+    if (curWave != null && waveOf) {
+      const w = curWave;
+      const anyNow = data.match_players.some(
+        (mp) => !mp.absent && toScore(mp.score) != null && waveOf.get(String(mp.match_id) + "|" + String(mp.player_id)) === w
+      );
+      if (!anyNow && w > 1) curWave = w - 1;
+    }
     const created = data.rounds.map((r) => String(r.created_at ?? "")).filter(Boolean);
     const latestBlock = isRotation && new Set(created).size > 1 ? created.sort()[created.length - 1] : null;
     const out: RoundView[] = [];
@@ -78,7 +103,21 @@ export default function PhoneRoundsList({ data, meId }: { data: MmData; meId: st
         const list = byMatch.get(String(m.id)) ?? [];
         if (!list.length) continue;
         const mach = m.machine_id ? machines.get(String(m.machine_id)) : undefined;
-        const { done, lines } = matchLines(list, nameOf);
+        // Rahmen = an diesem Flipper im laufenden (bzw. eben beendeten) Durchgang eingetragen (je Flipper höchstens einer)
+        const playingId = isRotation ? activeOf[String(m.id)] ?? null : null;
+        let lastId: string | null = null;
+        if (isRotation && waveOf && curWave != null) {
+          const hit = list.find(
+            (mp) =>
+              !mp.absent &&
+              toScore(mp.score) != null &&
+              waveOf.get(String(mp.match_id) + "|" + String(mp.player_id)) === curWave
+          );
+          lastId = hit ? String(hit.player_id) : null;
+        }
+        const res = matchLines(list, nameOf, playingId, lastId);
+        const done = res.done;
+        const lines = res.done ? res.lines.map((l) => ({ ...l, turn: null })) : res.lines;
         const st = String(m.status ?? "");
         matches.push({
           id: String(m.id),
@@ -130,13 +169,18 @@ export default function PhoneRoundsList({ data, meId }: { data: MmData; meId: st
             >
               <span className="min-w-0 truncate font-black">
                 <span className="mr-1.5 text-neutral-400">{isOpen ? "▾" : "▸"}</span>
-                Runde {r.number || "?"}
                 {single ? (
-                  <span className="ml-2 font-bold text-neutral-700">
-                    {single.icon ? <span className="mr-1">{single.icon}</span> : null}
-                    {single.machine}
-                  </span>
-                ) : null}
+                  <>
+                    {/* erst der Flipper (fett), dann die Runde (normal) */}
+                    <span className="font-bold text-neutral-800">
+                      {single.icon ? <span className="mr-1">{single.icon}</span> : null}
+                      {single.machine}
+                    </span>
+                    <span className="ml-2 font-normal text-neutral-500">Runde {r.number || "?"}</span>
+                  </>
+                ) : (
+                  <>Runde {r.number || "?"}</>
+                )}
               </span>
               {r.done ? (
                 <span className="text-[11px] font-semibold text-neutral-400">fertig</span>
@@ -167,7 +211,12 @@ export default function PhoneRoundsList({ data, meId }: { data: MmData; meId: st
                       return (
                         <div
                           key={l.playerId}
-                          className={"flex items-center gap-2 border-t border-neutral-100 px-3 py-1.5 " + (isMe ? "bg-indigo-50" : "")}
+                          className={
+                            "flex items-center gap-2 border-t border-neutral-100 px-3 py-1.5 " +
+                            // eigene Zeile ohne Hinterlegung – das "du"-Abzeichen reicht (Nutzer 2026-12-13)
+                            (l.turn === "playing" ? "bg-sky-100" : l.turn === "last" ? "rounded-md ring-2 ring-inset ring-sky-400" : "")
+                          }
+                          title={l.turn === "playing" ? "spielt gerade" : l.turn === "last" ? "hat zuletzt eingetragen" : undefined}
                         >
                           <span
                             className={
@@ -192,6 +241,8 @@ export default function PhoneRoundsList({ data, meId }: { data: MmData; meId: st
                               <span className="text-xs text-neutral-400">nicht da</span>
                             ) : l.score != null ? (
                               <span className="font-bold">{fmt.format(l.score)}</span>
+                            ) : l.turn === "playing" ? (
+                              <span className="text-xs font-bold text-sky-700">spielt</span>
                             ) : l.place != null ? null : ( // z. B. Platz ohne Score eingetragen
                               <span className="text-xs text-neutral-400">noch offen</span>
                             )}

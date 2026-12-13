@@ -21,6 +21,8 @@ import PhoneMatchInsights from "@/components/PhoneMatchInsights";
 import RotationProgressBar from "@/components/RotationProgressBar";
 import PinballScore from "@/components/PinballScore";
 import PhonePodium from "@/components/PhonePodium";
+import RecapLink from "@/components/RecapLink";
+import PhoneStandingInfo from "@/components/PhoneStandingInfo"; // 📍 Wo stehe ich?
 import { rotationBlocksFrom, rotationProgress } from "@/lib/rotationTurn";
 import BestScorePhone from "@/components/BestScorePhone"; // 🏆 Best-Score
 import { RoundPointsBars } from "@/components/charts";
@@ -55,6 +57,8 @@ import { arcadeModeDef } from "@/lib/arcade";
 import { AdventurePhone } from "@/components/AdventurePublicView";
 import { computeFinalMarks, FINAL_MARK_TITLES } from "@/lib/finalMark"; // 🏆 Super-Finale-Markierung (Top 4)
 import { applyFinalMarkStyle, useFinalMarkStyle } from "@/components/useFinalMarkStyle";
+import { rankChanges } from "@/lib/rankChange"; // ▲▼ Platz-Änderung
+import RankChangeBadge from "@/components/RankChangeBadge";
 
 const POLL_MS = 6000;
 /** nach dem Speichern so lange Pause (Admin-Seite aktualisiert alle 12 s) */
@@ -288,7 +292,12 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
       {tab === "match" ? (
         finished ? (
           // 🏆 Turnier beendet: Siegerpodest statt "Mein Match"
-          <PhonePodium data={data} meId={me.playerId} />
+          <>
+            <PhonePodium data={data} meId={me.playerId} />
+            <div className="mt-3 text-center">
+              <RecapLink code={code} className="w-full py-3 text-base" />
+            </div>
+          </>
         ) : phFormat === "best_score" ? (
           // 🏆 Best-Score: Flipper wählen, anstellen, eigenen Score eintragen
           <BestScorePhone
@@ -303,7 +312,10 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
             onChanged={load}
           />
         ) : (
-          <MatchTab code={code} token={token} me={me} data={data} reload={load} repairAsk={repairAsk} setRepairAsk={setRepairAsk} />
+          <>
+            <PhoneStandingInfo code={code} data={data} meId={String(me.playerId)} />
+            <MatchTab code={code} token={token} me={me} data={data} reload={load} repairAsk={repairAsk} setRepairAsk={setRepairAsk} />
+          </>
         )
       ) : tab === "balance" ? (
         <PhoneScoreBalance code={code} data={data} meId={me.playerId} />
@@ -1260,7 +1272,7 @@ function initials(name: string): string {
 
 const MEDAL: Record<number, { badge: string; row: string; bar: string }> = {
   1: { badge: "bg-gradient-to-br from-amber-300 to-amber-500 text-amber-950 shadow", row: "from-amber-50", bar: "bg-amber-400" },
-  2: { badge: "bg-gradient-to-br from-slate-200 to-slate-400 text-slate-800 shadow", row: "from-slate-50", bar: "bg-slate-300" },
+  2: { badge: "bg-gradient-to-br from-slate-200 to-slate-400 text-slate-800 shadow", row: "from-slate-100", bar: "bg-slate-400" },
   3: { badge: "bg-gradient-to-br from-orange-300 to-orange-600 text-orange-950 shadow", row: "from-orange-50", bar: "bg-orange-400" }, // Bronze wie TV
 };
 
@@ -1345,6 +1357,15 @@ function BoardTab({ data, meId }: { data: MmData; meId: string }) {
     [data, sMode, finished]
   );
   const isRotation = String(data.tournament?.format ?? "").toLowerCase() === "rotation";
+  // ▲▼ Platz-Änderung seit der letzten fertigen Runde / dem letzten fertigen Durchgang
+  const rankDelta = useMemo(
+    () =>
+      rankChanges(
+        { rotation: isRotation, rounds: data.rounds, matches: data.matches, match_players: data.match_players },
+        rows.filter((r) => !r.placeholder && r.place > 0).map((r) => ({ id: r.id, place: r.place }))
+      ),
+    [data, rows, isRotation]
+  );
   const ifpaOn = useBadgeOn("player:ifpa"); // 🌍 IFPA-Weltrang am Namen
   // 🏆 Super-Finale (Top 4) – gleiche Logik wie Admin + TV, Darstellung per Admin-Schalter
   const finalStyle = useFinalMarkStyle();
@@ -1414,7 +1435,7 @@ function BoardTab({ data, meId }: { data: MmData; meId: string }) {
                       du
                     </span>
                   ) : null}
-                  {fm === "in" && finalStyle === "line" ? <span className="shrink-0 text-xs">🏆</span> : null}
+                  <RankChangeBadge delta={r.placeholder ? null : rankDelta[r.id]} />
                   {fm === "tie" ? <span className="shrink-0 text-xs">⚖️</span> : null}
                   <StreakFire n={streaks[r.id]} mode={sMode} />
                   <PauseBadge count={pauses[r.id]} />
@@ -1437,7 +1458,7 @@ function BoardTab({ data, meId }: { data: MmData; meId: string }) {
               </span>
             </div>
             {/* 🏆 schlichte Linie unter dem letzten Finalplatz */}
-            {fmShow && finalStyle === "line" && idx === fmRes.cutAfter ? <div className="mx-3 h-0.5 rounded bg-amber-300" title="Bis hier: Super-Finale (Top 4)" /> : null}
+            {fmShow && finalStyle === "line" && idx === fmRes.cutAfter ? <div className="mx-3 h-px bg-amber-300" title="Bis hier: Super-Finale (Top 4)" /> : null}
             </Fragment>
           );
         })}

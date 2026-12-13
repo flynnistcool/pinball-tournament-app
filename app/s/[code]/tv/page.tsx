@@ -68,6 +68,8 @@ import TvRotationTimer from "@/components/TvRotationTimer";
 import { isPremiere, personalForMachine, recordsForMachine, type ShownRecord } from "@/lib/matchRecords";
 import BestScoreTvStrip, { useBestScoreLive } from "@/components/BestScoreTvStrip"; // 🏆 Best-Score
 import { playingAt as bsPlayingAt } from "@/lib/bestScore"; // 🏆 Best-Score
+import { rankChanges } from "@/lib/rankChange"; // ▲▼ Platz-Änderung
+import RankChangeBadge from "@/components/RankChangeBadge";
 
 /** Highscore + 30-Tage-Highscore eines Flippers (null = nicht anzeigen, z. B. Timeplay/DYP) */
 type RecLookup = (machineName: string) => { best: ShownRecord | null; month: ShownRecord | null } | null;
@@ -300,6 +302,7 @@ type Row = {
   streak?: number; // 🔥 Serie (nur laufendes Turnier, siehe lib/winStreaks.ts)
   streakMode?: StreakMode;
   pauses?: number; // ⏭️ verpasste Durchgänge (Round the Pinball)
+  rankDelta?: number; // ▲▼ Plätze seit der letzten fertigen Runde / dem letzten fertigen Durchgang
 };
 
 // Turnierserie (gleiche Kategorie) – aus /api/public/series
@@ -557,6 +560,14 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
       const row: Row = { ...r, place };
       rows.push(row);
       lastHuman = row;
+    }
+    // ▲▼ Platz-Änderung (nicht bei Best-Score – dort zählen andere Punkte)
+    if (!isBestScore) {
+      const deltas = rankChanges(
+        { rotation: isRotation, rounds, matches, match_players: mps },
+        rows.filter((r) => !r.placeholder).map((r) => ({ id: String(r.id), place: r.place }))
+      );
+      for (const r of rows) if (!r.placeholder && deltas[String(r.id)]) r.rankDelta = deltas[String(r.id)];
     }
 
     // Spalten pro Flipper (Rotation + Best-Score), sortiert nach Rundennummer
@@ -2017,7 +2028,7 @@ function finalRowClass(fm: FinalMark, style: FinalMarkStyle): string {
 }
 function FinalNameMark({ fm, style }: { fm: FinalMark; style: FinalMarkStyle }) {
   if (fm === "tie") return <span className="shrink-0 text-[0.8em]" title={FINAL_MARK_TITLES.tie}>⚖️</span>;
-  if (fm === "in" && style === "line") return <span className="shrink-0 text-[0.8em]" title={FINAL_MARK_TITLES.in}>🏆</span>;
+  // 🏆 am Namen entfernt (2026-12-13, zu unruhig) – Linie "Super-Finale" reicht
   return null;
 }
 function FinalHeadLine() {
@@ -2219,6 +2230,7 @@ function RotationTable({
                         <span className="truncate font-bold leading-tight transition-colors group-hover:text-indigo-100">
                           {r.name}
                         </span>
+                        <RankChangeBadge delta={r.rankDelta} variant="tv" />
                         <FinalNameMark fm={fm} style={finalStyle} />
                         <StreakFire n={r.streak} mode={r.streakMode} variant="tv" />
                         <PauseBadge count={r.pauses} dark />
@@ -2314,7 +2326,7 @@ function RotationTable({
               {fmShow && finalStyle === "line" && idx === fmRes.cutAfter ? (
                 <tr>
                   <td colSpan={999} className="p-0">
-                    <div className="mx-4 h-0.5 rounded bg-amber-300/60" />
+                    <div className="mx-4 h-px bg-amber-300/50" />
                   </td>
                 </tr>
               ) : null}
@@ -2543,6 +2555,7 @@ function MatchTvView({
                 <div className="min-w-0 flex-1 text-[20px]">
                   <div className="flex items-center gap-2">
                     <span className="truncate font-bold leading-tight">{r.name}</span>
+                    <RankChangeBadge delta={r.rankDelta} variant="tv" />
                     <FinalNameMark fm={fm} style={finalStyle} />
                     <StreakFire n={r.streak} mode={r.streakMode} variant="tv" />
                     <PauseBadge count={r.pauses} dark />
@@ -2561,7 +2574,7 @@ function MatchTvView({
                 </div>
                 <div className="w-12 text-right text-[28px] font-extrabold tabular-nums">{r.real}</div>
               </div>
-              {fmShow && finalStyle === "line" && idx === fmRes.cutAfter ? <div className="mx-4 h-0.5 rounded bg-amber-300/60" /> : null}
+              {fmShow && finalStyle === "line" && idx === fmRes.cutAfter ? <div className="mx-4 h-px bg-amber-300/50" /> : null}
               </Fragment>
             );
           })}
@@ -3675,6 +3688,7 @@ function LeaderboardOnly({ rows, eloOn }: { rows: Row[]; eloOn: boolean }) {
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="truncate font-bold leading-tight">{r.name}</span>
+                        <RankChangeBadge delta={r.rankDelta} variant="tv" />
                         <StreakFire n={r.streak} mode={r.streakMode} variant="tv" />
                         <PauseBadge count={r.pauses} dark />
                         <TpChip tp={r.tp} bonus={r.tpBonus} />
