@@ -534,8 +534,13 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
         blockPts: blockPtsOf[p.id],
         place: 0,
         eloStart: p.profile_id != null ? startEloByProfile[p.profile_id] ?? null : null,
+        // beendetes Turnier: Elo am Turnierende (end_ratings) statt aktueller Elo
         eloNow:
-          prof?.rating != null && Number.isFinite(Number(prof.rating)) ? Number(prof.rating) : null,
+          p.profile_id != null && typeof (data as any)?.end_ratings?.[p.profile_id] === "number"
+            ? Number((data as any).end_ratings[p.profile_id])
+            : prof?.rating != null && Number.isFinite(Number(prof.rating))
+            ? Number(prof.rating)
+            : null,
         isBot: prof?.is_bot === true,
         botKind: prof?.bot_kind ?? null,
         botOwner: prof?.bot_owner_name ?? null,

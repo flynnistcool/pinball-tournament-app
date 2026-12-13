@@ -4830,7 +4830,7 @@ function Stats({ code, tournamentName }: { code: string; tournamentName: string 
                                 <span className="text-[12px] mr-2 text-neutral-700">
                                   Elo{" "}
                                 </span>{" "}
-                                {r.eloEnd != null ? Math.round(r.eloEnd) : "—"}
+                                {(r.eloNow ?? r.eloEnd) != null ? Math.round(r.eloNow ?? r.eloEnd) : "—"}
                               </span>
                             </div>
 

@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { NextResponse } from "next/server";
+import { tournamentEndRatings } from "@/lib/eloEndServer";
 import { avatarOrIfpa } from "@/lib/ifpaShared";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { matchPoints, superFinalTpBonus } from "@/lib/points";
@@ -121,6 +122,10 @@ sb
       startRatingByProfile[pid] = row.rating_before;
     }
   }
+
+  // 📈 Elo am Turnier-ENDE (nur beendete Turniere): sonst würde "Start → aktuelle Elo" verglichen
+  const endRatingByProfile: Record<string, number> =
+    (t as any).status === "finished" ? await tournamentEndRatings(sb, String(t.id)).catch(() => ({})) : {};
 
   const machineName: Record<string, string> = {};
   for (const m of (machines ?? []) as any[]) machineName[m.id] = m.name;
@@ -246,8 +251,11 @@ const rows = (players ?? []).map((p: any) => {
   const hist = history(p.id);
 
   const profileId = p.profile_id as string | null;
-  const eloEnd =
+  // aktuelle Elo (Abzeichen am Namen) vs. Elo am Turnierende (Start → Ende)
+  const eloNow =
     profileId ? profileRating[profileId] ?? null : null;
+  const eloEnd =
+    profileId ? endRatingByProfile[profileId] ?? eloNow : null;
   const eloStart =
     profileId ? startRatingByProfile[profileId] ?? null : null;
   const eloDelta =
@@ -279,6 +287,7 @@ const rows = (players ?? []).map((p: any) => {
     eloStart,
     eloEnd,
     eloDelta,
+    eloNow,
 
     // 🚫 Platzhalter / Ghost (profiles.exclude_from_stats): im Leaderboard blass, ohne Platz; nach Turnierende ausgeblendet
     isPlaceholder: profileId ? exclusions.placeholderProfileIds.has(String(profileId)) && !exclusions.botProfileIds.has(String(profileId)) : false,

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
+import { tournamentEndRatings } from "@/lib/eloEndServer";
 import { FINAL_MARK_STYLE_KEY, normalizeFinalMarkStyle } from "@/lib/finalMark";
 
 export async function GET(req: Request) {
@@ -109,6 +110,10 @@ const { data: matchPlayers, error: mpErr } = matchIds.length
     .select("profile_id, rating_before")
     .eq("tournament_id", t.id);
 
+  // 📈 Elo am Turnier-ENDE (nur beendete Turniere) – "Start → Ende" statt "Start → aktuelle Elo"
+  const endRatings: Record<string, number> =
+    t.status === "finished" ? await tournamentEndRatings(sb, String(t.id)).catch(() => ({})) : {};
+
   // Superfinale (falls gestartet) – für das Superfinale-Podest im Infobildschirm
   let final: {
     status: string | null;
@@ -206,6 +211,7 @@ const { data: matchPlayers, error: mpErr } = matchIds.length
     server_now: Date.now(), // TV: Uhr-Abgleich für die Restzeit
     profiles: profiles ?? [],
     start_ratings: startRatings ?? [],
+    end_ratings: endRatings,
     players: players ?? [],
     machines: machines ?? [],
     rounds: rounds ?? [],

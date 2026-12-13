@@ -48,6 +48,8 @@ export type MmData = {
   }[];
   /** Elo beim Turnierstart */
   start_ratings?: { profile_id: string; rating_before: number | null }[];
+  /** 📈 Elo am Turnierende je Profil (nur beendete Turniere) */
+  end_ratings?: Record<string, number>;
 };
 
 /**
@@ -312,7 +314,10 @@ export function liveLeaderboard(data: MmData): { rows: LiveRow[]; roundPointsMax
     const r = real[p.id] ?? 0;
     const e = extra[p.id] ?? 0;
     const prof = p.profile_id ? profById.get(String(p.profile_id)) : undefined;
-    const now = prof?.rating != null && Number.isFinite(Number(prof.rating)) ? Number(prof.rating) : null;
+    const cur = prof?.rating != null && Number.isFinite(Number(prof.rating)) ? Number(prof.rating) : null;
+    // beendetes Turnier: Elo am Turnierende statt aktueller Elo (sonst falscher Vergleich bei alten Turnieren)
+    const endV = p.profile_id ? data.end_ratings?.[String(p.profile_id)] : undefined;
+    const now = typeof endV === "number" && Number.isFinite(endV) ? endV : cur;
     return {
       id: String(p.id),
       name: String(p.name ?? "?"),
