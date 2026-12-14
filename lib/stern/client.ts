@@ -89,7 +89,12 @@ export async function sternPost<T = unknown>(url: string, body: unknown): Promis
   return sternRequest<T>("POST", url, body);
 }
 
-async function sternRequest<T>(method: "GET" | "POST", url: string, body?: unknown): Promise<T> {
+/** DELETE an Stern (z. B. Rangliste löschen). */
+export async function sternDelete(url: string): Promise<void> {
+  await sternRequest<unknown>("DELETE", url);
+}
+
+async function sternRequest<T>(method: "GET" | "POST" | "DELETE", url: string, body?: unknown): Promise<T> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const t = attempt === 0 ? await validToken() : await freshToken(true);
     state.requests += 1;
@@ -110,7 +115,12 @@ async function sternRequest<T>(method: "GET" | "POST", url: string, body?: unkno
     });
     if ((res.status === 401 || res.status === 403) && attempt === 0) continue;
     if (!res.ok) throw new SternError(`Stern antwortet mit ${res.status}`, res.status);
-    return (await res.json()) as T;
+    const text = await res.text();
+    try {
+      return (text ? JSON.parse(text) : null) as T;
+    } catch {
+      return null as T; // z. B. leere Antwort beim Löschen
+    }
   }
   throw new SternError("Stern-Anmeldung abgelehnt", 401);
 }

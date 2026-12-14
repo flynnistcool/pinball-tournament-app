@@ -1,3 +1,4 @@
+import { withSternSync } from "@/lib/stern/tournamentHook";
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { matchPoints, SUPER_FINAL_TP_BONUS } from "@/lib/points";
@@ -39,7 +40,7 @@ function superFinalBonusPoints(nFinalPlayers: number): number {
   return SUPER_FINAL_TP_BONUS; // zentral in lib/points.ts (auch für die Anzeige "6 TP + 2 🔥")
 }
 
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   const body = await req.json().catch(() => ({}));
   const code = String(body.code ?? "").trim().toUpperCase();
   if (!code) return NextResponse.json({ error: "Code fehlt" }, { status: 400 });
@@ -444,3 +445,6 @@ export async function POST(req: Request) {
 
   return NextResponse.json({ ok: true, results: resultRows.length });
 }
+
+// ⭐ Danach Stern-Ranglisten des Turniers abgleichen (ohne verknüpfte Stern-Flipper passiert nichts)
+export const POST = withSternSync(handlePost);

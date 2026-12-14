@@ -1,3 +1,4 @@
+import { withSternSync } from "@/lib/stern/tournamentHook";
 // 🏆 Best-Score: Turnier starten = Flipper-Matches erzeugen (Nutzer 2026-12-02)
 // POST { code, settings: { attemptsPerMachine, attemptsTotal, endAt }, useElo }
 // Je AKTIVEM Flipper eine Runde mit einem Match (Rundenformat "rotation" → gleiche Punkte wie Round the Pinball),
@@ -17,7 +18,7 @@ function fail(error: string, status: number) {
   return NextResponse.json({ ok: false, error }, { status });
 }
 
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   const body = await req.json().catch(() => ({}));
   const code = String(body?.code ?? "").trim().toUpperCase();
   if (!code) return fail("code fehlt", 400);
@@ -119,3 +120,6 @@ export async function POST(req: Request) {
 
   return NextResponse.json({ ok: true, machines: machines.length, players: players.length, settings });
 }
+
+// ⭐ Danach Stern-Ranglisten des Turniers abgleichen (ohne verknüpfte Stern-Flipper passiert nichts)
+export const POST = withSternSync(handlePost);

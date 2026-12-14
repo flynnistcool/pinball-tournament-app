@@ -1,38 +1,45 @@
-// 🏁 Stern-Rangliste je Turnier (nur Server!) – Tabelle aus supabase_stern_turniere.sql
+// 🏁 Stern-Ranglisten für Turniere (nur Server!) – Tabelle aus supabase_stern_turniere.sql + _2.sql
 //
-// Ablauf:
-//  1) Turnier-Flipper → Flipper der Location (gleicher Name) → Stern-Gerät (location_machines.stern_machine_id)
-//  2) createTournamentBoard(): legt bei Stern eine Heim-Rangliste mit genau diesen Geräten an (1 Anfrage)
-//  3) fetchTournamentBoards(): EINE Anfrage liefert alle Heim-Ranglisten samt Scores → in die Tabelle
-//  4) loadTournamentBoards(): Anzeige; Stern-Namen werden über profiles.stern_username Spielern zugeordnet
+// Stern merkt sich je Rangliste nur den BESTEN Score je Spieler und Flipper. Darum gilt eine Liste nur so lange,
+// bis eine Kombination Spieler + Flipper zum zweiten Mal drankommt – dann beginnt ein neuer Abschnitt mit neuer Liste.
+//   Round the Pinball → meist eine Liste je Block · Matchplay → oft mehrere Runden je Liste · Best-Score → eine Liste
 //
-// Wichtig: Eine Stern-Rangliste zeigt je Spieler und Spiel nur den BESTEN Score (mit Uhrzeit „When“).
-// Für „Best-Score“-Turniere passt das genau; spielt jemand denselben Flipper mehrmals (z. B. in mehreren
-// Runden), braucht es später eine eigene Rangliste je Runde (Spalte round_id ist dafür schon da).
+// syncTournament() ist der Abgleich (beliebig oft aufrufbar, macht nur, was fehlt):
+//   • laufender Abschnitt ohne Liste → bei Stern anlegen (alle verknüpften Turnier-Flipper)
+//   • früherer Abschnitt → abschließen: Spiele NACH closed_at zählen nicht mehr (Stern-Liste läuft noch kurz weiter,
+//     damit das letzte Spiel – ~1 Minute Verzögerung – noch ankommt)
+//   • Turnier beendet → alle Listen abschließen; cleanupBoards() löscht sie nach DELETE_AFTER_MS bei Stern
+// fetchTournamentBoards(): EINE Stern-Anfrage liefert alle Heim-Ranglisten samt Scores (höchstens ~1×/Minute).
 
 import { supabaseAdmin } from "@/lib/supabaseServer";
-import { STERN_API, STERN_CMS, sternGet, sternPost } from "./client";
+import { STERN_API, STERN_CMS, SternError, sternDelete, sternGet, sternPost } from "./client";
 import { readState, SternTablesMissing, writeState } from "./store";
 
-const FETCH_GAP_MS = 45 * 1000; // höchstens ~1 Abfrage pro Minute, egal wie viele Fenster offen sind
-const DEFAULT_HOURS = 12;
+const FETCH_GAP_MS = 45 * 1000;
+const BOARD_HOURS = 48; // Laufzeit bei Stern (wird nach dem Turnier ohnehin gelöscht)
+const GRACE_MS = 10 * 60 * 1000; // abgeschlossene Listen noch 10 Minuten abholen (verspätete Scores)
+const DELETE_AFTER_MS = GRACE_MS; // so lange nach Turnierende bei Stern löschen
 
 function check(error: { code?: string; message?: string } | null): void {
   if (!error) return;
-  if (error.code === "42P01" || error.code === "PGRST205" || /does not exist|could not find the table/i.test(error.message || "")) {
+  const msg = error.message || "";
+  if (error.code === "42P01" || error.code === "PGRST205" || /does not exist|could not find the table/i.test(msg)) {
     throw new SternTablesMissing("supabase_stern_turniere.sql");
   }
-  if (/stern_username|stern_machine_id/i.test(error.message || "")) throw new SternTablesMissing("supabase_stern_verknuepfung.sql");
-  throw new Error(error.message || "Datenbankfehler");
+  if (/segment|closed_at|stern_deleted_at|"rounds"|column .*rounds/i.test(msg) || error.code === "42703") throw new SternTablesMissing("supabase_stern_turniere_2.sql");
+  if (/stern_username|stern_machine_id/i.test(msg)) throw new SternTablesMissing("supabase_stern_verknuepfung.sql");
+  throw new Error(msg || "Datenbankfehler");
 }
 
 export type BoardMachine = { machine_id: string; name: string; stern_machine_id: number | null; title_code: string | null };
 export type BoardScore = { rank: number; score: number; userId: string; nickname: string; when: string; session: string | null; playerCount: number | null };
 export type BoardTitleScores = { title: string; scores: BoardScore[] };
+export type BoardRound = { id: string; number: number };
 export type BoardRow = {
   id: string;
   tournament_id: string;
-  round_id: string | null;
+  segment: number | null;
+  rounds: BoardRound[];
   suite_id: string;
   name: string;
   start_at: string;
@@ -40,9 +47,12 @@ export type BoardRow = {
   machines: BoardMachine[];
   scores: BoardTitleScores[];
   fetched_at: string | null;
+  closed_at: string | null;
+  stern_deleted_at: string | null;
   created_at: string;
 };
 type HomeLocation = { id: string; name: string };
+type TournamentInfo = { id: string; name: string; status: string; location_id: string | null };
 
 // ---------- Hilfen ----------
 
@@ -51,29 +61,30 @@ async function homeLocation(anyMachineId: number): Promise<HomeLocation> {
   const known = await readState<HomeLocation>("home_location");
   if (known?.id) return known;
   const m = await sternGet<{ location?: { pk?: number; name?: string } }>(`${STERN_CMS}/v1/portal/game_machines/${anyMachineId}`);
-  if (!m.location?.pk) throw new Error("Stern-Heimort nicht gefunden");
+  if (!m?.location?.pk) throw new Error("Stern-Heimort nicht gefunden");
   const loc = { id: String(m.location.pk), name: m.location.name || "Zuhause" };
   await writeState("home_location", loc);
   return loc;
 }
 
-/** Turnier-Flipper mit ihrem Stern-Gerät (über den Flipper-Namen an der Location) */
-export async function tournamentMachines(tournamentId: string): Promise<BoardMachine[]> {
-  const sb = supabaseAdmin();
-  const t = await sb.from("tournaments").select("id, location_id").eq("id", tournamentId).maybeSingle();
+async function tournamentInfo(tournamentId: string): Promise<TournamentInfo> {
+  const t = await supabaseAdmin().from("tournaments").select("id, name, status, location_id").eq("id", tournamentId).maybeSingle();
   check(t.error);
   if (!t.data) throw new Error("Turnier nicht gefunden");
+  return t.data as TournamentInfo;
+}
+
+/** Turnier-Flipper mit ihrem Stern-Gerät (über den Flipper-Namen an der Location) */
+export async function tournamentMachines(tournamentId: string, locationId?: string | null): Promise<BoardMachine[]> {
+  const sb = supabaseAdmin();
+  const locId = locationId === undefined ? (await tournamentInfo(tournamentId)).location_id : locationId;
+  if (!locId) return [];
+  const lm = await sb.from("location_machines").select("name, stern_machine_id").eq("location_id", locId).not("stern_machine_id", "is", null);
+  check(lm.error);
+  const byName = new Map(((lm.data || []) as { name: string; stern_machine_id: number }[]).map((r) => [r.name.trim().toLowerCase(), Number(r.stern_machine_id)]));
+  if (!byName.size) return [];
   const ms = await sb.from("machines").select("id, name, active").eq("tournament_id", tournamentId);
   check(ms.error);
-  const byName = new Map<string, number>();
-  const locId = (t.data as { location_id: string | null }).location_id;
-  if (locId) {
-    const lm = await sb.from("location_machines").select("name, stern_machine_id").eq("location_id", locId);
-    check(lm.error);
-    for (const r of (lm.data || []) as { name: string; stern_machine_id: number | null }[]) {
-      if (r.stern_machine_id) byName.set(r.name.trim().toLowerCase(), r.stern_machine_id);
-    }
-  }
   const sm = await sb.from("stern_machines").select("stern_machine_id, title_code");
   const codeOf = new Map(((sm.data || []) as { stern_machine_id: number; title_code: string | null }[]).map((r) => [Number(r.stern_machine_id), r.title_code]));
   return ((ms.data || []) as { id: string; name: string; active: boolean }[])
@@ -84,30 +95,54 @@ export async function tournamentMachines(tournamentId: string): Promise<BoardMac
     });
 }
 
-// ---------- Anlegen ----------
+// ---------- Abschnitte ----------
 
-export async function createTournamentBoard(tournamentId: string, hours = DEFAULT_HOURS): Promise<BoardRow> {
-  const sb = supabaseAdmin();
-  const t = await sb.from("tournaments").select("id, name").eq("id", tournamentId).maybeSingle();
-  check(t.error);
-  if (!t.data) throw new Error("Turnier nicht gefunden");
-  const existing = await sb.from("stern_tournament_boards").select("id").eq("tournament_id", tournamentId).is("round_id", null).maybeSingle();
-  check(existing.error);
-  if (existing.data) throw new Error("Für dieses Turnier gibt es schon eine Stern-Rangliste");
+type Segment = { index: number; rounds: BoardRound[]; finished: boolean };
 
-  const machines = await tournamentMachines(tournamentId);
+/** Runden in Abschnitte teilen: neuer Abschnitt, sobald Spieler + (Stern-)Flipper sich wiederholen */
+async function computeSegments(tournamentId: string, sternMachineIds: Set<string>): Promise<{ segments: Segment[]; active: number }> {
+  const r = await supabaseAdmin()
+    .from("rounds")
+    .select("id, number, status, matches(machine_id, match_players(player_id))")
+    .eq("tournament_id", tournamentId)
+    .order("number");
+  check(r.error);
+  type Raw = { id: string; number: number; status: string; matches: { machine_id: string | null; match_players: { player_id: string }[] }[] };
+  const segments: Segment[] = [];
+  let seen = new Set<string>();
+  for (const round of (r.data || []) as Raw[]) {
+    const pairs = new Set<string>();
+    for (const m of round.matches || []) {
+      if (!m.machine_id || !sternMachineIds.has(m.machine_id)) continue;
+      for (const p of m.match_players || []) pairs.add(`${p.player_id}|${m.machine_id}`);
+    }
+    const repeats = [...pairs].some((x) => seen.has(x));
+    if (!segments.length || repeats) {
+      segments.push({ index: segments.length + 1, rounds: [], finished: true });
+      seen = new Set();
+    }
+    const seg = segments[segments.length - 1];
+    seg.rounds.push({ id: round.id, number: round.number });
+    if (round.status !== "finished") seg.finished = false;
+    for (const x of pairs) seen.add(x);
+  }
+  const open = segments.find((s) => !s.finished);
+  return { segments, active: open ? open.index : segments.length };
+}
+
+// ---------- Stern: anlegen / löschen ----------
+
+async function createSternBoard(name: string, machines: BoardMachine[]): Promise<{ suite: string; start: Date; end: Date }> {
   const linked = machines.filter((m) => m.stern_machine_id && m.title_code);
   if (!linked.length) throw new Error("Keiner der Turnier-Flipper ist mit Stern verknüpft (⭐ Stern → 🔗 Verknüpfen)");
-
   const loc = await homeLocation(linked[0].stern_machine_id!);
   const start = new Date(Math.floor(Date.now() / 60000) * 60000);
-  const end = new Date(start.getTime() + Math.min(Math.max(hours, 1), 72) * 3600 * 1000);
-  const name = `Turnier ${String((t.data as { name: string }).name || "").trim()}`.slice(0, 50);
+  const end = new Date(start.getTime() + BOARD_HOURS * 3600 * 1000);
   const res = await sternPost<{ success?: boolean; message?: string; data?: { SuiteID?: string; message?: string } }>(
     `${STERN_API}/v1/portal/home-leaderboard/new/`,
     {
       Leaderboard: {
-        Name: name,
+        Name: name.slice(0, 50),
         HomeLocationName: loc.name,
         StartWhen: start.toISOString(),
         EndWhen: end.toISOString(),
@@ -121,59 +156,230 @@ export async function createTournamentBoard(tournamentId: string, hours = DEFAUL
       },
     }
   );
-  const suite = res.data?.SuiteID;
-  if (!suite) throw new Error(`Stern hat keine Rangliste angelegt: ${res.data?.message || res.message || "unbekannter Fehler"}`);
-  const ins = await sb
+  const suite = res?.data?.SuiteID;
+  if (!suite) throw new Error(`Stern hat keine Rangliste angelegt: ${res?.data?.message || res?.message || "unbekannter Fehler"}`);
+  return { suite, start, end };
+}
+
+async function deleteSternBoard(suite: string): Promise<void> {
+  try {
+    await sternDelete(`${STERN_API}/v1/portal/home-leaderboard/${encodeURIComponent(suite)}/`);
+  } catch (err) {
+    if (err instanceof SternError && err.status === 404) return; // schon weg
+    throw err;
+  }
+}
+
+// ---------- Abgleich ----------
+
+export type SyncResult = { changed: string[] };
+const inFlight = new Map<string, Promise<SyncResult>>();
+
+/** Abgleich eines Turniers (nur einer gleichzeitig je Turnier) */
+export function syncTournament(tournamentId: string): Promise<SyncResult> {
+  const running = inFlight.get(tournamentId);
+  if (running) return running;
+  const job = doSync(tournamentId).finally(() => inFlight.delete(tournamentId));
+  inFlight.set(tournamentId, job);
+  return job;
+}
+
+async function doSync(tournamentId: string): Promise<SyncResult> {
+  const sb = supabaseAdmin();
+  const changed: string[] = [];
+  const t = await tournamentInfo(tournamentId);
+  const bs = await sb.from("stern_tournament_boards").select("*").eq("tournament_id", tournamentId);
+  check(bs.error);
+  const boards = (bs.data || []) as BoardRow[];
+  const now = new Date().toISOString();
+
+  // Turnier beendet → alle Listen abschließen (gelöscht wird später in cleanupBoards)
+  if (t.status === "finished") {
+    for (const b of boards.filter((x) => !x.closed_at)) {
+      check((await sb.from("stern_tournament_boards").update({ closed_at: now }).eq("id", b.id)).error);
+      changed.push(`„${b.name}“ abgeschlossen`);
+    }
+    return { changed };
+  }
+
+  const machines = await tournamentMachines(tournamentId, t.location_id);
+  const linked = machines.filter((m) => m.stern_machine_id && m.title_code);
+  if (!linked.length) return { changed };
+  const { segments, active } = await computeSegments(tournamentId, new Set(linked.map((m) => m.machine_id)));
+  if (!segments.length) return { changed };
+
+  // Runden-Zuordnung bestehender Listen aktuell halten
+  for (const b of boards) {
+    const seg = b.segment ? segments[b.segment - 1] : null;
+    if (seg && JSON.stringify(seg.rounds) !== JSON.stringify(b.rounds || [])) {
+      check((await sb.from("stern_tournament_boards").update({ rounds: seg.rounds }).eq("id", b.id)).error);
+    }
+  }
+  if (boards.some((b) => b.segment === active)) return { changed };
+
+  // Frühere Listen abschließen, neue anlegen
+  for (const b of boards.filter((x) => !x.closed_at && (x.segment === null || x.segment < active))) {
+    check((await sb.from("stern_tournament_boards").update({ closed_at: now }).eq("id", b.id)).error);
+    changed.push(`„${b.name}“ abgeschlossen`);
+  }
+  const seg = segments[active - 1];
+  const nums = seg.rounds.map((r) => r.number);
+  const name = `${String(t.name || "Turnier").trim().slice(0, 34)} · Liste ${active}`;
+  const created = await createSternBoard(name, machines);
+  const ins = await sb.from("stern_tournament_boards").insert({
+    tournament_id: tournamentId,
+    segment: active,
+    rounds: seg.rounds,
+    suite_id: created.suite,
+    name,
+    start_at: created.start.toISOString(),
+    end_at: created.end.toISOString(),
+    machines,
+  });
+  if (ins.error) {
+    // z. B. gleichzeitig schon angelegt (eindeutig je Abschnitt) → doppelte Stern-Liste wieder entfernen
+    await deleteSternBoard(created.suite).catch(() => undefined);
+    if (ins.error.code === "23505") return { changed };
+    check(ins.error);
+  }
+  changed.push(`Liste ${active} angelegt (Runde ${nums[0]}${nums.length > 1 ? `–${nums[nums.length - 1]}` : ""})`);
+  return { changed };
+}
+
+type StatusJoin = { tournaments: { status: string } | { status: string }[] | null };
+const statusOf = (r: StatusJoin) => (Array.isArray(r.tournaments) ? r.tournaments[0]?.status : r.tournaments?.status);
+
+/** Abgeschlossene Listen beendeter Turniere nach der Wartezeit bei Stern löschen – vorher letzten Stand holen */
+export async function cleanupBoards(): Promise<number> {
+  const sb = supabaseAdmin();
+  const before = new Date(Date.now() - DELETE_AFTER_MS).toISOString();
+  const r = await sb
     .from("stern_tournament_boards")
-    .insert({ tournament_id: tournamentId, suite_id: suite, name, start_at: start.toISOString(), end_at: end.toISOString(), machines })
-    .select("*")
-    .single();
-  check(ins.error);
-  return ins.data as BoardRow;
+    .select("id, suite_id, closed_at, fetched_at, tournaments!inner(status)")
+    .is("stern_deleted_at", null)
+    .not("closed_at", "is", null)
+    .lt("closed_at", before);
+  check(r.error);
+  type Raw = StatusJoin & { id: string; suite_id: string; closed_at: string; fetched_at: string | null };
+  const due = ((r.data || []) as unknown as Raw[]).filter((b) => statusOf(b) === "finished");
+  if (!due.length) return 0;
+  if (due.some((b) => !b.fetched_at || Date.parse(b.fetched_at) < Date.parse(b.closed_at) + 90 * 1000)) {
+    await fetchTournamentBoards(true, due.map((b) => b.id));
+  }
+  let n = 0;
+  for (const b of due) {
+    await deleteSternBoard(b.suite_id);
+    check((await sb.from("stern_tournament_boards").update({ stern_deleted_at: new Date().toISOString() }).eq("id", b.id)).error);
+    n += 1;
+  }
+  return n;
 }
 
 // ---------- Scores abholen ----------
 
 type RawBoard = { SuiteID?: string; scores?: { Leaderboard?: { Title?: string }; Scores?: Record<string, unknown>[] }[] };
 
-export async function fetchTournamentBoards(force = false): Promise<{ fetched: boolean; boards: number; skipped?: string }> {
+function parseScores(raw: RawBoard): BoardTitleScores[] {
+  return (raw.scores || []).map((blk) => ({
+    title: String(blk.Leaderboard?.Title || ""),
+    scores: (blk.Scores || []).map((s) => ({
+      rank: Number(s.Rank) || 0,
+      score: Number(s.Score) || 0,
+      userId: String(s.UserID ?? ""),
+      nickname: String(s.Nickname ?? ""),
+      when: String(s.When ?? ""),
+      session: s.Session ? String(s.Session) : null,
+      playerCount: s.PlayerCount === undefined ? null : Number(s.PlayerCount),
+    })),
+  }));
+}
+
+/** Abgeschlossene Liste: Spiele nach closed_at gehören nicht mehr dazu → dort alten Stand behalten */
+function mergeClosed(old: BoardTitleScores[], fresh: BoardTitleScores[], closedAt: string): BoardTitleScores[] {
+  const limit = Date.parse(closedAt);
+  const titles = new Set([...old.map((t) => t.title), ...fresh.map((t) => t.title)]);
+  return [...titles].map((title) => {
+    const o = old.find((t) => t.title === title)?.scores || [];
+    const f = fresh.find((t) => t.title === title)?.scores || [];
+    const users = new Set([...o.map((s) => s.userId), ...f.map((s) => s.userId)]);
+    const scores = [...users]
+      .map((u) => {
+        const n = f.find((s) => s.userId === u);
+        if (n && Date.parse(n.when) <= limit) return n;
+        return o.find((s) => s.userId === u) || null;
+      })
+      .filter((s): s is BoardScore => s !== null)
+      .sort((a, b) => b.score - a.score);
+    return { title, scores };
+  });
+}
+
+export async function fetchTournamentBoards(force = false, onlyIds?: string[]): Promise<{ fetched: boolean; boards: number; skipped?: string }> {
   const sb = supabaseAdmin();
-  const open = await sb.from("stern_tournament_boards").select("id, suite_id, end_at, machines").gte("end_at", new Date(Date.now() - 3600 * 1000).toISOString());
+  const graceStart = new Date(Date.now() - GRACE_MS).toISOString();
+  let q = sb
+    .from("stern_tournament_boards")
+    .select("id, suite_id, end_at, machines, scores, closed_at")
+    .is("stern_deleted_at", null)
+    .gte("end_at", new Date(Date.now() - 3600 * 1000).toISOString());
+  q = onlyIds?.length ? q.in("id", onlyIds) : q.or(`closed_at.is.null,closed_at.gt."${graceStart}"`);
+  const open = await q;
   check(open.error);
-  const boards = (open.data || []) as Pick<BoardRow, "id" | "suite_id" | "end_at" | "machines">[];
+  const boards = (open.data || []) as Pick<BoardRow, "id" | "suite_id" | "end_at" | "machines" | "scores" | "closed_at">[];
   if (!boards.length) return { fetched: false, boards: 0, skipped: "keine laufende Turnier-Rangliste" };
   const last = await readState<{ at: string }>("tournament_boards_fetch");
   if (!force && last && Date.now() - Date.parse(last.at) < FETCH_GAP_MS) return { fetched: false, boards: boards.length, skipped: "gerade erst geholt" };
 
-  const anyMachine = boards.flatMap((b) => b.machines).find((m) => m.stern_machine_id)?.stern_machine_id;
+  const anyMachine = boards.flatMap((b) => b.machines || []).find((m) => m.stern_machine_id)?.stern_machine_id;
   if (!anyMachine) return { fetched: false, boards: boards.length, skipped: "keine Stern-Geräte" };
   const loc = await homeLocation(anyMachine);
   await writeState("tournament_boards_fetch", { at: new Date().toISOString() });
   const list = await sternGet<{ data?: RawBoard[] }>(`${STERN_API}/v2/portal/home-leaderboards/?event_state=all&location=${encodeURIComponent(loc.id)}`);
   const at = new Date().toISOString();
   for (const b of boards) {
-    const raw = (list.data || []).find((x) => x.SuiteID === b.suite_id);
+    const raw = (list?.data || []).find((x) => x.SuiteID === b.suite_id);
     if (!raw) continue;
-    const scores: BoardTitleScores[] = (raw.scores || []).map((blk) => ({
-      title: String(blk.Leaderboard?.Title || ""),
-      scores: (blk.Scores || []).map((s) => ({
-        rank: Number(s.Rank) || 0,
-        score: Number(s.Score) || 0,
-        userId: String(s.UserID ?? ""),
-        nickname: String(s.Nickname ?? ""),
-        when: String(s.When ?? ""),
-        session: s.Session ? String(s.Session) : null,
-        playerCount: s.PlayerCount === undefined ? null : Number(s.PlayerCount),
-      })),
-    }));
+    const fresh = parseScores(raw);
+    const scores = b.closed_at ? mergeClosed(b.scores || [], fresh, b.closed_at) : fresh;
     check((await sb.from("stern_tournament_boards").update({ scores, fetched_at: at }).eq("id", b.id)).error);
   }
   return { fetched: true, boards: boards.length };
 }
 
+/** Regelmäßiger Takt: laufende Turniere abgleichen, Scores holen, Beendetes aufräumen */
+export async function tickTournaments(force = false) {
+  const sb = supabaseAdmin();
+  const since = new Date(Date.now() - 3 * 86400 * 1000).toISOString();
+  const ts = await sb.from("tournaments").select("id, location_id").neq("status", "finished").gte("created_at", since);
+  check(ts.error);
+  const changed: string[] = [];
+  for (const t of (ts.data || []) as { id: string; location_id: string | null }[]) {
+    if (t.location_id) changed.push(...(await syncTournament(t.id)).changed);
+  }
+  // Beendete Turniere mit noch offener Liste ebenfalls abschließen
+  const openBoards = await sb.from("stern_tournament_boards").select("tournament_id, tournaments!inner(status)").is("closed_at", null);
+  check(openBoards.error);
+  for (const b of (openBoards.data || []) as unknown as (StatusJoin & { tournament_id: string })[]) {
+    if (statusOf(b) === "finished") changed.push(...(await syncTournament(b.tournament_id)).changed);
+  }
+  const fetch = await fetchTournamentBoards(force);
+  const deleted = await cleanupBoards();
+  return { changed, deleted, fetch };
+}
+
 // ---------- Anzeige ----------
 
-export type TournamentWithBoard = {
+export type MatchedScore = {
+  nickname: string;
+  profileName: string | null;
+  machineName: string | null;
+  title: string;
+  score: number;
+  when: string;
+  playerCount: number | null;
+};
+export type BoardView = BoardRow & { matched: MatchedScore[] };
+export type TournamentWithBoards = {
   id: string;
   code: string;
   name: string;
@@ -181,49 +387,53 @@ export type TournamentWithBoard = {
   status: string;
   created_at: string;
   machines: BoardMachine[];
-  board: BoardRow | null;
-  /** Stern-Scores mit zugeordnetem Spieler und Flipper */
-  matched: { nickname: string; profileName: string | null; machineName: string | null; title: string; score: number; when: string; playerCount: number | null }[];
+  boards: BoardView[];
 };
 
-export async function loadTournamentBoards(): Promise<TournamentWithBoard[]> {
+export async function loadTournamentBoards(): Promise<TournamentWithBoards[]> {
   const sb = supabaseAdmin();
   const since = new Date(Date.now() - 14 * 86400 * 1000).toISOString();
   const ts = await sb
     .from("tournaments")
-    .select("id, code, name, format, status, created_at")
+    .select("id, code, name, format, status, created_at, location_id")
     .gte("created_at", since)
     .order("created_at", { ascending: false })
     .limit(30);
   check(ts.error);
-  const tournaments = (ts.data || []) as Omit<TournamentWithBoard, "machines" | "board" | "matched">[];
+  const tournaments = (ts.data || []) as (Omit<TournamentWithBoards, "machines" | "boards"> & { location_id: string | null })[];
   if (!tournaments.length) return [];
-  const bs = await sb.from("stern_tournament_boards").select("*").in("tournament_id", tournaments.map((t) => t.id)).is("round_id", null);
+  const bs = await sb.from("stern_tournament_boards").select("*").in("tournament_id", tournaments.map((t) => t.id)).order("created_at");
   check(bs.error);
-  const boardOf = new Map(((bs.data || []) as BoardRow[]).map((b) => [b.tournament_id, b]));
+  const boards = (bs.data || []) as BoardRow[];
   const ps = await sb.from("profiles").select("name, stern_username").not("stern_username", "is", null);
   check(ps.error);
   const profileOf = new Map(((ps.data || []) as { name: string; stern_username: string }[]).map((p) => [p.stern_username.trim().toLowerCase(), p.name]));
 
-  const out: TournamentWithBoard[] = [];
-  for (const t of tournaments) {
-    const board = boardOf.get(t.id) || null;
-    // Flipper nur für laufende Turniere ohne Rangliste nachschlagen (spart Datenbank-Abfragen)
-    const machines = board ? board.machines : t.status === "finished" ? [] : await tournamentMachines(t.id);
-    const machineOfTitle = new Map(machines.filter((m) => m.title_code).map((m) => [m.title_code!, m.name]));
-    const matched = (board?.scores || []).flatMap((blk) =>
-      blk.scores.map((s) => ({
-        nickname: s.nickname,
-        profileName: profileOf.get(s.nickname.trim().toLowerCase()) ?? null,
-        machineName: machineOfTitle.get(blk.title) ?? null,
-        title: blk.title,
-        score: s.score,
-        when: s.when,
-        playerCount: s.playerCount,
-      }))
-    );
-    matched.sort((a, b) => Date.parse(b.when) - Date.parse(a.when));
-    out.push({ ...t, machines, board, matched });
+  const out: TournamentWithBoards[] = [];
+  for (const { location_id, ...t } of tournaments) {
+    const own = boards.filter((b) => b.tournament_id === t.id);
+    // Flipper nur für laufende Turniere nachschlagen (spart Datenbank-Abfragen)
+    const machines = own.length ? own[own.length - 1].machines : t.status === "finished" ? [] : await tournamentMachines(t.id, location_id);
+    out.push({
+      ...t,
+      machines,
+      boards: own.map((b) => {
+        const machineOfTitle = new Map((b.machines || []).filter((m) => m.title_code).map((m) => [m.title_code!, m.name]));
+        const matched = (b.scores || []).flatMap((blk) =>
+          blk.scores.map((s) => ({
+            nickname: s.nickname,
+            profileName: profileOf.get(s.nickname.trim().toLowerCase()) ?? null,
+            machineName: machineOfTitle.get(blk.title) ?? null,
+            title: blk.title,
+            score: s.score,
+            when: s.when,
+            playerCount: s.playerCount,
+          }))
+        );
+        matched.sort((a, b) => Date.parse(b.when) - Date.parse(a.when));
+        return { ...b, matched };
+      }),
+    });
   }
   return out;
 }

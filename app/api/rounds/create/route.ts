@@ -1,3 +1,4 @@
+import { withSternSync } from "@/lib/stern/tournamentHook";
 import { rotationStartOrder } from "@/lib/rotationPlan";
 import { eloAllowedInFormat } from "@/lib/botRules";
 import { loadStatsExclusions } from "@/lib/statsExclusions";
@@ -365,7 +366,7 @@ async function pickRandomTaskForLocationMachine(
 }
 
 
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   const body = await req.json().catch(() => ({}));
 
   const code = String(body.code ?? "").trim().toUpperCase();
@@ -1552,3 +1553,6 @@ if (String(format).toLowerCase() === "timeplay" && locationId && machine?.name) 
   );
 }
 
+
+// ⭐ Danach Stern-Ranglisten des Turniers abgleichen (ohne verknüpfte Stern-Flipper passiert nichts)
+export const POST = withSternSync(handlePost);

@@ -1,9 +1,10 @@
+import { withSternSync } from "@/lib/stern/tournamentHook";
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { realDbError } from "@/lib/dbErrors";
 import { entryAuthor, recordEntryChange } from "@/lib/entryLogServer";
 
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   const body = await req.json().catch(() => ({}));
 
   // akzeptiere snake_case UND camelCase
@@ -221,3 +222,6 @@ export async function POST(req: Request) {
 
   return NextResponse.json({ ok: true, row: updated });
 }
+
+// ⭐ Danach Stern-Ranglisten des Turniers abgleichen (ohne verknüpfte Stern-Flipper passiert nichts)
+export const POST = withSternSync(handlePost);
