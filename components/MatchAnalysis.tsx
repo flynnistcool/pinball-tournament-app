@@ -105,6 +105,23 @@ export default function MatchAnalysis({
   // 2) Favoriten-Berechnung
   const h2h = h2hFromPairMachine(riv.pairMachine, machineName, fmtKey || null, fmtKey ? formatLabel(fmtKey) : null);
   const { rows, favoriteKey, lead } = favoriteBreakdown(list, { h2h });
+  // 📊 neue Rechnung (Elo · Ø am Flipper + heute · Bilanz, gewichtet nach Datenmenge) – nur wenn Ø/Form mitgegeben wurden
+  const showAvg = list.some((c) => c.avg !== undefined || c.form !== undefined);
+  const fmtVotes = (v: number) => (Math.round(v * 10) / 10).toLocaleString("de-DE");
+  const fmtAvg = (v: number | null | undefined) => (v == null ? "—" : Math.round(v).toLocaleString("de-DE"));
+  const fmtForm = (f: number | null | undefined) => {
+    if (f == null) return "—";
+    const v = Math.round((Math.exp(f) - 1) * 100);
+    return `${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(v)} %`;
+  };
+  const shareNote = (w: number) => (
+    <span className="mt-0.5 flex items-center gap-1 text-[10px] font-semibold text-indigo-600" title="So stark zählt dieser Baustein in diesem Duell">
+      <span className="h-1 w-10 overflow-hidden rounded-full bg-indigo-100">
+        <span className="block h-full bg-indigo-400" style={{ width: `${Math.round(w * 100)}%` }} />
+      </span>
+      zählt {pct(w)}
+    </span>
+  );
 
   const th = "px-2 py-1 text-left font-normal text-neutral-400";
   const td = "px-2 py-1 align-top";
@@ -266,11 +283,150 @@ export default function MatchAnalysis({
                     <b className="tabular-nums">{pct(r.chance)}</b>
                   </span>
                 </div>
+                {showAvg ? (
+                  <div className="mt-0.5 text-[10px] text-neutral-500">
+                    Elo {r.cand.elo != null ? Math.round(r.cand.elo) : "—"} · Ø hier {fmtAvg(r.cand.avg)}
+                    {r.cand.avg != null ? ` (${r.cand.avgCount ?? 0} Spiele)` : ""}
+                    {` · Form heute ${fmtForm(r.cand.form)}`}
+                    {r.cand.form != null ? ` (${r.cand.formCount ?? 0} Vergleiche)` : ""}
+                    {list.length > 2 ? " · Gewinnchance = Schnitt der Duelle unten" : ""}
+                  </div>
+                ) : (
                 <div className="mt-0.5 text-[10px] text-neutral-500">
                   Elo {r.cand.elo != null ? Math.round(r.cand.elo) : "—"} · Flipper-Winrate {pct1(r.cand.m)}
                   {r.cand.m != null ? ` (${r.cand.mCount ?? 0} Spiele)` : ""} · Turnierform {pct1(r.cand.t)}
                   {list.length > 2 ? " · Gewinnchance = Schnitt der Duelle unten" : ""}
                 </div>
+                )}
+                {showAvg ? (
+                <div className="mt-1 overflow-x-auto">
+                  <table className="w-full tabular-nums">
+                    <thead>
+                      <tr className="border-b border-neutral-100 align-bottom">
+                        <th className={th}>gegen</th>
+                        <th className={th}>Elo</th>
+                        <th className={th} title="Ø-Score an DIESEM Flipper aus früheren Turnieren (gleiches Punkteniveau, andere Spielzeit umgerechnet) – zählt nur, wenn beide einen Ø haben">
+                          Ø hier
+                        </th>
+                        <th className={th} title="Form im heutigen Turnier über ALLE Flipper: jeder Score gegen den Schnitt der anderen am selben Flipper – zählt nur, wenn beide heute schon Vergleiche haben">
+                          Form heute
+                        </th>
+                        <th className={th}>Bilanz am Flipper</th>
+                        <th className={th + " text-right"}>ergibt</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {r.duels.map(({ opp, calc }) => {
+                        const sk = `${r.cand.key}|${opp.key}`;
+                        const open = !!steps[sk];
+                        const x = calc.mix;
+                        return (
+                          <Fragment key={opp.key}>
+                            <tr className="border-b border-neutral-100 align-top last:border-0">
+                              <td className={td}>
+                                {opp.name}
+                                <button
+                                  type="button"
+                                  onClick={() => setSteps((prev) => ({ ...prev, [sk]: !prev[sk] }))}
+                                  className="ml-1.5 whitespace-nowrap rounded px-1 text-[10px] text-indigo-600 hover:bg-indigo-50"
+                                  title="Rechnung Schritt für Schritt anzeigen"
+                                >
+                                  {open ? "▾" : "▸"} Rechenweg
+                                </button>
+                              </td>
+                              {!x ? (
+                                <>
+                                  <td className={td}>
+                                    {pct(calc.chance)}
+                                    {shareNote(1)}
+                                  </td>
+                                  <td className={td + " text-neutral-400"} colSpan={3}>
+                                    🤖 gegen Bots zählt nur die Elo
+                                  </td>
+                                </>
+                              ) : (
+                                <>
+                                  <td className={td}>
+                                    {pct(x.eloP)}
+                                    <span className="text-neutral-400"> ({signPts(calc.eloDiff)})</span>
+                                    {shareNote(x.we)}
+                                  </td>
+                                  <td className={td}>
+                                    {x.avgP != null && calc.avgC ? (
+                                      <>
+                                        {pct(x.avgP)}
+                                        <span className="block text-[10px] text-neutral-500">
+                                          {fmtAvg(r.cand.avg)} : {fmtAvg(opp.avg)}
+                                        </span>
+                                        <span className="block text-[10px] text-neutral-400" title="Stimmen = harmonisches Mittel der Spiele beider: 2 / (1/a + 1/b)">{r.cand.avgCount ?? 0} : {opp.avgCount ?? 0} Spiele → {fmtVotes(calc.avgC.n)} Stimmen</span>
+                                        {shareNote(x.wa)}
+                                      </>
+                                    ) : (
+                                      <span className="text-neutral-300">
+                                        {r.cand.avg == null && opp.avg == null ? "kein Ø" : r.cand.avg == null ? "eigener Ø fehlt" : "Ø Gegner fehlt"}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td
+                                    className={td}
+                                    title={`Form heute (alle Flipper dieses Turniers):\n${r.cand.name}: ${r.cand.formDetail || "noch nichts"}\n${opp.name}: ${opp.formDetail || "noch nichts"}`}
+                                  >
+                                    {x.formP != null && calc.formC ? (
+                                      <>
+                                        {pct(x.formP)}
+                                        <span className="block text-[10px] text-neutral-500">
+                                          {fmtForm(r.cand.form)} : {fmtForm(opp.form)}
+                                        </span>
+                                        <span className="block text-[10px] text-neutral-400" title="Stimmen = harmonisches Mittel der Vergleiche beider: 2 / (1/a + 1/b)">{r.cand.formCount ?? 0} : {opp.formCount ?? 0} Vergleiche → {fmtVotes(calc.formC.n)} Stimmen</span>
+                                        {shareNote(x.wf)}
+                                      </>
+                                    ) : (
+                                      <span className="text-neutral-300">
+                                        {r.cand.form == null && opp.form == null ? "noch keine" : r.cand.form == null ? "selbst noch keine" : "Gegner noch keine"}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className={td}>
+                                    {x.bilP != null && calc.h2h ? (
+                                      <>
+                                        {pct(x.bilP)}
+                                        <span className="block text-[10px] text-neutral-500">
+                                          {calc.h2h.w} : {calc.h2h.l}
+                                          {calc.h2h.fmt
+                                            ? `, davon ${calc.h2h.fmt.label ? calc.h2h.fmt.label.split(" ")[0] : "Format"} ${calc.h2h.fmt.w} : ${calc.h2h.fmt.l}`
+                                            : ""}
+                                        </span>
+                                        <span className="block text-[10px] text-neutral-400" title="Ein Duell zählt eine halbe Stimme: es kennt nur Sieg/Niederlage, und dieselben Spiele stecken oft auch im Ø">
+                                          {calc.h2h.n} Duelle × ½ → {fmtVotes(calc.h2h.n / 2)} Stimmen
+                                        </span>
+                                        {shareNote(x.wb)}
+                                      </>
+                                    ) : (
+                                      <span className="text-neutral-300">noch keine</span>
+                                    )}
+                                  </td>
+                                </>
+                              )}
+                              <td className={td + " text-right font-bold " + (calc.chance > 0.5 ? "text-emerald-600" : calc.chance < 0.5 ? "text-rose-400" : "")}>
+                                {pct(calc.chance)}
+                              </td>
+                            </tr>
+                            {open ? (
+                              <tr className="border-b border-neutral-100 last:border-0">
+                                <td colSpan={6} className="px-2 pb-2">
+                                  <div className="whitespace-pre-wrap rounded-md bg-neutral-50 px-2 py-1.5 font-mono text-[10.5px] leading-relaxed text-neutral-600 ring-1 ring-neutral-200">
+                                    {[`${r.cand.name} gegen ${opp.name}`, ...duelSteps(r.cand, opp, h2h)].join("\n")}
+                                  </div>
+                                </td>
+                              </tr>
+                            ) : null}
+                          </Fragment>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                ) : (
                 <div className="mt-1 overflow-x-auto">
                   <table className="w-full tabular-nums">
                     <thead>
@@ -369,18 +525,33 @@ export default function MatchAnalysis({
                     </tbody>
                   </table>
                 </div>
+                )}
               </div>
             );
           })}
         </div>
         <div className="mt-2 rounded-lg bg-white p-2 text-[10px] leading-snug text-neutral-500 ring-1 ring-neutral-200">
-          <b className="text-neutral-600">So wird gerechnet:</b> Basis ist der Elo-Unterschied (wie im 🧮 Elo-Rechner). Dazu kommen
+          <b className="text-neutral-600">So wird gerechnet:</b>{" "}
+          {showAvg ? (
+            <>
+              Vier Bausteine sagen je eine Chance: Elo · Ø hier (eigener Ø an diesem Flipper aus früheren Turnieren) · Form heute
+              (alle Flipper dieses Turniers, jeder Score gegen den Schnitt der anderen am selben Flipper) · direkte Bilanz an diesem
+              Flipper. Verhältnisse höchstens ×3. Gewichtet wird nach Datenmenge: Elo hat 4 feste Stimmen, jeder Baustein so viele, wie Daten dahinterstehen; Anteil = Stimmen / alle Stimmen, Elo
+              mindestens 20 % – der Rest verteilt sich im Verhältnis dieser Mengen. Ø und Form zählen nur, wenn beide Spieler welche
+              haben; ein Duell zählt eine halbe Stimme (nur Sieg/Niederlage, oft dieselben Spiele wie im Ø); Stimmen eines Vergleichs = harmonisches Mittel beider Datenmengen (1 : 11 Spiele → 1,8). Bei mehr als 2 Spielern ist die Gewinnchance der Schnitt aller Duelle. Favorit = höchste Gewinnchance mit mindestens{" "}
+              {Math.round(FAVORITE_MIN_LEAD * 100)} Prozentpunkten Vorsprung (Platzhalter nie). 🤖 Gegen Bots zählt nur die Elo.
+            </>
+          ) : (
+          <>
+          Basis ist der Elo-Unterschied (wie im 🧮 Elo-Rechner). Dazu kommen
           Flipper-Winrate (halb gewichtet, zählt umso mehr, je mehr Spiele dahinterstehen) und Turnierform (leicht) – angegeben in
           Elo-Punkten. Die direkte Bilanz der beiden an diesem Flipper ersetzt diese Basis teilweise: je mehr Duelle, desto mehr
           (höchstens 70 %). Daraus ergibt sich die Chance je Duell; bei mehr als 2 Spielern ist die Gewinnchance der Schnitt aller
           Duelle. Favorit = höchste Gewinnchance mit mindestens {Math.round(FAVORITE_MIN_LEAD * 100)} Prozentpunkten Vorsprung
           (Platzhalter nie). 🤖 Gegen Bots zählt nur die Elo – Flipper-Winrate, Turnierform und Bilanz nicht (Bots würfeln rein nach
           Elo, ihre Siege werden nirgends gezählt).
+          </>
+          )}
         </div>
       </section>
     </div>

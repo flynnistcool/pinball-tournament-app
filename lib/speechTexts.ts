@@ -18,15 +18,20 @@ export const roundSpeech = {
     lang === "de"
       ? `Match ${nr} an ${machine}, Reihenfolge: ${players}.`
       : `Match ${nr} on machine ${machine} with the playing order: ${players}.`,
-  favorite: (lang: SpeechLang, reason: "winrate" | "elo" | "chance", name: string) =>
+  /** chance (0..1) → "… ist Flo, mit 79 Prozent Gewinnchance." (2026-12-14) */
+  favorite: (lang: SpeechLang, reason: "winrate" | "elo" | "chance", name: string, chance?: number | null) =>
     lang === "de"
       ? reason === "winrate"
         ? ` Favorit in diesem Match, mit den besten Siegquoten, ist ${name}.`
+        : reason === "chance" && chance != null && Number.isFinite(chance)
+        ? ` Favorit in diesem Match ist ${name}, mit ${Math.round(chance * 100)} Prozent Gewinnchance.`
         : reason === "chance"
         ? ` Favorit in diesem Match, mit der besten Gewinnchance, ist ${name}.`
         : ` Favorit in diesem Match, mit der höchsten Elo, ist ${name}.`
       : reason === "winrate"
       ? ` The favorite in this match, with the best win rates, is ${name}.`
+      : reason === "chance" && chance != null && Number.isFinite(chance)
+      ? ` The favorite in this match is ${name}, with a ${Math.round(chance * 100)} percent chance to win.`
       : reason === "chance"
       ? ` The favorite in this match, with the best chance to win, is ${name}.`
       : ` The favorite in this match, with the highest Elo, is ${name}.`,

@@ -60,6 +60,7 @@ import { computeFinalMarks, FINAL_MARK_TITLES } from "@/lib/finalMark"; // 🏆 
 import { applyFinalMarkStyle, useFinalMarkStyle } from "@/components/useFinalMarkStyle";
 import { rankChanges } from "@/lib/rankChange"; // ▲▼ Platz-Änderung
 import RankChangeBadge from "@/components/RankChangeBadge";
+import { OddsChip, OddsModeBar, oddsExplain, placeDistText, shownPct, useOddsMode, useTournamentOdds } from "@/components/TournamentOdds"; // 🎯 Chancen
 
 const POLL_MS = 6000;
 /** nach dem Speichern so lange Pause (Admin-Seite aktualisiert alle 12 s) */
@@ -1332,7 +1333,7 @@ function InfoTab({ code, data, meId }: { code: string; data: MmData; meId: strin
   return (
     <div>
       <InfoSection title="🏆 Leaderboard">
-        <BoardTab data={data} meId={meId} />
+        <BoardTab code={code} data={data} meId={meId} />
       </InfoSection>
       {/* 📈 Bilanz aller Spieler: im Mittel über/unter dem eigenen Ø */}
       <BalanceTable
@@ -1360,7 +1361,7 @@ function InfoTab({ code, data, meId }: { code: string; data: MmData; meId: strin
   );
 }
 
-function BoardTab({ data, meId }: { data: MmData; meId: string }) {
+function BoardTab({ code, data, meId }: { code: string; data: MmData; meId: string }) {
   const { rows, roundPointsMax, eloOn } = useMemo(() => liveLeaderboard(data), [data]);
   const sMode = streakMode(data.tournament?.format);
   const finished = String(data.tournament?.status ?? "") === "finished";
@@ -1379,6 +1380,19 @@ function BoardTab({ data, meId }: { data: MmData; meId: string }) {
     [data, rows, isRotation]
   );
   const ifpaOn = useBadgeOn("player:ifpa"); // 🌍 IFPA-Weltrang am Namen
+  // 🎯 Chancen (Round the Pinball): Automatik nach Spielerzahl, eigene Wahl gilt nur auf diesem Handy
+  const oddsMode = useOddsMode(code, rows.filter((r) => !r.placeholder).length);
+  const odds = useTournamentOdds({
+    code,
+    data,
+    rows: rows.map((r) => ({ id: r.id, placeholder: r.placeholder, isBot: r.isBot, elo: r.eloStart ?? r.eloNow })),
+    mode: oddsMode.mode,
+    rotation: isRotation,
+    finished,
+  });
+  const [oddsOpen, setOddsOpen] = useState<string | null>(null);
+  const myOdds = odds.applicable ? odds.info[String(meId)] : undefined;
+  const myOddsState = odds.applicable ? odds.chances[String(meId)] : null;
   // 🏆 Super-Finale (Top 4) – gleiche Logik wie Admin + TV, Darstellung per Admin-Schalter
   const finalStyle = useFinalMarkStyle();
   const fmRes = useMemo(
@@ -1447,6 +1461,9 @@ function BoardTab({ data, meId }: { data: MmData; meId: string }) {
                       du
                     </span>
                   ) : null}
+                  {!r.placeholder ? (
+                    <OddsChip odds={odds} id={r.id} name={r.name} provPoints={r.total} onClick={() => setOddsOpen((o) => (o === r.id ? null : r.id))} />
+                  ) : null}
                   <RankChangeBadge delta={r.placeholder ? null : rankDelta[r.id]} />
                   {fm === "tie" ? <span className="shrink-0 text-xs">⚖️</span> : null}
                   <StreakFire n={streaks[r.id]} mode={sMode} />
@@ -1469,6 +1486,12 @@ function BoardTab({ data, meId }: { data: MmData; meId: string }) {
                 ) : null}
               </span>
             </div>
+            {/* 🎯 Chance angetippt → Erklärung darunter */}
+            {oddsOpen === r.id && odds.info[r.id] ? (
+              <div className="whitespace-pre-line border-t border-neutral-100 bg-neutral-50 px-4 py-2 text-[11px] leading-snug text-neutral-600">
+                {oddsExplain(r.name, odds.info[r.id], odds.what, r.total)}
+              </div>
+            ) : null}
             {/* 🏆 schlichte Linie unter dem letzten Finalplatz */}
             {fmShow && finalStyle === "line" && idx === fmRes.cutAfter ? <div className="mx-3 h-px bg-amber-300" title="Bis hier: Super-Finale (Top 4)" /> : null}
             </Fragment>
@@ -1476,6 +1499,30 @@ function BoardTab({ data, meId }: { data: MmData; meId: string }) {
         })}
         {rows.length === 0 ? <div className="px-4 py-6 text-center text-neutral-500">Noch keine Spieler.</div> : null}
       </div>
+      {/* 🎯 Deine Chance + Knöpfe (nur Round the Pinball, laufend) */}
+      {isRotation && !finished && rows.length > 0 ? (
+        <div className="border-t border-neutral-100 px-3 py-2.5">
+          {myOddsState === "safe" ? (
+            <div className="mb-2 text-sm font-semibold text-emerald-700">🔒 {odds.what}: rechnerisch sicher!</div>
+          ) : myOddsState === "out" ? (
+            <div className="mb-2 text-sm text-neutral-500">❌ {odds.what}: rechnerisch nicht mehr möglich</div>
+          ) : myOdds ? (
+            <div className="mb-2 text-sm">
+              <span className="font-semibold">🎯 Deine Chance auf {odds.what}: </span>
+              <span className="font-black tabular-nums">{shownPct(myOdds.p) < 1 ? "<1" : shownPct(myOdds.p)} %</span>
+              <div className="text-[11px] text-neutral-500">🎲 Platz am Ende: {placeDistText(myOdds)}</div>
+              <div className="text-[11px] text-neutral-400">📐 Normalfall (jeder spielt seinen Ø): Platz {myOdds.projPlace}</div>
+            </div>
+          ) : null}
+          <OddsModeBar mode={oddsMode.mode} onPick={oddsMode.choose} />
+          {!odds.applicable && oddsMode.mode !== "off" ? (
+            <div className="mt-1 text-[10px] text-neutral-400">
+              {rows.some((r) => r.isBot) ? "Mit Bots wird nicht gerechnet." : "Bei dieser Spielerzahl steht das schon fest – wähle eine andere Frage."}
+            </div>
+          ) : null}
+          <div className="mt-1 text-[10px] text-neutral-400">Prozent antippen = Erklärung · gilt nur auf deinem Handy</div>
+        </div>
+      ) : null}
     </div>
   );
 }

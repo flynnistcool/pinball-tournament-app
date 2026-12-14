@@ -64,4 +64,4 @@ export function getChanceSnapshot(code: string, matchId: string): ChanceSnapshot
 }
 
 /** Favoritensturz: Sieger hatte vor dem Match höchstens so viel Siegchance */
-export const UPSET_MAX_CHANCE = 0.3;
+export const UPSET_MAX_CHANCE = 0.4; // 2026-12-14: 30 → 40 % (neue Siegchance ist vorsichtiger, weniger Ausschläge)

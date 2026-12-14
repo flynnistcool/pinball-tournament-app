@@ -24,6 +24,8 @@ import { DefenderBadge, LastWinnerBadge, defenderFor, lastWinnerFor } from "@/co
 import { pairKey, type RivalryInsight } from "@/lib/rivalryInsights";
 import BotEloBadge from "@/components/BotEloBadge";
 import IfpaBadge from "@/components/IfpaBadge";
+import { useBalanceRefs } from "@/components/useBalanceRefs";
+import { favScoreFields, todayFormByPlayer } from "@/lib/scoreWeight";
 import { chanceShortTitle, favoriteBreakdown, favoriteTitle, h2hFromPairMachine, pickFavorite, type FavoriteResult } from "@/lib/favorite";
 import ChanceChip, { chanceTone } from "@/components/ChanceChip";
 import { formatLabel } from "@/lib/formatLabel";
@@ -164,6 +166,10 @@ export default function PhoneMatchInsights({
   // ★ Favorit: gleiche Regel wie Admin/TV (lib/favorite.ts) – gemeinsame Gewinnchance aus Elo, Flipper-Winrate,
   // Turnierform und direkter Bilanz an diesem Flipper
   const rivFav = useRivalryDataShared(code, showCompare);
+  // 📊 Siegchance: Ø hier (frühere Turniere, geteilte Abfrage mit der Bilanz) + Form heute (aus den Scores)
+  const { ref: favRefs, error: favRefsErr } = useBalanceRefs(code, showCompare && !finished);
+  const todayForm = useMemo(() => todayFormByPlayer(data.match_players ?? []), [data.match_players]);
+  const favRefsReady = favRefs != null || favRefsErr;
   let favRes: FavoriteResult | null = null;
   let favBd: ReturnType<typeof favoriteBreakdown> | null = null;
   if (showCompare) {
@@ -182,6 +188,17 @@ export default function PhoneMatchInsights({
             elo: pr?.rating != null && Number.isFinite(Number(pr.rating)) ? Number(pr.rating) : null,
             placeholder: pr?.exclude_from_stats === true,
             isBot: pr?.is_bot === true,
+            ...(favScoreFields({
+              refs: favRefs,
+              ready: favRefsReady,
+              profileId: profileOf(pid),
+              machineName,
+              today: todayForm[pid],
+              machineNameOf: (mid) => {
+                const mm = (data.matches ?? []).find((x) => String(x.id) === mid);
+                return mm ? (data.machines ?? []).find((x) => String(x.id) === String(mm.machine_id))?.name ?? null : null;
+              },
+            }) ?? {}),
           };
         });
     const favH2h = h2hFromPairMachine(rivFav.pairMachine, machineName, format, formatLabel(format));
@@ -194,13 +211,13 @@ export default function PhoneMatchInsights({
   const untouched = info.players.every((mp) => mp.position == null && (mp.score == null || String(mp.score) === ""));
   const snapSig = favBd && untouched ? favBd.rows.map((r) => `${r.cand.key}:${r.chance.toFixed(3)}`).join(",") : "";
   useEffect(() => {
-    if (!favBd || !snapSig || !matchId || favBd.rows.length < 2 || !rivFav.loaded) return; // erst mit Duell-Bilanz
+    if (!favBd || !snapSig || !matchId || favBd.rows.length < 2 || !rivFav.loaded || !favRefsReady) return; // erst mit Duell-Bilanz + Ø
     saveChanceSnapshot(code, matchId, {
       favoriteKey: favBd.favoriteKey,
       chances: Object.fromEntries(favBd.rows.map((r) => [String(r.cand.key), r.chance])),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [code, matchId, snapSig, rivFav.loaded]);
+  }, [code, matchId, snapSig, rivFav.loaded, favRefsReady]);
   // 🏷️ dauerhafte Anzeigen an/aus (🔔 Meldungen & Sounds)
   const favOn = useBadgeOn("badge:favorite");
   const chanceOn = useBadgeOn("badge:chance"); // 📈 Siegchance

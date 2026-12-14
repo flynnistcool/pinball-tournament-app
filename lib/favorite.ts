@@ -5,6 +5,11 @@
 //   1) Basis Elo (wie im 🧮 Elo-Rechner): Elo-Unterschied
 //      + Flipper-Winrate (an diesem Flipper/Location) – zählt umso mehr, je mehr Spiele dahinterstehen
 //      + Turnierform (Turnier-Winrate) – leicht gewichtet
+// 📊 NEUE RECHNUNG (2026-12-14, erst nur Admin – sobald Ø/heutige Form mitgegeben werden): nur 3 Bausteine
+//   Elo · Ø am Flipper (+ heutige Scores) · direkte Bilanz am Flipper. Jeder Baustein sagt eine Chance,
+//   gewichtet nach Datenmenge: Elo = 4 / (4 + Spiele + Duelle), mindestens 20 %; der Rest im Verhältnis
+//   Spiele : Duelle auf Ø und Bilanz. Flipper-Winrate + Turnierform entfallen (doppelt bzw. bei RtP immer 0).
+//   Ohne Ø/Form-Daten (TV/Handy/Ansage) gilt die alte Rechnung unten unverändert.
 //   2) Direkte Bilanz der beiden an DIESEM Flipper (Location): je mehr Duelle, desto stärker ersetzt sie die Basis
 //      (höchstens zu 70 %). Wenige Daten → es bleibt fast bei Elo.
 //   Gewinnchance eines Spielers = Durchschnitt seiner Duell-Chancen gegen alle anderen im Match.
@@ -14,6 +19,7 @@
 //    (Bots würfeln rein nach Elo; ihre Siege werden nirgends gezählt). Kann später geändert werden.
 
 import { machineKey } from "@/lib/machineStats";
+import { DATA_K, DATA_MAX, SCORE_CAP } from "@/lib/scoreWeight";
 
 /** Mindestvorsprung der Gewinnchance (0,10 = 10 Prozentpunkte) */
 export const FAVORITE_MIN_LEAD = 0.1;
@@ -25,6 +31,10 @@ const MACHINE_W = 0.5;
 const FORM_W = 0.25;
 /** direkte Bilanz: ab so vielen Duellen zählt sie halb; höchstens H2H_MAX */
 const H2H_K = 10;
+/** Umrechnung log(Score-Verhältnis) → Elo-Punkte: ein Spiel streut stark (×2 besser ≈ 74 % Siegchance) */
+const SCORE_TO_ELO = 260;
+/** 📊 ein Duell zählt nur eine halbe Stimme: es kennt nur Sieg/Niederlage (nicht wie hoch) und dieselben Spiele stecken oft auch im Ø */
+const DUEL_VOTE = 0.5;
 const H2H_MAX = 0.7;
 
 export type FavoriteCandidate = {
@@ -39,6 +49,16 @@ export type FavoriteCandidate = {
   m: number | null;
   /** Anzahl Spiele hinter der Flipper-Winrate */
   mCount?: number | null;
+  /** 📊 eigener Ø-Score an diesem Flipper (früher, null = keiner) */
+  avg?: number | null;
+  /** Anzahl Spiele hinter dem Ø */
+  avgCount?: number | null;
+  /** 📊 heutige Form aus den Scores (log, lib/scoreWeight), null = noch keine Vergleiche */
+  form?: number | null;
+  /** so viele heutige Vergleiche */
+  formCount?: number | null;
+  /** welche Flipper heute in die Form eingeflossen sind (Text, z. B. "King Kong +36 %, Royal Flash −40 %") */
+  formDetail?: string | null;
   /** aktuelle Elo (null = unbekannt) */
   elo: number | null;
   /** Platzhalter/Testprofil → nie Favorit */
@@ -71,6 +91,12 @@ const clip = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x)
 const eloOf = (p: number) => 400 * Math.log10(p / (1 - p));
 const chanceOf = (diff: number) => 1 / (1 + Math.pow(10, -diff / 400));
 const pct = (p: number) => `${Math.round(p * 100)} %`;
+const fmtScore = (v: number) => Math.round(v).toLocaleString("de-DE");
+/** heutige Form (log) als Prozent über/unter dem Schnitt */
+const pctForm = (f: number) => {
+  const v = Math.round((Math.exp(f) - 1) * 100);
+  return `${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(v)} %`;
+};
 const pct1 = (v: number) => `${Math.round(v * 10) / 10}`.replace(".", ",") + " %";
 
 /** Flipper-Form in Elo-Punkten (geschrumpft nach Datenmenge) */
@@ -86,14 +112,51 @@ function tournamentForm(c: FavoriteCandidate): number {
   return FORM_W * eloOf(clip(c.t / 100, 0.25, 0.75));
 }
 
+/** Stimmen eines Vergleichs zweier Datenmengen: harmonisches Mittel 2 / (1/a + 1/b) – gleich viele → genau das,
+ *  eine Seite gut belegt → etwas mehr als die schwächere Seite (1 : 11 → 1,8) */
+export function pairVotes(x: number, y: number): number {
+  return x > 0 && y > 0 ? 2 / (1 / x + 1 / y) : 0;
+}
+/** 📊 Vergleich aus Scores (Ø hier bzw. Form heute): Stimmen (harmonisches Mittel der Spiele), log-Verhältnis, Elo-Punkte, Chance */
+export type ScorePart = { n: number; ln: number; pts: number; p: number };
+const scorePart = (n: number, ln: number): ScorePart => {
+  const l = clip(ln, -SCORE_CAP, SCORE_CAP);
+  return { n, ln: l, pts: SCORE_TO_ELO * l, p: chanceOf(SCORE_TO_ELO * l) };
+};
+/** Ø hier: nur wenn BEIDE an diesem Flipper einen Ø haben */
+function avgPart(a: FavoriteCandidate, b: FavoriteCandidate): ScorePart | null {
+  const aa = Number(a.avg);
+  const bb = Number(b.avg);
+  if (!(aa > 0) || !(bb > 0)) return null;
+  const n = pairVotes(Number(a.avgCount ?? 0), Number(b.avgCount ?? 0));
+  return n > 0 ? scorePart(n, Math.log(aa / bb)) : null;
+}
+/** Form heute (alle Flipper des Turniers): nur wenn BEIDE heute schon Vergleiche haben */
+function formPart(a: FavoriteCandidate, b: FavoriteCandidate): ScorePart | null {
+  const fa = a.form;
+  const fb = b.form;
+  if (fa == null || fb == null || !Number.isFinite(fa) || !Number.isFinite(fb)) return null;
+  const n = pairVotes(Number(a.formCount ?? 0), Number(b.formCount ?? 0));
+  return n > 0 ? scorePart(n, Number(fa) - Number(fb)) : null;
+}
+
 type DuelCalc = {
   chance: number;
   base: number;
   eloDiff: number;
   mPart: number;
   tPart: number;
+  /** Elo + Flipper-Winrate + Turnierform (vor dem Scores-Vergleich) */
+  eloSide: number;
+  /** 📊 Ø hier / Form heute (null = kein Vergleich) – nur neue Rechnung */
+  avgC: ScorePart | null;
+  formC: ScorePart | null;
+  /** so viele Elo-Punkte verschiebt der Scores-Vergleich die Basis */
+  aPart: number;
   /** 🤖 Duell gegen einen Bot → nur Elo */
   botEloOnly?: boolean;
+  /** 📊 neue Rechnung: Chance je Baustein + Gewicht (Summe der Gewichte = 1) */
+  mix?: { eloP: number; we: number; avgP: number | null; wa: number; formP: number | null; wf: number; bilP: number | null; wb: number };
   h2h: {
     w: number;
     l: number;
@@ -112,11 +175,13 @@ function duelCalc(a: FavoriteCandidate, b: FavoriteCandidate, h2h?: H2hLookup): 
   const eloDiff = a.elo != null && b.elo != null ? a.elo - b.elo : 0;
   // 🤖 gegen Bots nur Elo
   if (a.isBot || b.isBot) {
-    return { chance: chanceOf(eloDiff), base: eloDiff, eloDiff, mPart: 0, tPart: 0, h2h: null, botEloOnly: true };
+    return { chance: chanceOf(eloDiff), base: eloDiff, eloDiff, mPart: 0, tPart: 0, eloSide: eloDiff, avgC: null, formC: null, aPart: 0, h2h: null, botEloOnly: true };
   }
   const mPart = MACHINE_W * (machineForm(a) - machineForm(b));
   const tPart = tournamentForm(a) - tournamentForm(b);
-  const base = eloDiff + mPart + tPart;
+  const eloSide = eloDiff + mPart + tPart;
+  const base = eloSide;
+  const aPart = 0;
   let diff = base;
   let h: DuelCalc["h2h"] = null;
   const r = h2h && a.pid && b.pid ? h2h(a.pid, b.pid) : null;
@@ -140,7 +205,42 @@ function duelCalc(a: FavoriteCandidate, b: FavoriteCandidate, h2h?: H2hLookup): 
       h = { w: r.aWins, l: r.bWins, n, weight, chance: p, chanceAll: pAll, fmt };
     }
   }
-  return { chance: chanceOf(diff), base, eloDiff, mPart, tPart, h2h: h };
+  // 📊 neue Rechnung (nur wenn Ø/heutige Form mitgegeben wurden)
+  if (usesScoreData(a) || usesScoreData(b)) {
+    const eloP = chanceOf(eloDiff);
+    const avgC = avgPart(a, b);
+    const formC = formPart(a, b);
+    const nA = avgC?.n ?? 0;
+    const nF = formC?.n ?? 0;
+    const nB = (h?.n ?? 0) * DUEL_VOTE;
+    const nAll = nA + nF + nB;
+    const we = Math.max(1 - DATA_MAX, DATA_K / (DATA_K + nAll));
+    const rest = 1 - we;
+    const wa = nAll > 0 ? (rest * nA) / nAll : 0;
+    const wf = nAll > 0 ? (rest * nF) / nAll : 0;
+    const wb = nAll > 0 ? (rest * nB) / nAll : 0;
+    const bilP = h ? clip(h.chance, 0.05, 0.95) : null;
+    const chance = we * eloP + wa * (avgC?.p ?? 0) + wf * (formC?.p ?? 0) + wb * (bilP ?? 0);
+    return {
+      chance,
+      base: eloOf(clip(chance, 0.001, 0.999)),
+      eloDiff,
+      mPart: 0,
+      tPart: 0,
+      eloSide: eloDiff,
+      avgC,
+      formC,
+      aPart: 0,
+      h2h: h,
+      mix: { eloP, we, avgP: avgC?.p ?? null, wa, formP: formC?.p ?? null, wf, bilP, wb },
+    };
+  }
+  return { chance: chanceOf(diff), base, eloDiff, mPart, tPart, eloSide, avgC: null, formC: null, aPart, h2h: h };
+}
+
+/** wurden Ø / heutige Form mitgegeben? → neue Rechnung */
+function usesScoreData(c: FavoriteCandidate): boolean {
+  return c.avg !== undefined || c.form !== undefined;
 }
 
 /** Aufschlüsselung je Spieler: Gewinnchance (Schnitt seiner Duelle) + Rechnung je Gegner */
@@ -180,6 +280,24 @@ export function duelExplainLines(row: FavoriteRow): string[] {
   for (const { opp: b, calc: d } of row.duels) {
     out.push("");
     out.push(`gegen ${nm(b)}: ${pct(d.chance)}`);
+    if (d.mix) {
+      const x = d.mix;
+      out.push(`  · Elo ${a.elo != null ? Math.round(a.elo) : "—"} gegen ${b.elo != null ? Math.round(b.elo) : "—"} → ${pct(x.eloP)}, zählt ${pct(x.we)}`);
+      out.push(
+        x.avgP != null && d.avgC
+          ? `  · Ø hier ${fmtScore(Number(a.avg))} : ${fmtScore(Number(b.avg))} (${d.avgC.n} Spiele) → ${pct(x.avgP)}, zählt ${pct(x.wa)}`
+          : `  · Ø hier: kein Vergleich (beide brauchen einen Ø an diesem Flipper)`
+      );
+      out.push(
+        x.formP != null && d.formC
+          ? `  · Form heute ${pctForm(Number(a.form))} : ${pctForm(Number(b.form))} (${d.formC.n} Vergleiche) → ${pct(x.formP)}, zählt ${pct(x.wf)}`
+          : `  · Form heute: noch kein Vergleich`
+      );
+      out.push(
+        x.bilP != null && d.h2h ? `  · Bilanz hier ${d.h2h.w} : ${d.h2h.l} → ${pct(x.bilP)}, zählt ${pct(x.wb)}` : `  · direkte Bilanz an diesem Flipper: noch keine`
+      );
+      continue;
+    }
     if (a.elo != null && b.elo != null) {
       out.push(`  · Elo ${Math.round(a.elo)} gegen ${Math.round(b.elo)} → allein nach Elo ${pct(chanceOf(d.eloDiff))}`);
     }
@@ -273,6 +391,49 @@ export function duelSteps(a: FavoriteCandidate, b: FavoriteCandidate, h2h?: H2hL
     return out;
   }
 
+  // 📊 neue Rechnung: 3 Bausteine, gewichtet nach Datenmenge
+  if (c.mix) {
+    const x = c.mix;
+    const p1 = (v: number) => `${Math.round(v * 1000) / 10}`.replace(".", ",") + " %";
+    out.push(`   → allein nach Elo: 1 / (1 + 10^(−${n1(c.eloDiff)} / 400)) = ${p1(x.eloP)}`);
+    const p2 = (part: ScorePart, k: string) =>
+      `   ln-Verhältnis ${n2(part.ln)} (höchstens ±${n2(SCORE_CAP)}) × ${SCORE_TO_ELO} = ${n1(part.pts)} Pkt. → ${p1(part.p)}${k}`;
+    out.push(`2) Ø hier (dieser Flipper, frühere Turniere, gleiches Punkteniveau, Spielzeit umgerechnet):`);
+    out.push(
+      `   ${nmA} ${a.avg != null ? `${fmtScore(a.avg)} (${a.avgCount ?? 0} Spiele)` : "kein Ø"} · ${nmB} ${b.avg != null ? `${fmtScore(b.avg)} (${b.avgCount ?? 0} Spiele)` : "kein Ø"}`
+    );
+    out.push(c.avgC ? p2(c.avgC, ` · Stimmen 2 / (1/${a.avgCount ?? 0} + 1/${b.avgCount ?? 0}) = ${n1(c.avgC.n)}`) : `   → kein Vergleich (beide brauchen einen Ø)`);
+    out.push(`3) Form heute (alle Flipper dieses Turniers – Score gegen den Schnitt der anderen am selben Flipper):`);
+    out.push(
+      `   ${nmA} ${a.form != null ? `${pctForm(a.form)} (${a.formCount ?? 0} Vergleiche${a.formDetail ? `: ${a.formDetail}` : ""})` : "noch nichts"}`
+    );
+    out.push(
+      `   ${nmB} ${b.form != null ? `${pctForm(b.form)} (${b.formCount ?? 0} Vergleiche${b.formDetail ? `: ${b.formDetail}` : ""})` : "noch nichts"}`
+    );
+    out.push(c.formC ? p2(c.formC, ` · Stimmen 2 / (1/${a.formCount ?? 0} + 1/${b.formCount ?? 0}) = ${n1(c.formC.n)}`) : `   → kein Vergleich (beide brauchen heutige Vergleiche)`);
+    if (c.h2h && x.bilP != null) {
+      out.push(`4) Direkte Bilanz an diesem Flipper ${c.h2h.w} : ${c.h2h.l}${c.h2h.fmt ? ` (davon ${c.h2h.fmt.label ?? "im Format"} ${c.h2h.fmt.w} : ${c.h2h.fmt.l})` : ""}:`);
+      out.push(`   geglättet (Siege + 1) / (Duelle + 2)${c.h2h.fmt ? ", Format angeglichen" : ""} = ${p1(x.bilP)}`);
+    } else {
+      out.push(`4) Direkte Bilanz an diesem Flipper: noch keine`);
+    }
+    const nA = c.avgC?.n ?? 0;
+    const nF = c.formC?.n ?? 0;
+    const nB = (c.h2h?.n ?? 0) * DUEL_VOTE;
+    const nAll = nA + nF + nB;
+    out.push(`5) Gewichte als Stimmen: Elo ${DATA_K} · Ø hier ${n1(nA)} · Form heute ${n1(nF)} · Bilanz ${n1(nB)} (${c.h2h?.n ?? 0} Duelle × ½) → zusammen ${n1(DATA_K + nAll)}:`);
+    out.push(
+      `   Elo = ${DATA_K} / ${n1(DATA_K + nAll)} = ${p1(DATA_K / (DATA_K + nAll))}${DATA_K / (DATA_K + nAll) < 1 - DATA_MAX ? ` → mindestens ${Math.round((1 - DATA_MAX) * 100)} %` : ""}`
+    );
+    if (nAll > 0) out.push(`   Rest ${p1(1 - x.we)} im Verhältnis ${n1(nA)} : ${n1(nF)} : ${n1(nB)} → Ø hier ${p1(x.wa)} · Form heute ${p1(x.wf)} · Bilanz ${p1(x.wb)}`);
+    const terms = [`${p1(x.eloP)} × ${p1(x.we)}`];
+    if (x.avgP != null && x.wa > 0) terms.push(`${p1(x.avgP)} × ${p1(x.wa)}`);
+    if (x.formP != null && x.wf > 0) terms.push(`${p1(x.formP)} × ${p1(x.wf)}`);
+    if (x.bilP != null && x.wb > 0) terms.push(`${p1(x.bilP)} × ${p1(x.wb)}`);
+    out.push(`6) Chance = ${terms.join(" + ")} = ${p1(c.chance)}`);
+    return out;
+  }
+
   // 2) Flipper-Winrate
   const mLine = (x: FavoriteCandidate, nm: string) => {
     if (x.m == null || !Number.isFinite(x.m) || !Number(x.mCount ?? 0)) return `   ${nm}: keine Flipper-Winrate → 0 Pkt.`;
@@ -301,7 +462,7 @@ export function duelSteps(a: FavoriteCandidate, b: FavoriteCandidate, h2h?: H2hL
   out.push(`   Unterschied = ${n1(c.tPart)} Pkt.`);
 
   // 4) Basis
-  out.push(`4) Basis = ${n1(c.eloDiff)} + ${n1(c.mPart)} + ${n1(c.tPart)} = ${n1(c.base)} Pkt.`);
+  out.push(`4) Basis = ${n1(c.eloDiff)} + ${n1(c.mPart)} + ${n1(c.tPart)} = ${n1(c.eloSide)} Pkt.`);
 
   // 5) direkte Bilanz
   let diff = c.base;
@@ -345,11 +506,24 @@ export function chanceShortTitle(row: FavoriteRow, isFavorite: boolean): string 
     const bits: string[] = [];
     if (row.cand.elo != null && opp.elo != null) bits.push(`nach Elo ${pct(chanceOf(calc.eloDiff))}`);
     if (Math.abs(calc.mPart) >= 1) bits.push(`Flipper-Winrate ${calc.mPart >= 0 ? "+" : "−"}${Math.abs(Math.round(calc.mPart))}`);
+    if (calc.mix) {
+      const x = calc.mix;
+      const mb = [`Elo ${pct(x.eloP)} × ${pct(x.we)}`];
+      if (x.avgP != null) mb.push(`Ø hier ${pct(x.avgP)} × ${pct(x.wa)}`);
+      if (x.formP != null) mb.push(`Form heute ${pct(x.formP)} × ${pct(x.wf)}`);
+      if (x.bilP != null) mb.push(`Bilanz ${pct(x.bilP)} × ${pct(x.wb)}`);
+      lines.push(`· gegen ${opp.name ?? "?"}: ${pct(calc.chance)} (${mb.join(" + ")})`);
+      continue;
+    }
     if (Math.abs(calc.tPart) >= 1) bits.push(`Form ${calc.tPart >= 0 ? "+" : "−"}${Math.abs(Math.round(calc.tPart))}`);
     if (calc.h2h) bits.push(`Bilanz hier ${calc.h2h.w} : ${calc.h2h.l}${calc.h2h.fmt ? `, im Format ${calc.h2h.fmt.w} : ${calc.h2h.fmt.l}` : ""}`);
     lines.push(`· gegen ${opp.name ?? "?"}: ${pct(calc.chance)}${bits.length ? ` (${bits.join(", ")})` : ""}`);
   }
-  lines.push("Nicht nur Elo: auch Flipper-Winrate, Turnierform und die Bilanz an diesem Flipper zählen.");
+  lines.push(
+    row.duels.some((d) => d.calc.mix)
+      ? "Elo zählt umso weniger, je mehr Ø-Spiele, heutige Vergleiche und Duelle es gibt (mindestens 20 %)."
+      : "Nicht nur Elo: auch Flipper-Winrate, Turnierform und die Bilanz an diesem Flipper zählen."
+  );
   lines.push("Ganze Rechnung: Klick auf den Match-Kopf (📊 Match-Analyse).");
   return lines.join("\n");
 }
