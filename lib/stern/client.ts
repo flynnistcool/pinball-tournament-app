@@ -1,11 +1,12 @@
 // 🌐 Stern-Anfragen (nur Server!) – merkt sich das Token, verlängert es bei Bedarf
 // und meldet sich nur neu an, wenn es nicht anders geht (schont das Stern-Konto).
 //
-// Das Token liegt vorerst im Speicher des Servers (globalThis, übersteht auch das
-// Neuladen im Entwicklungsmodus). Später (Schritt 2) kann es in Supabase liegen,
-// damit nicht jede neue Vercel-Instanz sich neu anmelden muss.
+// Das Token liegt im Speicher des Servers (globalThis, übersteht auch das Neuladen im
+// Entwicklungsmodus) und zusätzlich in Supabase (stern_state 'auth'), damit nicht jede
+// neue Vercel-Instanz sich neu bei Stern anmelden muss.
 
 import { sternLogin, sternRefresh, type SternToken } from "./auth";
+import { loadToken, saveToken } from "./store";
 
 export const STERN_CMS = "https://cms.prd.sternpinball.io/api";
 export const STERN_API = "https://api.prd.sternpinball.io/api";
@@ -51,6 +52,7 @@ async function freshToken(forceLogin = false): Promise<SternToken> {
   })();
   try {
     state.token = await state.pending;
+    await saveToken(state.token);
     return state.token;
   } finally {
     state.pending = null;
@@ -58,6 +60,7 @@ async function freshToken(forceLogin = false): Promise<SternToken> {
 }
 
 async function validToken(): Promise<SternToken> {
+  if (!state.token) state.token = await loadToken();
   const t = state.token;
   if (t && Date.now() < t.expiresAt) return t;
   return freshToken();

@@ -1,15 +1,25 @@
 "use client";
 
 // 🎯 Stern-Seite (nur Admins): deine Stern-Heimgeräte mit Highscores und Technik-Meldungen.
-// Daten kommen von /api/stern/home (Server fragt Stern höchstens alle 10 Min.).
-// Schritt 1 der Stern-Anbindung – noch ohne Datenbank.
+// Daten kommen aus Supabase (/api/stern/home). "Aktualisieren" holt sie neu von Stern (/api/stern/sync).
+// Solange supabase_stern.sql nicht ausgeführt ist, kommen sie direkt von Stern (wie Schritt 1).
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Card, CardBody, CardHeader, Button } from "@/components/ui";
 import type { SternMachine } from "@/lib/stern/homeMachines";
 
+type SyncInfo = { at: string; machines: number; newHighScores: number; requests: number };
+type RecentRow = { stern_machine_id: number; title: string; score: number; name: string; rank_when_seen: number | null; first_seen_at: string };
 type HomeResponse =
-  | { ok: true; machines: SternMachine[]; fetchedAt: string; fromCache: boolean; sternRequests: number }
+  | {
+      ok: true;
+      source: "db" | "stern";
+      tablesMissing?: boolean;
+      machines: SternMachine[];
+      sync: SyncInfo | null;
+      lastError: { at: string; error: string } | null;
+      recent: RecentRow[];
+    }
   | { ok: false; error: string };
 
 const fmtScore = (n: number) => n.toLocaleString("de-DE");
@@ -66,22 +76,65 @@ function MachineCard({ m }: { m: SternMachine }) {
 export default function SternPage() {
   const [data, setData] = useState<HomeResponse | null>(null);
   const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const started = useRef(false); // Startabgleich nur einmal (React ruft den Effekt im Testmodus doppelt auf)
 
-  const load = useCallback(async (refresh: boolean) => {
-    setBusy(true);
+  const read = useCallback(async (refresh = false): Promise<HomeResponse> => {
     try {
       const res = await fetch(`/api/stern/home${refresh ? "?refresh=1" : ""}`, { cache: "no-store" });
-      setData((await res.json()) as HomeResponse);
+      const json = (await res.json()) as HomeResponse;
+      setData(json);
+      return json;
     } catch {
-      setData({ ok: false, error: "Server nicht erreichbar" });
-    } finally {
-      setBusy(false);
+      const json: HomeResponse = { ok: false, error: "Server nicht erreichbar" };
+      setData(json);
+      return json;
     }
   }, []);
 
+  const sync = useCallback(async () => {
+    setBusy(true);
+    setNote(null);
+    try {
+      const res = await fetch("/api/stern/sync", { method: "POST", cache: "no-store" });
+      const json = (await res.json()) as { ok: boolean; error?: string; sync?: SyncInfo & { skipped?: boolean } };
+      if (!json.ok) setNote(json.error || "Abgleich fehlgeschlagen");
+      else if (json.sync?.skipped) setNote("Gerade erst abgeglichen – Stern wird höchstens alle 2 Minuten gefragt.");
+      else if (json.sync) setNote(`Abgeglichen: ${json.sync.machines} Geräte, ${json.sync.newHighScores} neue Highscore-Einträge, ${json.sync.requests} Stern-Anfragen.`);
+      await read();
+    } finally {
+      setBusy(false);
+    }
+  }, [read]);
+
+  const refresh = useCallback(async () => {
+    if (data?.ok && data.tablesMissing) {
+      setBusy(true);
+      try {
+        await read(true);
+      } finally {
+        setBusy(false);
+      }
+    } else {
+      await sync();
+    }
+  }, [data, read, sync]);
+
   useEffect(() => {
-    void load(false);
-  }, [load]);
+    if (started.current) return;
+    started.current = true;
+    void (async () => {
+      setBusy(true);
+      try {
+        const first = await read();
+        setBusy(false);
+        // Tabellen da, aber noch nie abgeglichen → gleich einmal holen
+        if (first.ok && first.source === "db" && !first.sync) await sync();
+      } finally {
+        setBusy(false);
+      }
+    })();
+  }, [read, sync]);
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
@@ -90,19 +143,52 @@ export default function SternPage() {
           ← Zur App
         </a>
         <h1 className="flex-1 text-2xl font-bold">🎯 Stern – meine Heimgeräte</h1>
-        {data?.ok ? (
+        {data?.ok && data.sync ? (
           <span className="text-xs text-neutral-500">
-            Stand {fmtDateTime(data.fetchedAt)}
-            {data.fromCache ? " (gespeichert)" : ""} · {data.sternRequests} Stern-Anfragen seit Serverstart
+            Stand {fmtDateTime(data.sync.at)} · {data.source === "db" ? "aus der Datenbank" : "direkt von Stern"}
           </span>
         ) : null}
-        <Button disabled={busy} onClick={() => load(true)}>
+        <Button disabled={busy} onClick={refresh}>
           {busy ? "Lädt …" : "🔄 Aktualisieren"}
         </Button>
       </div>
 
-      {!data && busy ? <div className="text-neutral-500">Lade von Stern … (beim ersten Mal ca. 15–30 Sekunden)</div> : null}
+      {data?.ok && data.tablesMissing ? (
+        <div className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+          💾 Die Stern-Tabellen fehlen noch – bitte <b>supabase_stern.sql</b> im Supabase SQL-Editor ausführen. Bis dahin kommen
+          die Daten direkt von Stern und werden nicht gespeichert.
+        </div>
+      ) : null}
+      {note ? <div className="rounded-xl bg-neutral-100 p-3 text-sm text-neutral-700">{note}</div> : null}
+      {data?.ok && data.lastError ? (
+        <div className="rounded-xl bg-red-50 p-3 text-sm text-red-800">
+          Letzter Abgleich am {fmtDateTime(data.lastError.at)} fehlgeschlagen: {data.lastError.error}
+        </div>
+      ) : null}
+      {!data && busy ? <div className="text-neutral-500">Lade … (beim ersten Mal von Stern ca. 15–30 Sekunden)</div> : null}
       {data && !data.ok ? <div className="rounded-xl bg-red-50 p-3 text-sm text-red-800">{data.error}</div> : null}
+
+      {data?.ok && data.recent.length ? (
+        <Card>
+          <CardHeader>
+            <div className="font-semibold">🆕 Neu in den Highscore-Tabellen</div>
+          </CardHeader>
+          <CardBody>
+            <ul className="space-y-1 text-sm">
+              {data.recent.map((r) => (
+                <li key={`${r.stern_machine_id}-${r.score}-${r.name}`} className="flex flex-wrap items-baseline gap-2">
+                  <span className="w-32 shrink-0 text-xs text-neutral-500">{fmtDateTime(r.first_seen_at)}</span>
+                  <span className="font-medium">{r.title}</span>
+                  <span className="text-neutral-600">
+                    {r.name || "?"} · {fmtScore(r.score)}
+                    {r.rank_when_seen ? ` · ${HS_LABELS[r.rank_when_seen - 1] || `Platz ${r.rank_when_seen}`}` : ""}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </CardBody>
+        </Card>
+      ) : null}
 
       {data?.ok ? (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
