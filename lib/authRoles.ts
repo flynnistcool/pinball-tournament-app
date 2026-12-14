@@ -56,6 +56,7 @@ export const ADMIN_ONLY_GET: readonly string[] = [
   "/api/stern/history", // ⭐ Spielverlauf des Admins
   "/api/stern/alerts", // ⭐ Technik-Meldungen der Heimgeräte
   "/api/stern/links", // 🔗 Stern-Verknüpfung von Spielern und Flippern
+  "/api/stern/tournaments", // 🏁 Turnier-Ranglisten bei Stern
 ];
 
 /**

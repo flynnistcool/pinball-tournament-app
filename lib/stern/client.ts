@@ -81,10 +81,21 @@ export class SternError extends Error {
 
 /** GET an Stern, liefert JSON. Bei 401/403 einmal Token erneuern und wiederholen. */
 export async function sternGet<T = unknown>(url: string): Promise<T> {
+  return sternRequest<T>("GET", url);
+}
+
+/** POST an Stern (z. B. Rangliste anlegen), liefert JSON. */
+export async function sternPost<T = unknown>(url: string, body: unknown): Promise<T> {
+  return sternRequest<T>("POST", url, body);
+}
+
+async function sternRequest<T>(method: "GET" | "POST", url: string, body?: unknown): Promise<T> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const t = attempt === 0 ? await validToken() : await freshToken(true);
     state.requests += 1;
     const res = await fetch(url, {
+      method,
+      body: body === undefined ? undefined : JSON.stringify(body),
       cache: "no-store",
       headers: {
         Authorization: `Bearer ${t.token}`,
