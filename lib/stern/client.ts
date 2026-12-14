@@ -1,0 +1,97 @@
+// 🌐 Stern-Anfragen (nur Server!) – merkt sich das Token, verlängert es bei Bedarf
+// und meldet sich nur neu an, wenn es nicht anders geht (schont das Stern-Konto).
+//
+// Das Token liegt vorerst im Speicher des Servers (globalThis, übersteht auch das
+// Neuladen im Entwicklungsmodus). Später (Schritt 2) kann es in Supabase liegen,
+// damit nicht jede neue Vercel-Instanz sich neu anmelden muss.
+
+import { sternLogin, sternRefresh, type SternToken } from "./auth";
+
+export const STERN_CMS = "https://cms.prd.sternpinball.io/api";
+export const STERN_API = "https://api.prd.sternpinball.io/api";
+
+/** Pause zwischen zwei Stern-Anfragen (ms) */
+export const STERN_PAUSE_MS = 700;
+
+const LOCATION_HEADER = JSON.stringify({
+  country: process.env.STERN_COUNTRY || "DE",
+  state: process.env.STERN_STATE || "BY",
+  stateName: process.env.STERN_STATE_NAME || "Bayern",
+  continent: process.env.STERN_CONTINENT || "EU",
+});
+
+type SternState = { token: SternToken | null; pending: Promise<SternToken> | null; requests: number };
+const g = globalThis as typeof globalThis & { __sternState?: SternState };
+const state: SternState = (g.__sternState ??= { token: null, pending: null, requests: 0 });
+
+export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Ob die Zugangsdaten in den Server-Umgebungsvariablen stehen */
+export function sternConfigured(): boolean {
+  return Boolean(process.env.STERN_USERNAME && process.env.STERN_PASSWORD);
+}
+
+/** Wie viele Anfragen dieser Server seit dem Start an Stern geschickt hat (ohne Anmeldung) */
+export function sternRequestCount(): number {
+  return state.requests;
+}
+
+async function freshToken(forceLogin = false): Promise<SternToken> {
+  if (state.pending) return state.pending;
+  state.pending = (async () => {
+    const old = state.token;
+    if (!forceLogin && old?.refreshToken) {
+      try {
+        return await sternRefresh(old.refreshToken);
+      } catch {
+        // dann eben neu anmelden
+      }
+    }
+    return sternLogin(process.env.STERN_USERNAME || "", process.env.STERN_PASSWORD || "");
+  })();
+  try {
+    state.token = await state.pending;
+    return state.token;
+  } finally {
+    state.pending = null;
+  }
+}
+
+async function validToken(): Promise<SternToken> {
+  const t = state.token;
+  if (t && Date.now() < t.expiresAt) return t;
+  return freshToken();
+}
+
+export class SternError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/** GET an Stern, liefert JSON. Bei 401/403 einmal Token erneuern und wiederholen. */
+export async function sternGet<T = unknown>(url: string): Promise<T> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const t = attempt === 0 ? await validToken() : await freshToken(true);
+    state.requests += 1;
+    const res = await fetch(url, {
+      cache: "no-store",
+      headers: {
+        Authorization: `Bearer ${t.token}`,
+        Cookie: `spb-insider-token=${t.token}`,
+        Accept: "application/json, text/plain, */*",
+        "Content-Type": "application/json",
+        Referer: "https://insider.sternpinball.com/",
+        Origin: "https://insider.sternpinball.com",
+        Location: LOCATION_HEADER,
+        "User-Agent": "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:142.0) Gecko/20100101 Firefox/142.0",
+      },
+    });
+    if ((res.status === 401 || res.status === 403) && attempt === 0) continue;
+    if (!res.ok) throw new SternError(`Stern antwortet mit ${res.status}`, res.status);
+    return (await res.json()) as T;
+  }
+  throw new SternError("Stern-Anmeldung abgelehnt", 401);
+}

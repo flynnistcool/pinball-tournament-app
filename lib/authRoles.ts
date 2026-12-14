@@ -49,6 +49,7 @@ export const ADMIN_ONLY_GET: readonly string[] = [
   "/api/players/links", // persönliche QR-Links → damit kann man Ergebnisse eintragen
   "/api/admin/users", // 👥 Liste aller Logins (E-Mails, Rollen)
   "/api/ifpa/home", // 🏠 Heimatort (Koordinaten) für die Kalender-Entfernung
+  "/api/stern/home", // 🎯 löst Anfragen mit dem Stern-Konto des Admins aus
 ];
 
 /**
