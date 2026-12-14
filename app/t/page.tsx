@@ -92,6 +92,7 @@ import LocationsTab from "./LocationsTab";
 import PlayersTab from "./PlayersTab";
 import { ProfilePicker } from "@/components/ProfilePicker";
 import AdminTab from "./AdminTab";
+import SternTab from "./SternTab";
 import Image from "next/image";
 import PinballScore from "@/components/PinballScore";
 import AnnouncerAvatar from "@/components/AnnouncerAvatar";
@@ -11005,7 +11006,7 @@ export default function AdminHome() {
     fetch("/api/ifpa/refresh-stale", { cache: "no-store" }).catch(() => undefined);
   }, []);
   const [tab, setTab] = useState<
-    "start" | "create" | "archive" | "locations" | "players" | "stats" | "ifpa" | "admin"
+    "start" | "create" | "archive" | "locations" | "players" | "stats" | "ifpa" | "admin" | "stern"
   >("start");
 
     // ⭐ NEU: Rolle + Mail des aktuellen Users
@@ -11451,7 +11452,7 @@ if (joined)
             📱 Mobile: Tab-Leiste als horizontales Scroll-Menü (große Touch-Targets)
             Desktop: darf weiterhin umbrechen
           */}
-          <div className="flex items-center gap-2 overflow-x-auto whitespace-nowrap py-1 md:flex-wrap md:overflow-visible md:whitespace-normal [-webkit-overflow-scrolling:touch]">
+          <div className="flex items-center gap-2 md:gap-1 overflow-x-auto whitespace-nowrap py-1 md:flex-wrap md:overflow-visible md:whitespace-normal [-webkit-overflow-scrolling:touch]">
             <button
               onClick={() => {
                 setJoined(null);
@@ -11588,6 +11589,21 @@ if (joined)
                 >
                   Admin
                 </button>
+                <span className="hidden md:inline text-neutral-300">|</span>
+                <button
+                  onClick={() => {
+                    setJoined(null);
+                    setTab("stern");
+                  }}
+                  className={
+                    "whitespace-nowrap rounded-full px-3 py-2 text-sm font-medium transition " +
+                    (tab === "stern"
+                      ? "bg-black text-white"
+                      : "text-neutral-600 hover:bg-neutral-100")
+                  }
+                >
+                  ⭐ Stern
+                </button>
               </>
             )}
 
@@ -11664,7 +11680,7 @@ if (joined)
       <Card>
         <CardHeader>
           {/* 📱 Mobile: horizontale Scroll-Tab-Leiste */}
-          <div className="flex items-center gap-2 overflow-x-auto whitespace-nowrap py-1 md:flex-wrap md:overflow-visible md:whitespace-normal [-webkit-overflow-scrolling:touch]">
+          <div className="flex items-center gap-2 md:gap-1 overflow-x-auto whitespace-nowrap py-1 md:flex-wrap md:overflow-visible md:whitespace-normal [-webkit-overflow-scrolling:touch]">
             <button
               onClick={() => setTab("start")}
               className={
@@ -11796,6 +11812,21 @@ if (joined)
                   }
                 >
                   Admin
+                </button>
+                <span className="hidden md:inline text-neutral-300">|</span>
+                <button
+                  onClick={() => {
+                    setJoined(null);
+                    setTab("stern");
+                  }}
+                  className={
+                    "whitespace-nowrap rounded-full px-3 py-2 text-sm font-medium transition " +
+                    (tab === "stern"
+                      ? "bg-black text-white"
+                      : "text-neutral-600 hover:bg-neutral-100")
+                  }
+                >
+                  ⭐ Stern
                 </button>
               </>
             )}
@@ -12167,6 +12198,8 @@ if (joined)
             <IfpaTab isAdmin={isAdmin} />
           ) : tab === "admin" ? (
             <AdminTab />
+          ) : tab === "stern" && isAdmin ? (
+            <SternTab />
           ) : null}
 
           {msg && (
