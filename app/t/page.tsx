@@ -8,8 +8,9 @@ import { fixDigitLookalikes } from "@/lib/ocrScores"; // 📷 O→0, I→1 … n
 import { computeFinalMarks } from "@/lib/finalMark"; // 🏆 Super-Finale-Markierung (Top 4)
 import { computeFinalChances } from "@/lib/finalChances"; // 🔒/❌ Finale rechnerisch sicher / nicht mehr möglich (RtP)
 import { computeFinalOddsDetails } from "@/lib/finalOdds"; // 🏆 Finale-Chance in % (RtP, Simulation) + Erklärung je Spieler
-import { useBalanceRefs as pbUseBalanceRefs } from "@/components/useBalanceRefs";
+import { useBalanceRefs as pbUseBalanceRefs, getBalanceRefs as pbGetBalanceRefs } from "@/components/useBalanceRefs";
 import { machineKey as pbMachineKey, personalKey as pbPersonalKey } from "@/lib/recordWatch";
+import { todayFormByPlayer as pbTodayFormByPlayer, favScoreFields as pbFavScoreFields } from "@/lib/scoreWeight";
 import { rotationWaveMap as pbRotationWaveMap } from "@/lib/rotationTurn";
 import { useFinalMarkStyle } from "@/components/useFinalMarkStyle";
 import FinalMarkSwitch from "@/components/FinalMarkSwitch";
@@ -5200,19 +5201,24 @@ function MiniLeaderboard({
 
   // 🎯 "Wer ist …?" – Chancen-Modus unter dem Leaderboard (nur einer aktiv, je Gerät gemerkt):
   //    Finale (Top 4) | Podium (Top 3) | Sieger (Platz 1) | keine (nichts wird gerechnet)
-  const [oddsMode, setOddsMode] = useState<"final" | "podium" | "win" | "off">("final");
+  // 🎯 Chancen-Knopf: Standard nach Spielerzahl (2–3 → Sieg, 4 → Podest, ab 5 → Finale);
+  //    eigene Wahl wird je Turnier gemerkt (pb_oddsMode:<code>) und hat dann Vorrang
+  const [oddsPick, setOddsPick] = useState<"final" | "podium" | "win" | "off" | null>(null);
   useEffect(() => {
     try {
-      const v = window.localStorage.getItem("pb_oddsMode");
-      if (v === "podium" || v === "win" || v === "off") setOddsMode(v);
+      const v = window.localStorage.getItem(`pb_oddsMode:${code}`);
+      setOddsPick(v === "final" || v === "podium" || v === "win" || v === "off" ? v : null);
     } catch {
       /* ignore */
     }
-  }, []);
+  }, [code]);
+  const oddsHumans = rows.filter((r: any) => !r?.isPlaceholder).length;
+  const oddsAuto: "final" | "podium" | "win" = oddsHumans >= 5 ? "final" : oddsHumans === 4 ? "podium" : "win";
+  const oddsMode: "final" | "podium" | "win" | "off" = oddsPick ?? oddsAuto;
   const pickOddsMode = (m: "final" | "podium" | "win" | "off") => {
-    setOddsMode(m);
+    setOddsPick(m);
     try {
-      window.localStorage.setItem("pb_oddsMode", m);
+      window.localStorage.setItem(`pb_oddsMode:${code}`, m);
     } catch {
       /* ignore */
     }
@@ -5247,6 +5253,7 @@ function MiniLeaderboard({
     if (!oddsOn) return {} as Record<string, any>;
     // eigener Ø je "playerId|matchId"
     const avgScore: Record<string, number> = {};
+    const avgCount: Record<string, number> = {};
     if (oddsRefs?.enabled) {
       const profOf = new Map((players ?? []).map((p: any) => [String(p.id), p.profile_id ? String(p.profile_id) : null]));
       const nameOf = new Map((machines ?? []).map((m: any) => [String(m.id), String(m.name ?? "").trim()]));
@@ -5256,7 +5263,10 @@ function MiniLeaderboard({
         const name = mt ? nameOf.get(String(mt.machine_id)) : "";
         if (!prof || !name) continue;
         const a = oddsRefs.personalAvg[pbPersonalKey(prof, pbMachineKey(name))];
-        if (a && a.n > 0 && a.avg > 0) avgScore[`${mp.player_id}|${mp.match_id}`] = a.avg;
+        if (a && a.n > 0 && a.avg > 0) {
+          avgScore[`${mp.player_id}|${mp.match_id}`] = a.avg;
+          avgCount[`${mp.player_id}|${mp.match_id}`] = a.n;
+        }
       }
     }
     // Durchgang je Eintrag (neuere Ergebnisse zählen etwas mehr)
@@ -5274,6 +5284,7 @@ function MiniLeaderboard({
         matches,
         match_players: matchPlayers,
         avgScore,
+        avgCount,
         order,
       },
       { finished: lbFinished, size: oddsSize }
@@ -5292,11 +5303,16 @@ function MiniLeaderboard({
     if (!d) return "";
     const lines = [
       `${r?.name ?? ""}: ${shown < 1 ? "<1" : shown} % Chance auf ${oddsWhat}`,
+      `🎲 Platz am Ende: ${(d.placeDist ?? [])
+        .map((v: number, i: number) => ({ v, i }))
+        .filter((x: any) => x.v >= 0.005)
+        .map((x: any) => `${x.i + 1}. ${x.v < 0.01 ? "<1" : Math.round(x.v * 100)} %`)
+        .join(" · ")}`,
       `• jetzt ${r?.provTotal ?? r?.points ?? 0} vorl. Punkte · ${d.open} Flipper noch offen`,
       `• heutige Form: ${d.formPct == null ? "noch kein Vergleich" : `${d.formPct > 0 ? "+" : ""}${d.formPct} % gegenüber den anderen am selben Flipper`}`,
-      `• Elo-Anteil: ${Math.round(d.eloShare * 100)} % (verblasst mit jedem heutigen Score)`,
+      `• Elo-Anteil: ${Math.round(d.eloShare * 100)} % (sinkt mit jedem Spiel: Ø an den offenen Flippern + heutige Scores, mind. 20 %)`,
       `• erwartet am Turnierende: ca. ${Math.round(d.avgPoints)} Punkte (Ø aus 2.000 simulierten Abenden)`,
-      `• 📐 Ø-Prognose (jeder spielt genau seinen Ø): ${d.projPoints} Punkte → Platz ${d.projPlace}`,
+      `• 📐 Normalfall (jeder spielt seinen Ø, ohne heutige Form): ${d.projPoints} Punkte → Platz ${d.projPlace}`,
       `• eigener Ø vorhanden an ${d.avgOpen} von ${d.open} offenen Flippern${d.calibFactor != null ? ` · Ø-Werte umgerechnet: heute ≈ ${Math.round(d.calibFactor * 100)} % von früher` : ""}`,
     ];
     return lines.join("\n");
@@ -5422,7 +5438,7 @@ function MiniLeaderboard({
                         const proj = d ? (
                           <span
                             className={"shrink-0 px-0.5 text-[10px] tabular-nums " + (d.projPlace <= oddsSize ? "text-sky-700" : "text-neutral-400")}
-                            title={`📐 Ø-Prognose ohne Würfeln: jeder spielt auf den offenen Flippern genau seinen (aufs heutige Niveau umgerechneten) Ø – ohne Ø: Niveau des Flippers + vorsichtige Stärke → ${d.projPoints} Punkte, Platz ${d.projPlace}`}
+                            title={`📐 Normalfall: Platz ${d.projPlace} (${d.projPoints} Punkte)\nWenn jeder an den offenen Flippern genau seinen Ø spielt – ohne heutige Form, ohne Zufall.\nOhne Ø an einem Flipper: Niveau des Flippers + vorsichtige Stärke.\nDie % daneben rechnen zusätzlich mit der heutigen Form und Elo.`}
                           >
                             📐{d.projPlace}.
                           </span>
@@ -7273,6 +7289,37 @@ function RoundMatchesCard({
   const rivalryInsights = useRivalry(code, `${(rounds ?? []).length}|${liveMachineSigFromData({ rounds, matches })}`, rivalryOn);
   // ★ Favorit: direkte Bilanz am Flipper (pairMachine) – geteilte Duell-Daten, kein zusätzliches Laden
   const rivFavData = useRivalryDataShared(code, tournament?.status !== "finished");
+  // 📊 Ø am Flipper für die Siegchance (erst nur Admin): früherer Ø-Score je Profil|Flipper, alle 5 min
+  const { ref: favAvgRefs, error: favAvgErr } = pbUseBalanceRefs(code, tournament?.status !== "finished");
+  // 📊 heutige Form aus den Scores (lib/scoreWeight) – zusammen mit dem Ø ersetzt sie die Elo, je mehr Spiele
+  const favTodayForm = useMemo(() => pbTodayFormByPlayer((matchPlayers ?? []) as any[]), [matchPlayers]);
+  /** undefined = Ø-Daten noch nicht geladen (dann zählt der Baustein nicht und die Spalte fehlt) */
+  const favAvgOf = (
+    prof: string,
+    machineName: string | null | undefined,
+    pid?: string
+  ): { avg: number | null; avgCount: number; form: number | null; formCount: number } | undefined => {
+    if ((!favAvgRefs && !favAvgErr) || !machineName) return undefined;
+    const a = favAvgRefs?.enabled ? favAvgRefs.personalAvg[pbPersonalKey(prof, pbMachineKey(machineName))] : null;
+    const f = pid ? favTodayForm[pid] : undefined;
+    return {
+      ...(a && a.n > 0 && a.avg > 0 ? { avg: a.avg, avgCount: a.n } : { avg: null, avgCount: 0 }),
+      ...(f && f.n > 0
+        ? {
+            form: f.form,
+            formCount: f.n,
+            formDetail: f.items
+              .map((it) => {
+                const mt = (matches ?? []).find((mm: any) => String(mm.id) === it.matchId);
+                const nm = mt ? machinesInfoById?.[String(mt.machine_id ?? "")]?.name ?? "?" : "?";
+                const v = Math.round((Math.exp(it.v) - 1) * 100);
+                return `${nm} ${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(v)} %`;
+              })
+              .join(", "),
+          }
+        : { form: null, formCount: 0, formDetail: null }),
+    };
+  };
   // 📊 aufgeklappte Match-Analysen (Klick auf den Match-Kopf)
   const [anaOpen, setAnaOpen] = useState<Record<string, boolean>>({});
   // 📣 Gegner-Hinweise laufender Matches einmal in den Ticker (nur wer ändern darf = Admin; doppelte ignoriert)
@@ -9415,6 +9462,7 @@ disabled={
                                       elo: typeof pv?.elo === "number" ? pv.elo : null,
                                       placeholder: pv?.isPlaceholder === true,
                                       isBot: pv?.isBot === true,
+                                      ...(favAvgOf(prof, anaMachine, pid) ?? {}),
                                     };
                                   })
                                   .filter(Boolean) as any[];
@@ -9970,6 +10018,7 @@ disabled={
                       elo: typeof pv?.elo === "number" ? pv.elo : null,
                       placeholder: pv?.isPlaceholder === true,
                       isBot: pv?.isBot === true,
+                      ...(favAvgOf(x.prof, machineName, x.pid) ?? {}),
                     };
                   });
                 const h2hFav = h2hFromPairMachine(rivFavData.pairMachine, machineName, tournament?.format, tournamentFormatLabel(tournament?.format));
@@ -9980,7 +10029,7 @@ disabled={
                 // 🧊 erst einfrieren, wenn ALLE Bausteine geladen sind – sonst wird z. B. ohne Elo 50/50 eingefroren
                 //    (Elo kommt aus den Profilen, Duell-Bilanz am Flipper aus /api/public/rivalry – beides lädt nach)
                 const eloReady = cands.every((c: any) => c.elo != null || !playersById?.[c.pid]?.profile_id);
-                if (untouched && bd.rows.length >= 2 && !winrateLoading && eloReady && rivFavData.loaded) {
+                if (untouched && bd.rows.length >= 2 && !winrateLoading && eloReady && rivFavData.loaded && (favAvgRefs != null || favAvgErr)) {
                   saveChanceSnapshot(code, String(m.id), {
                     favoriteKey: bd.favoriteKey,
                     chances: Object.fromEntries(bd.rows.map((r) => [String(r.cand.key), r.chance])),
@@ -15833,6 +15882,9 @@ if (speechRoundEnabled && !isEliminationFormat && !isRotationFormat && next) {
     } catch {
       // ohne Turnier-Winrate entscheidet die Elo
     }
+    // 📊 Siegchance wie überall: Ø hier (gemeinsamer Stand, lädt nur wenn nötig) + Form heute
+    const speechRefs = await pbGetBalanceRefs(code).catch(() => ({ ref: null, error: true }));
+    const speechToday = pbTodayFormByPlayer(mps);
     const profForSpeech: Record<string, any> = Object.fromEntries(
       (Array.isArray(profiles) ? profiles : []).map((p: any) => [String(p.id), p])
     );
@@ -15873,6 +15925,13 @@ if (speechRoundEnabled && !isEliminationFormat && !isRotationFormat && next) {
             elo: typeof prof?.rating === "number" ? prof.rating : null,
             placeholder: prof?.exclude_from_stats === true,
             isBot: prof?.is_bot === true,
+            ...(pbFavScoreFields({
+              refs: speechRefs.ref,
+              ready: true,
+              profileId: pl.profile_id,
+              machineName,
+              today: speechToday[pid],
+            }) ?? {}),
           };
         })
         .filter(Boolean) as any[];
@@ -15883,7 +15942,7 @@ if (speechRoundEnabled && !isEliminationFormat && !isRotationFormat && next) {
       const favName = favRes ? playersByIdLocal[favRes.key]?.name : null;
 
       if (favRes && favName) {
-        line += roundSpeech.favorite(sLang, favRes.reason, favName);
+        line += roundSpeech.favorite(sLang, favRes.reason, favName, favRes.chance);
       }
 
       parts.push(line);

@@ -4,15 +4,17 @@
 // Score gezogen, eingetragene Scores bleiben wie sie sind. Danach Plätze + Punkte wie in der App
 // (matchPoints, "rotation") und zählen, wie oft jemand in den Top 4 landet.
 //
-// Stärke eines Spielers (in log-Score-Einheiten, relativ zum Feld):
-//   - Elo NUR am Anfang (Vorwissen) – verblasst mit jedem heutigen Score
-//   - heutige Form: wie weit seine Scores heute über/unter dem Schnitt der anderen am selben Flipper lagen
-//     (neuere Ergebnisse zählen etwas mehr – heiße Serien wirken also mit)
-//   - eigener Ø am jeweiligen Flipper (Bilanz-Statistik, Turniere vor diesem), wenn vorhanden
+// Erwarteter Score je offenem Platz (in log-Score-Einheiten):
+//   - Elo = Notbehelf, solange es keine Scores gibt
+//   - Scores = eigener Ø am Flipper (Bilanz-Statistik, Turniere vor diesem) + heutige Form (wie weit seine Scores
+//     heute über/unter den anderen am selben Flipper lagen; neuere zählen etwas mehr)
+//   - je mehr Spiele hinter Ø + Form stehen, desto stärker ersetzen sie die Elo (lib/scoreWeight: 0 → 0 %,
+//     5 → ~56 %, 10 → ~71 %, höchstens 80 %) – gleiche Regel wie die Siegchance im Match
 // Feste "Würfel" (Startwert) → die Zahl ändert sich nur, wenn sich Daten ändern, nicht bei jedem Neuladen.
 
 import { matchPoints } from "@/lib/points";
 import { FINAL_SIZE } from "@/lib/finalMark";
+import { dataWeight, SCORE_CAP } from "@/lib/scoreWeight";
 
 export type FoPlayer = { id: string; placeholder?: boolean; isBot?: boolean; elo?: number | null };
 export type FoMatch = { id: string };
@@ -27,13 +29,12 @@ export type FoMatchPlayer = {
 const RUNS = 2000;
 const SIGMA = 0.75; // Streuung eines Flipper-Scores (log) – ein Spiel kann leicht Faktor 2 daneben liegen
 const ELO_TO_LOG = 0.7 / 400; // 400 Elo Unterschied ≈ Faktor 2 im Score
-// Stärke wird wie eine Schätzung mit Unsicherheit behandelt (Bayes):
-//   Vorwissen (Elo) mit Streuung TAU, jeder heutige Vergleichs-Score ist eine Messung mit Streuung SIGMA.
-//   → mit 2 Scores zählt die Form ~40 %, mit 6 Scores ~2/3; die Restunsicherheit wird je Abend mitgewürfelt.
+// Unsicherheit der Stärke: ohne Daten TAU, mit mehr Spielen kleiner (wird je simuliertem Abend mitgewürfelt)
 const TAU = 0.4; // wie unterschiedlich stark Spieler sein können (log)
 const ELO_TRUST = 0.7; // Elo nur teilweise ernst nehmen
-const FORM_CAP = Math.log(3); // Ausreißer: ein Score zählt höchstens wie "3× besser / ⅓"
-const RECENT = 0.85; // ältere heutige Ergebnisse zählen je Schritt etwas weniger
+const FORM_CAP = SCORE_CAP; // Ausreißer: ein Score zählt höchstens wie "3× besser / ⅓"
+const RECENT = 0.95; // ältere heutige Ergebnisse zählen je Schritt etwas weniger (leicht – sonst bliebe die Elo hoch)
+const AVG_COUNT_DEFAULT = 3; // Ø ohne bekannte Spielzahl
 
 function toScore(v: unknown): number | null {
   if (v == null || v === "") return null;
@@ -69,7 +70,7 @@ export type FinalOddsInfo = {
   open: number;
   /** heutige Form in % (Scores im Vergleich zu den anderen am selben Flipper), null = noch keine Vergleiche */
   formPct: number | null;
-  /** Anteil der Elo an der Stärke (0..1) – verblasst mit jedem heutigen Score */
+  /** Anteil der Elo (0..1) – sinkt mit jedem Spiel (Ø an den offenen Flippern + heutige Scores) */
   eloShare: number;
   /** 📐 reine Ø-Prognose ohne Würfeln: jeder spielt überall genau seinen (aufs heutige Niveau umgerechneten) Ø; ohne Ø: Niveau + heutige Form */
   projPoints: number;
@@ -78,6 +79,8 @@ export type FinalOddsInfo = {
   calibFactor: number | null;
   /** hat dieser Spieler Ø-Werte an seinen offenen Flippern? */
   avgOpen: number;
+  /** 🎲 Platz-Verteilung: [Anteil Platz 1, Platz 2, …] über alle simulierten Abende */
+  placeDist: number[];
 };
 
 /** wie computeFinalOdds, aber mit Erklärung je Spieler (für den Hinweis beim Darüberfahren) */
@@ -96,6 +99,8 @@ export function computeFinalOdds(
     matches: readonly FoMatch[];
     match_players: readonly FoMatchPlayer[];
     avgScore?: Record<string, number>;
+    /** Spiele hinter dem Ø je "playerId|matchId" */
+    avgCount?: Record<string, number>;
     order?: Record<string, number>;
   },
   opts: { finished?: boolean; size?: number; runs?: number } = {},
@@ -159,25 +164,23 @@ export function computeFinalOdds(
   // Stärke je Spieler
   const elos = humans.map((p) => Number(p.elo)).filter((x) => Number.isFinite(x));
   const eloMean = elos.length ? mean(elos) : 0;
-  const strength: Record<string, number> = {}; // beste Schätzung
-  const strengthSd: Record<string, number> = {}; // Unsicherheit dieser Schätzung
+  const strength: Record<string, number> = {}; // Elo + heutige Form gemischt (für das Grundniveau der Flipper)
   const prior: Record<string, number> = {}; // Vorwissen (Elo)
-  const nObs: Record<string, number> = {};
-  const formInfo: Record<string, { formPct: number | null; eloShare: number }> = {};
+  const formMean: Record<string, number> = {}; // heutige Form (log)
+  const formN: Record<string, number> = {}; // heutige Vergleiche (gewichtet)
+  const formInfo: Record<string, { formPct: number | null }> = {};
   for (const p of humans) {
     const id = String(p.id);
     const obs = formObs[id] ?? [];
     const wSum = obs.reduce((s, o) => s + o.w, 0);
     const form = wSum > 0 ? obs.reduce((s, o) => s + o.v * o.w, 0) / wSum : 0;
     const pri = Number.isFinite(Number(p.elo)) ? (Number(p.elo) - eloMean) * ELO_TO_LOG * ELO_TRUST : 0;
-    const precPrior = 1 / (TAU * TAU);
-    const precObs = wSum / (SIGMA * SIGMA); // ältere Scores zählen etwas weniger
-    const prec = precPrior + precObs;
-    strength[id] = (pri * precPrior + form * precObs) / prec;
-    strengthSd[id] = Math.sqrt(1 / prec);
+    const wF = dataWeight(wSum);
+    strength[id] = (1 - wF) * pri + wF * form;
     prior[id] = pri;
-    nObs[id] = obs.length;
-    formInfo[id] = { formPct: obs.length ? Math.round((Math.exp(form) - 1) * 100) : null, eloShare: precPrior / prec };
+    formMean[id] = form;
+    formN[id] = wSum;
+    formInfo[id] = { formPct: obs.length ? Math.round((Math.exp(form) - 1) * 100) : null };
   }
 
   // 📏 Ø-Werte aufs heutige Niveau umrechnen: Wo jemand heute schon gespielt hat UND einen Ø hat,
@@ -197,6 +200,12 @@ export function computeFinalOdds(
     const a = input.avgScore?.[`${id}|${mid}`];
     return a != null && a > 0 ? Math.log(a) + calib : null;
   };
+  const avgN = (id: string, mid: string): number => {
+    const n = Number(input.avgCount?.[`${id}|${mid}`]);
+    return Number.isFinite(n) && n > 0 ? n : AVG_COUNT_DEFAULT;
+  };
+  // Datenmenge je Spieler (für Unsicherheit + Elo-Anteil): heutige Scores + Ø-Spiele an seinen offenen Flippern
+  const dataN: Record<string, number[]> = Object.fromEntries(ids.map((id) => [id, []]));
 
   // Erwarteter log-Score je offenem Platz
   const mu = new Map<string, number>(); // "matchId|playerId"
@@ -208,15 +217,19 @@ export function computeFinalOdds(
       .map((id) => avgLog(id, m.id))
       .filter((a): a is number => a != null);
     const level = fromScores.length ? mean(fromScores) : fromAvg.length ? mean(fromAvg) : 0;
+    const hasLevel = fromScores.length > 0 || fromAvg.length > 0;
     for (const id of m.unscored) {
       const st = strength[id] ?? 0;
-      const field = level + st;
       const al = avgLog(id, m.id); // umgerechneter eigener Ø (log)
-      // eigener Ø am Flipper: früh die verlässlichste Größe (60 %), mit mehr heutigen Scores 40 %.
-      // Der Ø enthält schon die langfristige Stärke → nur die heutige Abweichung vom Vorwissen dazu.
-      const wA = 0.6 - 0.2 * Math.min(1, (nObs[id] ?? 0) / 6);
-      const v = al != null && (fromScores.length || fromAvg.length) ? (1 - wA) * field + wA * (al + (st - (prior[id] ?? 0))) : field;
-      mu.set(`${m.id}|${id}`, v);
+      // Scores statt Elo: Ø (mit seiner Spielzahl) + heutige Form (mit ihrer Zahl) – je mehr, desto mehr ersetzen sie die Elo
+      const nA = al != null && hasLevel ? avgN(id, m.id) : 0;
+      const nF = formN[id] ?? 0;
+      const eloEst = level + (prior[id] ?? 0);
+      const n = nA + nF;
+      const scoreEst = n > 0 ? (nA * (al ?? 0) + nF * (level + (formMean[id] ?? 0))) / n : eloEst;
+      const w = dataWeight(n);
+      mu.set(`${m.id}|${id}`, (1 - w) * eloEst + w * scoreEst);
+      dataN[id]?.push(n);
       // 📐 reine Ø-Prognose: eigener (umgerechneter) Ø; ohne Ø: Niveau des Flippers + vorsichtige Stärke
       // (wenige Scores werden zur Mitte gezogen, damit ein Ausreißer nicht gleich Platz 1 bedeutet)
       projMu.set(`${m.id}|${id}`, al ?? level + st);
@@ -248,8 +261,19 @@ export function computeFinalOdds(
   }
   const projPlaceOf = (id: string) => 1 + ids.filter((o) => proj[o] > proj[id]).length;
 
+  // Unsicherheit + Elo-Anteil je Spieler (Schnitt über seine offenen Flipper; ohne offene: nur heutige Scores)
+  const eloShare: Record<string, number> = {};
+  const strengthSd: Record<string, number> = {};
+  for (const id of ids) {
+    const ns = dataN[id] ?? [];
+    const w = ns.length ? mean(ns.map(dataWeight)) : dataWeight(formN[id] ?? 0);
+    eloShare[id] = 1 - w;
+    strengthSd[id] = TAU * Math.sqrt(1 - w);
+  }
+
   const inCount: Record<string, number> = Object.fromEntries(ids.map((id) => [id, 0]));
   const sumPts: Record<string, number> = Object.fromEntries(ids.map((id) => [id, 0]));
+  const placeCount: Record<string, number[]> = Object.fromEntries(ids.map((id) => [id, ids.map(() => 0)]));
   for (let r = 0; r < runs; r++) {
     const tot: Record<string, number> = { ...base };
     // wie stark ist jeder heute WIRKLICH? (Unsicherheit der Schätzung – mit wenigen Scores groß)
@@ -269,6 +293,7 @@ export function computeFinalOdds(
     for (const id of ids) sumPts[id] += tot[id];
     const ranked = ids.map((id) => ({ id, t: tot[id], tb: rnd() })).sort((a, b) => b.t - a.t || b.tb - a.tb);
     for (let i = 0; i < size; i++) inCount[ranked[i].id]++;
+    ranked.forEach((x, i) => placeCount[x.id][i]++);
   }
   for (const id of ids) out[id] = inCount[id] / runs;
   if (details) {
@@ -278,11 +303,12 @@ export function computeFinalOdds(
         avgPoints: sumPts[id] / runs,
         open: open.filter((m) => m.unscored.includes(id)).length,
         formPct: formInfo[id]?.formPct ?? null,
-        eloShare: formInfo[id]?.eloShare ?? 1,
+        eloShare: eloShare[id] ?? 1,
         projPoints: proj[id],
         projPlace: projPlaceOf(id),
         calibFactor: calibDiffs.length ? Math.exp(calib) : null,
         avgOpen: open.filter((m) => m.unscored.includes(id) && avgLog(id, m.id) != null).length,
+        placeDist: placeCount[id].map((c) => c / runs),
       };
     }
   }

@@ -49,6 +49,9 @@ import { bestInsightForMatch, type RivalryInsight } from "@/lib/rivalryInsights"
 import { computeStreaks, streakMode, type StreakMode } from "@/lib/winStreaks";
 import { useMachineRecords } from "@/components/MatchRecordsLine";
 import { liveEntriesFrom, machineKey, personalKey } from "@/lib/recordWatch";
+import { useBalanceRefs as useBalanceRefsFav } from "@/components/useBalanceRefs";
+import { favScoreFields, todayFormByPlayer } from "@/lib/scoreWeight";
+import { OddsChip, useOddsMode, useTournamentOdds, type OddsResult } from "@/components/TournamentOdds";
 import { bottomIds, topIds } from "@/lib/matchInsights";
 import { levelText } from "@/lib/scoreForm";
 import BotEloBadge from "@/components/BotEloBadge";
@@ -725,6 +728,16 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
     }
     return view.rows.map((r) => ({ ...r, tp: tpBy[r.id] ?? null, tpBonus: bonusBy[r.id] ?? 0 }));
   }, [view.rows, series, isFinished, winStreaks, tvStreakMode]);
+  // 🎯 Chancen (Round the Pinball) – TV immer Automatik nach Spielerzahl (2–3 Sieg, 4 Podest, ab 5 Finale)
+  const tvOddsMode = useOddsMode(code, view.rows.filter((r) => !r.placeholder).length, false);
+  const tvOdds = useTournamentOdds({
+    code,
+    data: (data ?? null) as any,
+    rows: view.rows.map((r) => ({ id: r.id, placeholder: r.placeholder, isBot: r.isBot, elo: r.eloStart ?? r.eloNow })),
+    mode: tvOddsMode.mode,
+    rotation: isRotation,
+    finished: isFinished,
+  });
 
   // Flipper-Winraten (öffentliche Schnittstelle, 1x pro Minute)
   const [machineWr, setMachineWr] = useState<Record<string, MachineWr>>({});
@@ -769,6 +782,9 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
   // ── Match-Ansicht (Matchplay / Swiss / Round Robin) ───────────────────────
   // ★ Favorit: direkte Bilanz am Flipper (pairMachine) – geteilte Duell-Daten
   const rivFavTv = useRivalryDataShared(code, !!data);
+  // 📊 Siegchance: Ø hier (frühere Turniere, geteilte Abfrage mit der Bilanz) + Form heute (aus den Scores)
+  const { ref: favRefsTv, error: favRefsErrTv } = useBalanceRefsFav(code, !!data && !isFinished);
+  const tvTodayForm = useMemo(() => todayFormByPlayer((data?.match_players ?? []) as any[]), [data?.match_players]);
   const matchView = useMemo(() => {
     if (!isMatchFormat) return null;
     const players = data?.players ?? [];
@@ -882,6 +898,17 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
                 elo: pr?.rating != null && Number.isFinite(Number(pr.rating)) ? Number(pr.rating) : null,
                 placeholder: pr?.exclude_from_stats === true,
                 isBot: pr?.is_bot === true,
+                ...(favScoreFields({
+                  refs: favRefsTv,
+                  ready: favRefsTv != null || favRefsErrTv,
+                  profileId: profileOf[b.x.player_id] ?? null,
+                  machineName,
+                  today: tvTodayForm[String(b.x.player_id)],
+                  machineNameOf: (mid) => {
+                    const mm = matches.find((x) => String(x.id) === mid);
+                    return mm ? machines.find((x) => x.id === mm.machine_id)?.name ?? null : null;
+                  },
+                }) ?? {}),
               };
             });
           const favH2h = h2hFromPairMachine(rivFavTv.pairMachine, machineName, format, formatLabelLib(format));
@@ -889,7 +916,7 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
           const favRes = finished ? null : pickFavorite(favCands, { h2h: favH2h });
           const allChances = (bd?.rows ?? []).map((r) => r.chance);
           const untouched = list.every((x) => x.position == null && toScore(x.score) == null);
-          if (bd && untouched && bd.rows.length >= 2 && rivFavTv.loaded) {
+          if (bd && untouched && bd.rows.length >= 2 && rivFavTv.loaded && (favRefsTv != null || favRefsErrTv)) {
             // 🧊 Stand vor dem Match einfrieren (für den Favoritensturz am TV) – erst wenn die Duell-Bilanz geladen ist
             saveChanceSnapshot(code, String(m.id), {
               favoriteKey: bd.favoriteKey,
@@ -981,7 +1008,7 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
       history,
       roundPointsMax,
     };
-  }, [data, isMatchFormat, format, machineWr, rivFavTv, code]);
+  }, [data, isMatchFormat, format, machineWr, rivFavTv, code, favRefsTv, favRefsErrTv, tvTodayForm]);
 
   // ── Superfinale (nur wenn wirklich gespielt + abgeschlossen) ────────────────
   const superFinal = useMemo(() => {
@@ -1873,6 +1900,7 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
                     eloOn={view.eloOn}
                     recLookup={recLookup}
                     finished={isFinished}
+                    odds={tvOdds}
                     // ⚔️ Duelle des Abends in der freien Ecke über der Spielerspalte (spart eine Zeile)
                     corner={
                       rtpRivalryOn && Object.keys(rivalry ?? {}).length ? (
@@ -1884,6 +1912,11 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
                       ) : null
                     }
                   />
+                  {tvOdds.applicable ? (
+                    <div className="mt-2 text-center text-[0.8em] text-white/45">
+                      🎯 % = Chance auf {tvOdds.what} (2.000 simulierte Abende) · 🔒 sicher · ❌ nicht mehr möglich · 📐 Platz, wenn jeder seinen Ø spielt
+                    </div>
+                  ) : null}
                   {/* 📈 je Spieler: heute im Mittel über/unter dem eigenen Ø */}
                   <BalanceBadgesTv code={code} data={data as any} />
                   </>
@@ -2074,7 +2107,10 @@ function RotationTable({
   finished = false,
   corner,
   fillWidth = 0,
+  odds,
 }: {
+  /** 🎯 Turnier-Chancen neben den Namen (nur Round the Pinball, laufend) */
+  odds?: OddsResult;
   /** gewünschte Gesamtbreite (Inhalt füllt den Bildschirm) – nur für die Scroll-Ansicht ab 8 Flippern */
   fillWidth?: number;
   rows: Row[];
@@ -2433,6 +2469,7 @@ function RotationTable({
                         <span className="truncate font-bold leading-tight transition-colors group-hover:text-indigo-100">
                           {r.name}
                         </span>
+                        {odds && !r.placeholder ? <OddsChip odds={odds} id={r.id} name={r.name} provPoints={r.total} dark /> : null}
                         <RankChangeBadge delta={r.rankDelta} variant="tv" />
                         <FinalNameMark fm={fm} style={finalStyle} />
                         <StreakFire n={r.streak} mode={r.streakMode} variant="tv" />

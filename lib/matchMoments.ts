@@ -1,7 +1,7 @@
 // ⚡ Besondere Match-Momente – reine Logik, keine Datenbank.
 //
 // - 🧊 Favoritensturz: der ★ Favorit (Siegchance vor dem Match, lib/favorite.ts) verliert gegen einen Spieler mit
-//   höchstens 30 % Siegchance (lib/chanceSnapshots.ts UPSET_MAX_CHANCE); Round the Pinball: rotationUpsets
+//   höchstens 40 % Siegchance (lib/chanceSnapshots.ts UPSET_MAX_CHANCE); Round the Pinball: rotationUpsets
 //   (UPSET_MIN_ELO = alte Elo-Regel, nicht mehr verwendet)
 //   (Elo zu Turnierbeginn = linke Zahl im Leaderboard "1412 → 1541" – ändert sich während des Turniers nicht)
 // - 📸 Fotofinish: Sieger-Score höchstens PHOTO_MAX_GAP (2 %) über dem Zweitbesten
