@@ -98,3 +98,22 @@ export async function sternGet<T = unknown>(url: string): Promise<T> {
   }
   throw new SternError("Stern-Anmeldung abgelehnt", 401);
 }
+
+const INSIDER = "https://insider.sternpinball.com";
+
+/** Eine Seite von insider.sternpinball.com als Text holen (angemeldet). Bei Weiterleitung/401 einmal neu anmelden. */
+export async function sternPage(path: string): Promise<string> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const t = attempt === 0 ? await validToken() : await freshToken(true);
+    state.requests += 1;
+    const res = await fetch(`${INSIDER}${path}`, {
+      cache: "no-store",
+      redirect: "manual",
+      headers: { Cookie: `spb-insider-token=${t.token}`, "User-Agent": "Mozilla/5.0 stern-home-leaderboard" },
+    });
+    if (res.status === 200) return res.text();
+    if (attempt === 0 && [301, 302, 303, 307, 308, 401, 403].includes(res.status)) continue;
+    throw new SternError(`Stern-Seite ${path} antwortet mit ${res.status}`, res.status);
+  }
+  throw new SternError("Stern-Anmeldung abgelehnt", 401);
+}

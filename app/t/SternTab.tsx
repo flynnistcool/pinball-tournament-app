@@ -5,12 +5,13 @@
 
 import { useState } from "react";
 import SternHighscores from "@/components/stern/SternHighscores";
+import SternLeaderboards from "@/components/stern/SternLeaderboards";
 
 type SubTab = "highscores" | "ranglisten" | "statistiken" | "verlauf" | "technik";
 
 const SUB_TABS: { id: SubTab; label: string; ready: boolean }[] = [
   { id: "highscores", label: "🏆 Highscores", ready: true },
-  { id: "ranglisten", label: "📋 Ranglisten", ready: false },
+  { id: "ranglisten", label: "📋 Ranglisten", ready: true },
   { id: "statistiken", label: "📊 Meine Statistiken", ready: false },
   { id: "verlauf", label: "🕒 Spielverlauf", ready: false },
   { id: "technik", label: "🔧 Technik-Meldungen", ready: false },
@@ -45,6 +46,7 @@ export default function SternTab() {
       </div>
 
       {sub === "highscores" ? <SternHighscores /> : null}
+      {sub === "ranglisten" ? <SternLeaderboards /> : null}
     </div>
   );
 }

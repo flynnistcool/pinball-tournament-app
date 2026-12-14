@@ -50,6 +50,7 @@ export const ADMIN_ONLY_GET: readonly string[] = [
   "/api/admin/users", // 👥 Liste aller Logins (E-Mails, Rollen)
   "/api/ifpa/home", // 🏠 Heimatort (Koordinaten) für die Kalender-Entfernung
   "/api/stern/home", // 🎯 löst Anfragen mit dem Stern-Konto des Admins aus
+  "/api/stern/leaderboards", // ⭐ Ranglisten aus dem Stern-Konto des Admins
 ];
 
 /**

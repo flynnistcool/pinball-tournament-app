@@ -8,8 +8,8 @@ import type { SternToken } from "./auth";
 import type { SternMachine } from "./homeMachines";
 
 export class SternTablesMissing extends Error {
-  constructor() {
-    super("Die Stern-Tabellen fehlen noch – bitte supabase_stern.sql im Supabase SQL-Editor ausführen");
+  constructor(file = "supabase_stern.sql") {
+    super(`Die Stern-Tabellen fehlen noch – bitte ${file} im Supabase SQL-Editor ausführen`);
   }
 }
 
