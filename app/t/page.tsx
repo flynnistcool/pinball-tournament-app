@@ -98,6 +98,8 @@ import EloHistoryPanel from "@/components/EloHistoryPanel";
 import { useMyProfileId } from "@/components/useMyProfileId";
 import MyEntryButton from "@/components/MyEntryButton";
 import ScoreBalanceAdmin from "@/components/ScoreBalanceAdmin";
+import BalanceTable from "@/components/BalanceTable";
+import RoundsNavPanel, { OPEN_ROUND_EVENT as PB_OPEN_ROUND_EVENT } from "@/components/RoundsNavPanel";
 import ArcadeTower, { arcadeViewOf as pbArcadeViewOf } from "@/components/ArcadeTower";
 import ArcadeStartCard from "@/components/ArcadeStartCard";
 import AdventureStartCard from "@/components/AdventureStartCard";
@@ -7196,6 +7198,25 @@ function RoundMatchesCard({
 
   const isEliminationFormat = String(tournament?.format ?? "") === "elimination";
   const isRotationFormat = String(tournament?.format ?? "") === "rotation";
+
+  // 🎰 Runden-Fenster (components/RoundsNavPanel): Runde aufklappen + hinspringen (optional direkt zum Match)
+  useEffect(() => {
+    const onOpen = (ev: Event) => {
+      const d = (ev as CustomEvent).detail ?? {};
+      const rid = String(d.roundId ?? "");
+      if (!rid) return;
+      if (isEliminationFormat) setOpenFinishedRoundIds((s) => new Set(s).add(rid));
+      else setOpenRoundId(rid);
+      // nach dem Aufklappen hinscrollen
+      window.setTimeout(() => {
+        const el =
+          (d.matchId ? document.getElementById(`match-${d.matchId}`) : null) ?? document.getElementById(`round-${rid}`);
+        el?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 120);
+    };
+    window.addEventListener(PB_OPEN_ROUND_EVENT, onOpen);
+    return () => window.removeEventListener(PB_OPEN_ROUND_EVENT, onOpen);
+  }, [isEliminationFormat]);
 
   const isTimeplayFormat = String(tournament?.format ?? "") === "timeplay";
 
@@ -15229,6 +15250,33 @@ function rotStartGlobal(minutes = 10) {
     }
   }
 
+  // ⏱️ ±1 min: laufenden/pausierten Durchgang verlängern oder kürzen (nie unter 30 s Rest).
+  // Nur dieser Durchgang – der nächste startet wieder mit der Turnier-Spielzeit. Displays/Handys/TV laufen über den Timer-Sync mit.
+  const ROT_SHIFT_MIN_LEFT_MS = 30_000;
+  // 🎬 im Vorlauf (15 s) wird die Spielzeit des gleich startenden Durchgangs geändert (mind. 1 Minute)
+  const rotInPrestart = rotPrestartEndAt != null && rotPendingDurationSec != null;
+  function rotCanShift(minutes: number) {
+    if (rotInPrestart) return (rotPendingDurationSec as number) + minutes * 60 >= 60;
+    if (!rotRunning && !rotPaused) return false;
+    if (minutes >= 0) return true;
+    const left = rotRunning ? Math.max(0, (rotTimer.endAt as number) - Date.now()) : Math.max(0, rotTimer.remainingMs as number);
+    return left + minutes * 60_000 >= ROT_SHIFT_MIN_LEFT_MS;
+  }
+  function rotShiftGlobal(minutes: number) {
+    if (!rotCanShift(minutes)) return;
+    if (rotInPrestart) {
+      setRotPendingDurationSec((v) => (v == null ? v : Math.max(60, v + minutes * 60)));
+      return;
+    }
+    const d = minutes * 60_000;
+    setRotTimer((prev) => ({
+      endAt: rotRunning ? (prev.endAt as number) + d : null,
+      remainingMs: rotRunning ? null : Math.max(0, (prev.remainingMs as number) + d),
+      // gewählte Zeit mitändern (Balken + Halbzeit stimmen), mindestens 1 Minute
+      durationSec: Math.max(60, (prev?.durationSec ?? 600) + minutes * 60),
+    }));
+  }
+
   function rotResetGlobal() {
     rotMusicStop();
 setRotPrestartEndAt(null);
@@ -15833,6 +15881,20 @@ const tasksById = useMemo(() => {
       {/* 🏆 Highscore-Jubel wie am TV – hier ohne Ton, Antippen schließt */}
       {/* 📣 Live-Ticker als schwebendes, verschiebbares Fenster (zum Ausprobieren; alter Ticker rechts bleibt) */}
       <FloatingTicker code={code} canHide={isAdmin} title={pbAdventure && advMapName ? `🗺️ ${advMapName}` : undefined} />
+      {/* 🎰 Runden: alle Runden mit Flippern – Antippen springt zur Runde / zum Flipper (nicht im Abenteuer) */}
+      {!pbAdventure && rounds.length > 0 ? (
+        <SideFloatingWindow
+          storageKey="pb_roundsWin"
+          title="🎰 Runden"
+          restoreLabel="🎰 Runden"
+          accent="neutral"
+          defaultOffsetX={744}
+          restoreRight={384}
+          fallback={null}
+        >
+          <RoundsNavPanel rounds={rounds} matches={matches} matchPlayers={matchPlayers} machinesInfoById={machinesInfoById} />
+        </SideFloatingWindow>
+      ) : null}
       {/* 🪧 Karten für Ticker-Meldungen ohne eigene Einblendung (z. B. Finalspiel im Superfinale) */}
       <FeedPopups code={code} variant="admin" />
       {/* 🎲 Runde generiert / ✅ Runde abgeschlossen + Rückblick (alle Formate außer Round the Pinball) */}
@@ -17022,6 +17084,27 @@ const tasksById = useMemo(() => {
       rounds={rounds}
       tournament={(data as any)?.tournament}
     />
+    {/* 📈 Bilanz je Spieler: im Mittel über/unter dem eigenen Ø (nur mit Vergleichswerten) */}
+    <BalanceTable
+      code={code}
+      data={data}
+      profiles={profiles}
+      compact
+      frame={(t, cols) => (
+        <div className="mt-2">
+          <Card>
+            {/* Kopf + Abstände wie "Leaderboard (live)", Spaltennamen rechts im Kopf */}
+            <div className="px-2.5 pt-4 pb-2.5 border-b">
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="text-sm font-semibold whitespace-nowrap">📈 Bilanz</div>
+                {cols}
+              </div>
+            </div>
+            <div className="px-2.5 py-3">{t}</div>
+          </Card>
+        </div>
+      )}
+    />
     {/* 📺 Infobildschirm (öffentlich, ohne Login) in neuem Fenster – z. B. für zweiten PC/TV */}
     <a
       href={`/s/${encodeURIComponent(code)}/tv`}
@@ -17174,6 +17257,9 @@ const tasksById = useMemo(() => {
       locked={locked}
       onPauseToggle={rotPauseToggleGlobal}
       onReset={rotResetGlobal}
+      onShift={rotShiftGlobal}
+      canShift={rotCanShift}
+      nextDurationSec={preLeftMs != null ? rotPendingDurationSec : null}
     />
     {/* 🔧 Flipper-Reparaturen (Zeit-Gutschrift) + ⏱️ Nachspielzeit – nur Admin, nicht im Abenteuer */}
     {/*    eigenes schwebendes Fenster; ✕ → steht wieder hier in der Turnier-Info */}

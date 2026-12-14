@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import { tournamentRecap, type RecapFinal, type RecapPerson } from "@/lib/tournamentRecap";
 import type { MmData } from "@/lib/myMatch";
 import RecapRaceChart from "@/components/RecapRaceChart";
+import BalanceTable from "@/components/BalanceTable";
 import { formatLabel } from "@/lib/formatLabel";
 
 const fmt = new Intl.NumberFormat("de-DE");
@@ -443,6 +444,9 @@ export default function RecapPage({ params }: { params: { code: string } }) {
               <div className="mt-1 text-right text-[10px] text-neutral-400">Ø Platz (kleiner = besser)</div>
             </Tile>
           ) : null}
+
+          {/* 📈 Bilanz: Scores im Vergleich zum eigenen Ø (nur mit Vergleichswerten) */}
+          <BalanceTable code={code} data={data} frame={(t) => <Tile emoji="📈" title="Bilanz zum eigenen Ø">{t}</Tile>} />
 
           <button
             type="button"

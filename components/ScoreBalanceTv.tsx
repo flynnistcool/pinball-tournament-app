@@ -84,9 +84,13 @@ function MatchBlock({ r }: { r: BalanceRow }) {
   );
 }
 
-function PlayerBalanceCard({ e }: { e: Entry }) {
+function PlayerBalanceCard({ e, onManual }: { e: Entry; onManual?: () => void }) {
   const s = e.summary;
-  const rows = e.rows.slice(0, MAX_ROWS);
+  // ▶ blättern: je 5 Matches, nach dem letzten wieder von vorn
+  const [off, setOff] = useState(0);
+  const total = e.rows.length;
+  const start = off < total ? off : 0;
+  const rows = e.rows.slice(start, start + MAX_ROWS);
   return (
     <div className="flex w-[350px] flex-col gap-2 rounded-3xl bg-white/[0.06] p-4 ring-1 ring-white/15">
       <div className="truncate text-2xl font-black text-white">{e.name}</div>
@@ -117,8 +121,17 @@ function PlayerBalanceCard({ e }: { e: Entry }) {
       {rows.map((r) => (
         <MatchBlock key={r.matchId} r={r} />
       ))}
-      {e.rows.length > MAX_ROWS ? (
-        <div className="text-center text-xs text-white/40">+ {e.rows.length - MAX_ROWS} weitere Matches</div>
+      {total > MAX_ROWS ? (
+        <button
+          type="button"
+          onClick={() => {
+            onManual?.(); // beim Blättern nicht wegwechseln
+            setOff(start + MAX_ROWS < total ? start + MAX_ROWS : 0);
+          }}
+          className="mx-auto rounded-full bg-white/[0.08] px-4 py-1.5 text-sm font-semibold text-white/70 ring-1 ring-white/15 hover:bg-white/[0.14] active:scale-95"
+        >
+          Matches {start + 1}–{Math.min(start + MAX_ROWS, total)} von {total} {start + MAX_ROWS < total ? "▶" : "↺"}
+        </button>
       ) : null}
     </div>
   );
@@ -127,6 +140,8 @@ function PlayerBalanceCard({ e }: { e: Entry }) {
 export default function ScoreBalanceTv({ code, data }: { code: string; data: TvData | null }) {
   const { ref, error } = useBalanceRefs(code);
   const [page, setPage] = useState(0);
+  // ✋ Sobald jemand selbst blättert (Punkte, Wischen, Matches-Knopf), automatisches Wechseln aus
+  const [manual, setManual] = useState(false);
 
   const entries: Entry[] = useMemo(
     () =>
@@ -148,11 +163,14 @@ export default function ScoreBalanceTv({ code, data }: { code: string; data: TvD
 
   const pages = Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
   useEffect(() => {
-    if (pages < 2) return;
+    if (pages < 2 || manual) return;
     const t = window.setTimeout(() => setPage((p) => (p + 1) % pages), PAGE_MS);
     return () => window.clearTimeout(t);
-  }, [pages, page]);
-  const go = (delta: number) => setPage((p) => ((((p % pages) + delta) % pages) + pages) % pages);
+  }, [pages, page, manual]);
+  const go = (delta: number) => {
+    setManual(true);
+    setPage((p) => ((((p % pages) + delta) % pages) + pages) % pages);
+  };
   const swipeX = useRef<number | null>(null);
 
   const msg = (t: string) => <div className="w-[1500px] py-24 text-center text-2xl text-white/50">{t}</div>;
@@ -181,7 +199,7 @@ export default function ScoreBalanceTv({ code, data }: { code: string; data: TvD
     >
       <div key={p} className="flex items-start justify-center gap-6" style={{ animation: "tvFadeIn 0.6s ease both" }}>
         {visible.map((e) => (
-          <PlayerBalanceCard key={e.playerId} e={e} />
+          <PlayerBalanceCard key={e.playerId} e={e} onManual={() => setManual(true)} />
         ))}
       </div>
       <div className="flex items-center gap-6 text-sm text-white/50">
@@ -200,18 +218,28 @@ export default function ScoreBalanceTv({ code, data }: { code: string; data: TvD
         <span>· Ø und Bestwert aus Turnieren vor diesem</span>
       </div>
       {pages > 1 ? (
-        <div className="flex gap-2">
+        <div className="flex items-center gap-2">
           {Array.from({ length: pages }, (_, i) => (
             <button
               key={i}
               type="button"
               aria-label={`Seite ${i + 1}`}
-              onClick={() => setPage(i)}
+              onClick={() => {
+                setManual(true);
+                setPage(i);
+              }}
               className="flex h-8 w-8 items-center justify-center rounded-full"
             >
               <span className={`h-3 w-3 rounded-full ${i === p ? "bg-white" : "bg-white/25"}`} />
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => setManual((m) => !m)}
+            className="ml-3 rounded-full bg-white/[0.08] px-3 py-1 text-xs font-semibold text-white/60 ring-1 ring-white/15 hover:bg-white/[0.14]"
+          >
+            {manual ? "▶ Automatisch wechseln" : "⏸ Automatik an"}
+          </button>
         </div>
       ) : null}
     </div>

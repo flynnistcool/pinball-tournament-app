@@ -40,6 +40,9 @@ export default function RotationTimerOverlay({
   prestart = false,
   onPauseToggle,
   onReset,
+  onShift,
+  canShift,
+  nextDurationSec = null,
 }: {
   open: boolean;
   onClose: () => void;
@@ -53,9 +56,36 @@ export default function RotationTimerOverlay({
   prestart?: boolean;
   onPauseToggle: () => void;
   onReset: () => void;
+  /** ⏱️ Durchgang um x Minuten verlängern (+) / kürzen (−) (fehlt → keine Knöpfe) */
+  onShift?: (minutes: number) => void;
+  canShift?: (minutes: number) => boolean;
+  /** im Vorlauf: Spielzeit des gleich startenden Durchgangs (wird mit ±1 min verändert) */
+  nextDurationSec?: number | null;
 }) {
   const [mounted, setMounted] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  // ⏱️ ±1 min: Summe schneller Klicks kurz einblenden (z. B. 2× schnell −1 → "−2 min")
+  const [shiftFlash, setShiftFlash] = useState<{ sum: number; key: number } | null>(null);
+  const shiftTimerRef = useRef<number | null>(null);
+  // auch im Vorlauf: dann ändert sich die Spielzeit des gleich startenden Durchgangs
+  const showShift = !!onShift && (prestart || running || paused);
+  const shift = (m: number) => {
+    if (!onShift) return;
+    onShift(m);
+    setShiftFlash((prev) => {
+      // Richtungswechsel → neu zählen
+      const sum = prev && Math.sign(prev.sum) === Math.sign(m) ? prev.sum + m : m;
+      return { sum, key: (prev?.key ?? 0) + 1 };
+    });
+    if (shiftTimerRef.current != null) window.clearTimeout(shiftTimerRef.current);
+    shiftTimerRef.current = window.setTimeout(() => setShiftFlash(null), 1500);
+  };
+  useEffect(
+    () => () => {
+      if (shiftTimerRef.current != null) window.clearTimeout(shiftTimerRef.current);
+    },
+    []
+  );
 
   useEffect(() => setMounted(true), []);
 
@@ -282,15 +312,40 @@ export default function RotationTimerOverlay({
             </div>
           ) : null}
 
-          {/* Knöpfe */}
-          <div className="grid w-full max-w-xs grid-cols-2 gap-2">
+          {/* Knöpfe: −1 min | Pause | Reset | +1 min */}
+          <div className="relative flex w-full max-w-md items-stretch justify-center gap-2">
+            {/* schnell mehrmals gedrückt → Summe anzeigen (z. B. −2 min) */}
+            {shiftFlash ? (
+              <div
+                key={shiftFlash.key}
+                className={`pointer-events-none absolute -top-11 left-1/2 -translate-x-1/2 rounded-full px-4 py-1 text-lg font-black tabular-nums shadow-lg ${
+                  shiftFlash.sum < 0 ? "bg-red-500 text-white" : "bg-emerald-500 text-white"
+                }`}
+                style={{ animation: "pbShiftPop 0.25s ease-out" }}
+              >
+                {shiftFlash.sum > 0 ? "+" : "−"}
+                {Math.abs(shiftFlash.sum)} min
+              </div>
+            ) : null}
+            <style>{`@keyframes pbShiftPop{0%{transform:translate(-50%,6px) scale(.85);opacity:.4}100%{transform:translate(-50%,0) scale(1);opacity:1}}`}</style>
+            {showShift ? (
+              <button
+                type="button"
+                disabled={locked || !(canShift?.(-1) ?? true)}
+                onClick={() => shift(-1)}
+                title="Diesen Durchgang um 1 Minute kürzen (nie unter 30 s Rest) – mehrmals drücken = mehr Minuten"
+                className="h-10 shrink-0 rounded-xl bg-white/5 px-3 text-sm font-bold text-white/85 ring-1 ring-white/15 transition hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-30"
+              >
+                −1 min
+              </button>
+            ) : null}
             <button
               type="button"
               disabled={locked || (!running && !paused)}
               onClick={onPauseToggle}
               title={paused ? "Timer weiterlaufen lassen" : "Timer anhalten"}
               className={
-                "h-10 rounded-xl text-base font-bold transition disabled:cursor-not-allowed disabled:opacity-35 " +
+                "h-10 w-32 rounded-xl text-base font-bold transition disabled:cursor-not-allowed disabled:opacity-35 " +
                 (paused
                   ? "bg-emerald-500 text-white hover:bg-emerald-400"
                   : "bg-white text-black hover:bg-white/85")
@@ -302,10 +357,26 @@ export default function RotationTimerOverlay({
               type="button"
               disabled={locked}
               onClick={onReset}
-              className="h-10 rounded-xl bg-white/10 text-base font-bold text-white ring-1 ring-white/20 transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-35"
+              className="h-10 w-32 rounded-xl bg-white/10 text-base font-bold text-white ring-1 ring-white/20 transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-35"
             >
               ↺ Reset
             </button>
+            {prestart && nextDurationSec != null ? (
+              <div className="pointer-events-none absolute -bottom-7 left-1/2 -translate-x-1/2 whitespace-nowrap text-sm font-semibold text-sky-200">
+                Durchgang: {Math.round(nextDurationSec / 60)} min
+              </div>
+            ) : null}
+            {showShift ? (
+              <button
+                type="button"
+                disabled={locked || !(canShift?.(1) ?? true)}
+                onClick={() => shift(1)}
+                title="Diesen Durchgang um 1 Minute verlängern – mehrmals drücken = mehr Minuten"
+                className="h-10 shrink-0 rounded-xl bg-white/5 px-3 text-sm font-bold text-white/85 ring-1 ring-white/15 transition hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-30"
+              >
+                +1 min
+              </button>
+            ) : null}
           </div>
         </div>
       </div>

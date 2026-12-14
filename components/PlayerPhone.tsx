@@ -48,6 +48,7 @@ import { RivalryEventPhone, useRivalryEvents } from "@/components/RivalryEvents"
 import LiveTicker from "@/components/LiveTicker";
 import PhoneFeedCards from "@/components/PhoneFeedCards";
 import PhoneScoreBalance from "@/components/PhoneScoreBalance";
+import BalanceTable from "@/components/BalanceTable";
 import PhoneRoundsList from "@/components/PhoneRoundsList"; // 🎰 alle Runden mit Flipper + Plätzen
 import PauseBadge from "@/components/PauseBadge"; // ⏭️ verpasste Durchgänge
 import { computePauseCounts } from "@/lib/pauseCount";
@@ -613,9 +614,10 @@ function MatchHead({
   return (
     <div className="rounded-t-2xl border-b bg-[#f8ecdc] px-4 py-3">
       {title ? <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">{title}</div> : null}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 text-lg font-black">
+      {/* mit Highscore (eigene Eingabe): Flippername mittig ÜBER dem Highscore, sonst links */}
+      <div className={showRound ? "flex flex-wrap items-center justify-between gap-2" : "flex flex-col items-center gap-1.5"}>
+        <div className={showRound ? "min-w-0 flex-1" : "w-full min-w-0"}>
+          <div className={`flex items-center gap-2 text-lg font-black ${showRound ? "" : "justify-center"}`}>
             <span>{info.machine?.icon_emoji || "🎰"}</span>
             <span className="truncate">{info.machine?.name ?? "Flipper noch offen"}</span>
           </div>
@@ -1332,6 +1334,16 @@ function InfoTab({ code, data, meId }: { code: string; data: MmData; meId: strin
       <InfoSection title="🏆 Leaderboard">
         <BoardTab data={data} meId={meId} />
       </InfoSection>
+      {/* 📈 Bilanz aller Spieler: im Mittel über/unter dem eigenen Ø */}
+      <BalanceTable
+        code={code}
+        data={data}
+        frame={(t) => (
+          <InfoSection title="📈 Bilanz">
+            <div className="rounded-2xl bg-white p-3 shadow-sm">{t}</div>
+          </InfoSection>
+        )}
+      />
       <InfoSection title="🎰 Runden">
         <PhoneRoundsList data={data} meId={meId} />
       </InfoSection>

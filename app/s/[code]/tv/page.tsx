@@ -31,6 +31,7 @@ import { AdventureTv } from "@/components/AdventurePublicView";
 import ArcadeOverlay, { useArcadeMoment } from "@/components/ArcadeOverlay";
 import { arcadeModeDef as tvArcadeModeDef } from "@/lib/arcade";
 import ScoreBalanceTv from "@/components/ScoreBalanceTv";
+import BalanceBadgesTv from "@/components/BalanceBadgesTv";
 import RecordCelebration from "@/components/RecordCelebration";
 import StreakFire from "@/components/StreakFire";
 import RivalryBadge, { RivalryBar, rtpRefreshKey, useRivalryData, useRivalryDataShared } from "@/components/RivalryBadge";
@@ -1829,15 +1830,15 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
               race={hasRace ? <RaceChart data={raceData} players={racePlayers} width={matchTickerSide ? 780 : 1156} height={640} /> : null}
             />
           ) : activeTab === "podium" ? (
-            <div className="w-[1500px]">
+            <div style={{ width: Math.max(1500, headerNeed) }}>
               <PodiumView rows={rowsTp} eloOn={view.eloOn} />
             </div>
           ) : activeTab === "superfinal" && superFinal ? (
-            <div className="w-[1500px]">
+            <div style={{ width: Math.max(1500, headerNeed) }}>
               <SuperFinalView ranking={superFinal} rows={rowsTp} />
             </div>
           ) : activeTab === "series" && series ? (
-            <div className="w-[1500px]">
+            <div style={{ width: Math.max(1500, headerNeed) }}>
               <SeriesView series={series} rows={rowsTp} isFinished={isFinished} />
             </div>
           ) : (
@@ -1883,6 +1884,8 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
                       ) : null
                     }
                   />
+                  {/* 📈 je Spieler: heute im Mittel über/unter dem eigenen Ø */}
+                  <BalanceBadgesTv code={code} data={data as any} />
                   </>
                 );
                 // 📣 Ticker ausgeblendet → nur die Tabelle
