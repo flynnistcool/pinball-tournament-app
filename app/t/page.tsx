@@ -5296,6 +5296,8 @@ function MiniLeaderboard({
       `• heutige Form: ${d.formPct == null ? "noch kein Vergleich" : `${d.formPct > 0 ? "+" : ""}${d.formPct} % gegenüber den anderen am selben Flipper`}`,
       `• Elo-Anteil: ${Math.round(d.eloShare * 100)} % (verblasst mit jedem heutigen Score)`,
       `• erwartet am Turnierende: ca. ${Math.round(d.avgPoints)} Punkte (Ø aus 2.000 simulierten Abenden)`,
+      `• 📐 Ø-Prognose (jeder spielt genau seinen Ø): ${d.projPoints} Punkte → Platz ${d.projPlace}`,
+      `• eigener Ø vorhanden an ${d.avgOpen} von ${d.open} offenen Flippern${d.calibFactor != null ? ` · Ø-Werte umgerechnet: heute ≈ ${Math.round(d.calibFactor * 100)} % von früher` : ""}`,
     ];
     return lines.join("\n");
   };
@@ -5416,7 +5418,17 @@ function MiniLeaderboard({
                         const pct = Math.round(finalOdds[String(r.id)] * 100);
                         // nie 100 % / 0 % zeigen, solange es nicht rechnerisch feststeht
                         const shown = Math.min(99, Math.max(pct, finalOdds[String(r.id)] > 0 ? 1 : 0));
+                        const d = (finalOddsInfo as any)[String(r.id)];
+                        const proj = d ? (
+                          <span
+                            className={"shrink-0 px-0.5 text-[10px] tabular-nums " + (d.projPlace <= oddsSize ? "text-sky-700" : "text-neutral-400")}
+                            title={`📐 Ø-Prognose ohne Würfeln: jeder spielt auf den offenen Flippern genau seinen (aufs heutige Niveau umgerechneten) Ø – ohne Ø: Niveau des Flippers + vorsichtige Stärke → ${d.projPoints} Punkte, Platz ${d.projPlace}`}
+                          >
+                            📐{d.projPlace}.
+                          </span>
+                        ) : null;
                         return (
+                          <>
                           <span
                             className={
                               "shrink-0 rounded px-1 text-[10px] font-semibold tabular-nums " +
@@ -5426,6 +5438,8 @@ function MiniLeaderboard({
                           >
                             {shown < 1 ? "<1" : shown} %
                           </span>
+                          {proj}
+                          </>
                         );
                       })()
                     ) : null}
