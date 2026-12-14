@@ -27,9 +27,13 @@ const state: SternState = (g.__sternState ??= { token: null, pending: null, requ
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Ob die Zugangsdaten in den Server-Umgebungsvariablen stehen */
+/** Platzhalter wie „BITTE_AENDERN“ gelten als „nicht eingetragen“ → kein Anmeldeversuch bei Stern
+ *  (falsche Anmeldungen könnten das Stern-Konto sperren). */
+const isPlaceholder = (v: string | undefined) => !v || /bitte/i.test(v);
+
+/** Ob echte Zugangsdaten in den Server-Umgebungsvariablen stehen */
 export function sternConfigured(): boolean {
-  return Boolean(process.env.STERN_USERNAME && process.env.STERN_PASSWORD);
+  return !isPlaceholder(process.env.STERN_USERNAME) && !isPlaceholder(process.env.STERN_PASSWORD);
 }
 
 /** Wie viele Anfragen dieser Server seit dem Start an Stern geschickt hat (ohne Anmeldung) */
@@ -48,6 +52,7 @@ async function freshToken(forceLogin = false): Promise<SternToken> {
         // dann eben neu anmelden
       }
     }
+    if (!sternConfigured()) throw new SternError("Stern-Zugangsdaten fehlen: STERN_USERNAME und STERN_PASSWORD eintragen", 503);
     return sternLogin(process.env.STERN_USERNAME || "", process.env.STERN_PASSWORD || "");
   })();
   try {
