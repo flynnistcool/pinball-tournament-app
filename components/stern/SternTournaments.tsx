@@ -3,10 +3,11 @@
 // ⭐ Stern → Unter-Reiter „Turniere“ (nur Admins)
 // Die App legt Stern-Ranglisten für Turniere selbst an (neue Liste, sobald Spieler + Flipper sich wiederholen)
 // und löscht sie nach dem Turnier bei Stern. Hier sieht man die Listen und ihre Scores – schon Spielern und
-// Flippern zugeordnet. Noch NICHT: Scores ins Turnier eintragen (Teil 3).
+// Flippern zugeordnet. Teil 3: „✍️ Fürs Turnier“ – Scores per Klick in leere Turnier-Felder übernehmen.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BoardView, TournamentWithBoards } from "@/lib/stern/tournamentBoards";
+import type { Suggestion } from "@/lib/stern/tournamentApply";
 import { fmtDate, fmtNum, fmtTime } from "./format";
 
 type Resp = { ok: true; tournaments: TournamentWithBoards[] } | { ok: false; error: string; tablesMissing?: boolean };
@@ -81,7 +82,80 @@ function BoardBlock({ b }: { b: BoardView }) {
   );
 }
 
-function TournamentCard({ t, onSync, syncing }: { t: TournamentWithBoards; onSync: (id: string) => void; syncing: boolean }) {
+const STATUS: Record<Suggestion["status"], { text: string; cls: string }> = {
+  new: { text: "neu", cls: "bg-amber-100 text-amber-900" },
+  same: { text: "✅ eingetragen", cls: "bg-emerald-100 text-emerald-800" },
+  different: { text: "anders eingetragen", cls: "bg-red-100 text-red-800" },
+  no_slot: { text: "nicht in dieser Runde", cls: "bg-neutral-100 text-neutral-500" },
+  unknown_player: { text: "Stern-Name unbekannt", cls: "bg-neutral-100 text-neutral-500" },
+  ambiguous: { text: "nicht eindeutig", cls: "bg-neutral-100 text-neutral-500" },
+};
+
+function Suggestions({ t, onApply, busy }: { t: TournamentWithBoards; onApply: (items: Suggestion[]) => void; busy: boolean }) {
+  if (t.format === "best_score") {
+    return <p className="rounded-lg bg-neutral-50 p-2 text-neutral-500">Best-Score: Stern-Scores werden hier noch nicht ins Turnier übernommen.</p>;
+  }
+  if (!t.suggestions.length) return null;
+  const fresh = t.suggestions.filter((s) => s.status === "new");
+  return (
+    <div className="rounded-xl border border-amber-200 bg-amber-50/40">
+      <div className="flex flex-wrap items-center gap-2 border-b border-amber-200 px-3 py-2">
+        <span className="font-semibold">✍️ Fürs Turnier</span>
+        <span className="text-xs text-neutral-500">Nur leere Felder werden befüllt – Hand- und Foto-Eingaben bleiben.</span>
+        <div className="flex-1" />
+        {fresh.length > 1 ? (
+          <button type="button" disabled={busy} onClick={() => onApply(fresh)} className="rounded-full bg-black px-3 py-1 text-sm font-semibold text-white disabled:opacity-50">
+            Alle {fresh.length} übernehmen
+          </button>
+        ) : null}
+      </div>
+      <table className="w-full text-sm">
+        <thead className="text-left text-xs text-neutral-500">
+          <tr>
+            <th className="px-3 py-1 font-normal">Runde</th>
+            <th className="py-1 font-normal">Flipper</th>
+            <th className="py-1 font-normal">Spieler</th>
+            <th className="py-1 text-right font-normal">Stern</th>
+            <th className="py-1 text-right font-normal">Im Turnier</th>
+            <th className="px-3 py-1" />
+          </tr>
+        </thead>
+        <tbody>
+          {t.suggestions.map((s, i) => (
+            <tr key={`${s.segment}-${s.matchId ?? s.playerName}-${s.machineName}-${i}`} className="border-t border-amber-100">
+              <td className="px-3 py-1.5 tabular-nums">{s.roundNumber ?? "–"}</td>
+              <td className="py-1.5">{s.machineName}</td>
+              <td className="py-1.5">{s.playerName}</td>
+              <td className="py-1.5 text-right font-semibold tabular-nums">{fmtNum(s.sternScore)}</td>
+              <td className="py-1.5 text-right tabular-nums">{s.currentScore === null ? "–" : fmtNum(s.currentScore)}</td>
+              <td className="px-3 py-1.5 text-right">
+                {s.status === "new" ? (
+                  <button type="button" disabled={busy} onClick={() => onApply([s])} className="rounded-full border border-black px-2 py-0.5 text-xs font-semibold hover:bg-black hover:text-white disabled:opacity-50">
+                    ✔ Übernehmen
+                  </button>
+                ) : (
+                  <span className={"whitespace-nowrap rounded-full px-2 py-0.5 text-xs " + STATUS[s.status].cls}>{STATUS[s.status].text}</span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function TournamentCard({
+  t,
+  onSync,
+  onApply,
+  syncing,
+}: {
+  t: TournamentWithBoards;
+  onSync: (id: string) => void;
+  onApply: (t: TournamentWithBoards, items: Suggestion[]) => void;
+  syncing: boolean;
+}) {
   const linked = t.machines.filter((m) => m.stern_machine_id);
   return (
     <section className="rounded-2xl border bg-white shadow-sm">
@@ -109,7 +183,12 @@ function TournamentCard({ t, onSync, syncing }: { t: TournamentWithBoards; onSyn
                 : "Die Stern-Rangliste entsteht automatisch, sobald die erste Runde angelegt ist."}
           </p>
         ) : (
-          t.boards.map((b) => <BoardBlock key={b.id} b={b} />)
+          <>
+            <Suggestions t={t} busy={syncing} onApply={(items) => onApply(t, items)} />
+            {t.boards.map((b) => (
+              <BoardBlock key={b.id} b={b} />
+            ))}
+          </>
         )}
       </div>
     </section>
@@ -141,10 +220,20 @@ export default function SternTournaments() {
           error?: string;
           changed?: string[];
           result?: { changed?: string[] };
+          applied?: number;
+          positions?: number;
+          skipped?: string[];
         };
         if (!j.ok) setError(j.error || "Abgleich fehlgeschlagen");
         const changed = j.changed || j.result?.changed || [];
         if (changed.length) setNotice(changed.join(" · "));
+        if (typeof j.applied === "number") {
+          setNotice(
+            `${j.applied} Score${j.applied === 1 ? "" : "s"} ins Turnier übernommen` +
+              (j.positions ? ` · Plätze in ${j.positions} Spiel${j.positions === 1 ? "" : "en"} gesetzt` : "") +
+              (j.skipped?.length ? ` · übersprungen: ${j.skipped.join(", ")}` : "")
+          );
+        }
         await load();
       } catch {
         setError("Server nicht erreichbar");
@@ -184,7 +273,7 @@ export default function SternTournaments() {
         <h2 className="text-lg font-semibold">Turniere mit Stern</h2>
         <p className="text-sm text-neutral-500">
           Die App legt die Stern-Ranglisten selbst an: eine neue Liste, sobald ein Spieler einen Flipper zum zweiten Mal bekommt. Nach dem Turnier
-          werden sie bei Stern gelöscht – die Scores bleiben hier. Ins Turnier eingetragen werden sie noch nicht (kommt als Nächstes).
+          werden sie bei Stern gelöscht – die Scores bleiben hier. Unter „✍️ Fürs Turnier“ übernimmst du sie mit einem Klick an den richtigen Platz.
         </p>
       </div>
       {anyRunning ? <p className="text-xs text-neutral-500">Solange diese Seite offen ist, gleicht die App jede Minute mit Stern ab.</p> : null}
@@ -192,7 +281,19 @@ export default function SternTournaments() {
       {error ? <div className="rounded-xl bg-red-50 p-3 text-sm text-red-800">{error}</div> : null}
       {!data.tournaments.length ? <p className="text-sm text-neutral-500">Keine Turniere in den letzten 14 Tagen.</p> : null}
       {data.tournaments.map((t) => (
-        <TournamentCard key={t.id} t={t} syncing={busy === t.id} onSync={(id) => void post("/api/stern/tournaments/sync", { tournamentId: id }, id)} />
+        <TournamentCard
+          key={t.id}
+          t={t}
+          syncing={busy === t.id}
+          onSync={(id) => void post("/api/stern/tournaments/sync", { tournamentId: id }, id)}
+          onApply={(tt, items) =>
+            void post(
+              "/api/stern/tournaments/apply",
+              { tournamentId: tt.id, items: items.map((s) => ({ matchId: s.matchId, playerId: s.playerId, score: s.sternScore })) },
+              tt.id
+            )
+          }
+        />
       ))}
     </div>
   );

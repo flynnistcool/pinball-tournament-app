@@ -14,6 +14,7 @@
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { STERN_API, STERN_CMS, SternError, sternDelete, sternGet, sternPost } from "./client";
 import { readState, SternTablesMissing, writeState } from "./store";
+import { loadSuggestions, type Suggestion } from "./tournamentApply";
 
 const FETCH_GAP_MS = 45 * 1000;
 const BOARD_HOURS = 48; // Laufzeit bei Stern (wird nach dem Turnier ohnehin gelöscht)
@@ -388,6 +389,8 @@ export type TournamentWithBoards = {
   created_at: string;
   machines: BoardMachine[];
   boards: BoardView[];
+  /** Teil 3: Stern-Scores als Vorschläge für die Turnier-Plätze (nur laufende Turniere) */
+  suggestions: Suggestion[];
 };
 
 export async function loadTournamentBoards(): Promise<TournamentWithBoards[]> {
@@ -400,7 +403,7 @@ export async function loadTournamentBoards(): Promise<TournamentWithBoards[]> {
     .order("created_at", { ascending: false })
     .limit(30);
   check(ts.error);
-  const tournaments = (ts.data || []) as (Omit<TournamentWithBoards, "machines" | "boards"> & { location_id: string | null })[];
+  const tournaments = (ts.data || []) as (Omit<TournamentWithBoards, "machines" | "boards" | "suggestions"> & { location_id: string | null })[];
   if (!tournaments.length) return [];
   const bs = await sb.from("stern_tournament_boards").select("*").in("tournament_id", tournaments.map((t) => t.id)).order("created_at");
   check(bs.error);
@@ -414,9 +417,11 @@ export async function loadTournamentBoards(): Promise<TournamentWithBoards[]> {
     const own = boards.filter((b) => b.tournament_id === t.id);
     // Flipper nur für laufende Turniere nachschlagen (spart Datenbank-Abfragen)
     const machines = own.length ? own[own.length - 1].machines : t.status === "finished" ? [] : await tournamentMachines(t.id, location_id);
+    const suggestions = own.length && t.status !== "finished" && t.format !== "best_score" ? await loadSuggestions(t.id, own) : [];
     out.push({
       ...t,
       machines,
+      suggestions,
       boards: own.map((b) => {
         const machineOfTitle = new Map((b.machines || []).filter((m) => m.title_code).map((m) => [m.title_code!, m.name]));
         const matched = (b.scores || []).flatMap((blk) =>
