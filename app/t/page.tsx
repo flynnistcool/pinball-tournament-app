@@ -6,6 +6,11 @@ import { createPortal } from "react-dom";
 import { useChoiceDialog } from "@/components/ChoiceDialog";
 import { fixDigitLookalikes } from "@/lib/ocrScores"; // 📷 O→0, I→1 … neben Ziffern
 import { computeFinalMarks } from "@/lib/finalMark"; // 🏆 Super-Finale-Markierung (Top 4)
+import { computeFinalChances } from "@/lib/finalChances"; // 🔒/❌ Finale rechnerisch sicher / nicht mehr möglich (RtP)
+import { computeFinalOddsDetails } from "@/lib/finalOdds"; // 🏆 Finale-Chance in % (RtP, Simulation) + Erklärung je Spieler
+import { useBalanceRefs as pbUseBalanceRefs } from "@/components/useBalanceRefs";
+import { machineKey as pbMachineKey, personalKey as pbPersonalKey } from "@/lib/recordWatch";
+import { rotationWaveMap as pbRotationWaveMap } from "@/lib/rotationTurn";
 import { useFinalMarkStyle } from "@/components/useFinalMarkStyle";
 import FinalMarkSwitch from "@/components/FinalMarkSwitch";
 import { computePauseCounts } from "@/lib/pauseCount";
@@ -5027,6 +5032,8 @@ function MiniLeaderboard({
   matchPlayers = [],
   rounds = [],
   tournament = null,
+  players = [],
+  machines = [],
 }: {
   code: string;
   // ✅ Rotation ("Round the Pinball"): zusätzliche Spalte "vorl." mit vorläufigem Stand
@@ -5036,6 +5043,9 @@ function MiniLeaderboard({
   // 🔥 für Siegesserien
   rounds?: any[];
   tournament?: any;
+  // 🏆 Finale-Chance: eigener Ø je Flipper (Profil + Flippername)
+  players?: any[];
+  machines?: any[];
 }) {
   const [rows, setRows] = useState<any[]>([]);
 
@@ -5188,6 +5198,108 @@ function MiniLeaderboard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [top, topPlaces, rows, lbFinished, rotation, finalStyle]);
 
+  // 🎯 "Wer ist …?" – Chancen-Modus unter dem Leaderboard (nur einer aktiv, je Gerät gemerkt):
+  //    Finale (Top 4) | Podium (Top 3) | Sieger (Platz 1) | keine (nichts wird gerechnet)
+  const [oddsMode, setOddsMode] = useState<"final" | "podium" | "win" | "off">("final");
+  useEffect(() => {
+    try {
+      const v = window.localStorage.getItem("pb_oddsMode");
+      if (v === "podium" || v === "win" || v === "off") setOddsMode(v);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+  const pickOddsMode = (m: "final" | "podium" | "win" | "off") => {
+    setOddsMode(m);
+    try {
+      window.localStorage.setItem("pb_oddsMode", m);
+    } catch {
+      /* ignore */
+    }
+  };
+  const oddsSize = oddsMode === "win" ? 1 : oddsMode === "podium" ? 3 : 4;
+  const oddsWhat = oddsMode === "win" ? "Turniersieg" : oddsMode === "podium" ? "Podium (Top 3)" : "Super-Finale (Top 4)";
+  const oddsApplicable =
+    rotation && !lbFinished && !rows.some((r: any) => r?.isBot) && rows.filter((r: any) => !r?.isPlaceholder).length > oddsSize;
+
+  // 🔒/❌ Round the Pinball: Ziel rechnerisch sicher / nicht mehr möglich (lib/finalChances.ts)
+  const finalChances = useMemo(
+    () =>
+      oddsApplicable && oddsMode !== "off"
+        ? computeFinalChances(
+            {
+              players: rows.map((r: any) => ({ id: String(r.id), placeholder: !!r?.isPlaceholder, isBot: !!r?.isBot })),
+              matches,
+              match_players: matchPlayers,
+            },
+            { finished: lbFinished, size: oddsSize }
+          )
+        : {},
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [oddsApplicable, oddsMode, oddsSize, rows, matches, matchPlayers, lbFinished]
+  );
+
+  // 🏆 Finale-Chance in % (lib/finalOdds.ts): Simulation des restlichen Abends – Elo nur am Anfang,
+  // danach heutige Form + eigener Ø am Flipper (Bilanz-Daten, alle 5 min)
+  const oddsOn = oddsApplicable && oddsMode !== "off";
+  const { ref: oddsRefs } = pbUseBalanceRefs(code, oddsOn);
+  const finalOddsInfo = useMemo(() => {
+    if (!oddsOn) return {} as Record<string, any>;
+    // eigener Ø je "playerId|matchId"
+    const avgScore: Record<string, number> = {};
+    if (oddsRefs?.enabled) {
+      const profOf = new Map((players ?? []).map((p: any) => [String(p.id), p.profile_id ? String(p.profile_id) : null]));
+      const nameOf = new Map((machines ?? []).map((m: any) => [String(m.id), String(m.name ?? "").trim()]));
+      for (const mp of matchPlayers ?? []) {
+        const prof = profOf.get(String(mp.player_id));
+        const mt = (matches ?? []).find((m: any) => String(m.id) === String(mp.match_id));
+        const name = mt ? nameOf.get(String(mt.machine_id)) : "";
+        if (!prof || !name) continue;
+        const a = oddsRefs.personalAvg[pbPersonalKey(prof, pbMachineKey(name))];
+        if (a && a.n > 0 && a.avg > 0) avgScore[`${mp.player_id}|${mp.match_id}`] = a.avg;
+      }
+    }
+    // Durchgang je Eintrag (neuere Ergebnisse zählen etwas mehr)
+    const waves = pbRotationWaveMap(
+      (matches ?? []).map((m: any) => String(m.id)),
+      matchPlayers ?? [],
+      undefined,
+      rotationBlocksFrom(rounds ?? [], matches ?? [])
+    );
+    const order: Record<string, number> = {};
+    waves.forEach((w: number, k: string) => (order[k] = w));
+    return computeFinalOddsDetails(
+      {
+        players: rows.map((r: any) => ({ id: String(r.id), placeholder: !!r?.isPlaceholder, isBot: !!r?.isBot, elo: r?.eloStart ?? r?.eloNow ?? null })),
+        matches,
+        match_players: matchPlayers,
+        avgScore,
+        order,
+      },
+      { finished: lbFinished, size: oddsSize }
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [oddsOn, oddsSize, oddsRefs, rows, matches, matchPlayers, rounds, players, machines, lbFinished]);
+  const finalOdds: Record<string, number> = useMemo(
+    () => Object.fromEntries(Object.entries(finalOddsInfo).map(([k, v]: [string, any]) => [k, v.p])),
+    [finalOddsInfo]
+  );
+  // Erklärung beim Darüberfahren: woraus setzt sich die Zahl zusammen?
+  const oddsTitle = (id: string, shown: number) => {
+    const d = (finalOddsInfo as any)[id];
+    // top enthält die vorläufigen Punkte (provTotal), rows nur die festen
+    const r = top.find((x: any) => String(x.id) === id) ?? rows.find((x: any) => String(x.id) === id);
+    if (!d) return "";
+    const lines = [
+      `${r?.name ?? ""}: ${shown < 1 ? "<1" : shown} % Chance auf ${oddsWhat}`,
+      `• jetzt ${r?.provTotal ?? r?.points ?? 0} vorl. Punkte · ${d.open} Flipper noch offen`,
+      `• heutige Form: ${d.formPct == null ? "noch kein Vergleich" : `${d.formPct > 0 ? "+" : ""}${d.formPct} % gegenüber den anderen am selben Flipper`}`,
+      `• Elo-Anteil: ${Math.round(d.eloShare * 100)} % (verblasst mit jedem heutigen Score)`,
+      `• erwartet am Turnierende: ca. ${Math.round(d.avgPoints)} Punkte (Ø aus 2.000 simulierten Abenden)`,
+    ];
+    return lines.join("\n");
+  };
+
   return (
     <Card>
       {/* Kompaktere Ränder als CardHeader/CardBody, damit Namen mehr Platz haben */}
@@ -5294,7 +5406,29 @@ function MiniLeaderboard({
                     >
                       {emoji || initials}
                     </span>
-                    <span className="truncate font-medium">{r.name}</span>
+                    <span className={"truncate font-medium" + ((finalChances as any)[String(r.id)] === "out" ? " text-neutral-400" : "")}>{r.name}</span>
+                    {(finalChances as any)[String(r.id)] === "safe" ? (
+                      <span className="shrink-0 text-xs" title={`${oddsWhat} rechnerisch sicher – egal wie die restlichen Flipper ausgehen`}>🔒</span>
+                    ) : (finalChances as any)[String(r.id)] === "out" ? (
+                      <span className="shrink-0 text-[10px]" title={`${oddsWhat} rechnerisch nicht mehr möglich (mit den geplanten Flippern)`}>❌</span>
+                    ) : finalOdds[String(r.id)] != null && !r.isPlaceholder ? (
+                      (() => {
+                        const pct = Math.round(finalOdds[String(r.id)] * 100);
+                        // nie 100 % / 0 % zeigen, solange es nicht rechnerisch feststeht
+                        const shown = Math.min(99, Math.max(pct, finalOdds[String(r.id)] > 0 ? 1 : 0));
+                        return (
+                          <span
+                            className={
+                              "shrink-0 rounded px-1 text-[10px] font-semibold tabular-nums " +
+                              (shown >= 90 ? "bg-emerald-50 text-emerald-700" : shown < 10 ? "bg-red-50 text-red-600" : "bg-neutral-100 text-neutral-500")
+                            }
+                            title={oddsTitle(String(r.id), shown)}
+                          >
+                            {shown < 1 ? "<1" : shown} %
+                          </span>
+                        );
+                      })()
+                    ) : null}
                     <RankChangeBadge delta={r.isPlaceholder ? null : rankDelta[String(r.id)]} />
                     {/* 🏆 am Namen entfernt (2026-12-13, zu unruhig) – Linie "Super-Finale" reicht */}
                     {fm === "tie" ? (
@@ -5335,6 +5469,35 @@ function MiniLeaderboard({
             })}
           </div>
         )}
+        {/* 🎯 Chancen auf … – nur ein Knopf aktiv; gerechnet wird nur, was gewählt ist */}
+        {rotation && !lbFinished && top.length > 0 ? (
+          <div className="mt-2.5 flex items-center gap-1.5 border-t pt-2.5 text-[11px]">
+            <span className="shrink-0 font-medium text-neutral-500">Chancen auf</span>
+            <div className="flex flex-1 overflow-hidden rounded-lg border bg-white">
+              {(
+                [
+                  ["final", "Finale"],
+                  ["podium", "Podest"],
+                  ["win", "Sieg"],
+                  ["off", "aus"],
+                ] as const
+              ).map(([m, label]) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => pickOddsMode(m)}
+                  className={
+                    "flex-1 whitespace-nowrap border-l px-1.5 py-1 first:border-l-0 " +
+                    (oddsMode === m ? "bg-neutral-900 font-semibold text-white" : "text-neutral-600 hover:bg-neutral-50")
+                  }
+                  title={m === "off" ? "Keine Chancen anzeigen (nichts wird gerechnet)" : `Chance je Spieler: ${m === "win" ? "Turniersieg" : m === "podium" ? "Podium (Top 3)" : "Super-Finale (Top 4)"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
       </div>
     </Card>
   );
@@ -17083,6 +17246,8 @@ const tasksById = useMemo(() => {
       matchPlayers={matchPlayers}
       rounds={rounds}
       tournament={(data as any)?.tournament}
+      players={(data as any)?.players ?? []}
+      machines={(data as any)?.machines ?? []}
     />
     {/* 📈 Bilanz je Spieler: im Mittel über/unter dem eigenen Ø (nur mit Vergleichswerten) */}
     <BalanceTable
