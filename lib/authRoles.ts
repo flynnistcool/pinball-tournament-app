@@ -51,6 +51,10 @@ export const ADMIN_ONLY_GET: readonly string[] = [
   "/api/ifpa/home", // 🏠 Heimatort (Koordinaten) für die Kalender-Entfernung
   "/api/stern/home", // 🎯 löst Anfragen mit dem Stern-Konto des Admins aus
   "/api/stern/leaderboards", // ⭐ Ranglisten aus dem Stern-Konto des Admins
+  "/api/stern/stats", // ⭐ Meine Statistiken des Admins
+  "/api/stern/stats/trophy", // ⭐ Achievements des Admins
+  "/api/stern/history", // ⭐ Spielverlauf des Admins
+  "/api/stern/alerts", // ⭐ Technik-Meldungen der Heimgeräte
 ];
 
 /**

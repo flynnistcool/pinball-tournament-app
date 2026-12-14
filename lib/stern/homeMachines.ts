@@ -9,6 +9,8 @@ import { STERN_CMS, STERN_PAUSE_MS, sleep, sternGet } from "./client";
 
 export type SternHighScore = { rank: number; score: number; name: string; initials: string };
 export type SternAlert = { message: string; date: string | null };
+/** Aussehen eines Titels (breites Logo + Farbverlauf), wie in „Meine Statistiken“ */
+export type TitleLook = { wideLogo: string | null; gradientStart: string | null; gradientStop: string | null };
 export type SternMachine = {
   id: number;
   title: string;
@@ -19,10 +21,19 @@ export type SternMachine = {
   image: string | null;
   highScores: SternHighScore[];
   alerts: SternAlert[];
+  look?: TitleLook;
 };
 export type SternHomeOverview = { machines: SternMachine[]; fetchedAt: string };
 
-type RawTitle = { name?: string; code?: string; square_logo?: string; primary_background?: string };
+type RawTitle = {
+  name?: string;
+  code?: string;
+  square_logo?: string;
+  primary_background?: string;
+  variable_width_logo?: string;
+  gradient_start?: string;
+  gradient_stop?: string;
+};
 type RawMachine = {
   id: number;
   archived?: boolean;
@@ -75,6 +86,11 @@ export function parseHomeMachines(raw: SternHomeRaw): SternMachine[] {
         online: Boolean(m.online),
         lastPlayed: m.last_played || null,
         image: title.square_logo || null,
+        look: {
+          wideLogo: title.variable_width_logo || null,
+          gradientStart: title.gradient_start || null,
+          gradientStop: title.gradient_stop || null,
+        },
         highScores: hs.map((h, i) => ({
           rank: i + 1,
           score: Number(h.score) || 0,

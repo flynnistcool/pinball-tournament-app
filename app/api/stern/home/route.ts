@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { getHomeMachines } from "@/lib/stern/homeMachines";
+import { getHomeMachines, type TitleLook } from "@/lib/stern/homeMachines";
+import type { MyStats } from "@/lib/stern/stats";
 import { sternConfigured, sternRequestCount } from "@/lib/stern/client";
 import { loadHomeMachines, loadRecentHighScores, readState, SternTablesMissing, type HomeSyncInfo } from "@/lib/stern/store";
 
@@ -13,12 +14,22 @@ export const maxDuration = 60;
 
 export async function GET(req: Request) {
   try {
-    const [machines, sync, syncError, recent] = await Promise.all([
+    const [rows, sync, syncError, recent, looks, stats] = await Promise.all([
       loadHomeMachines(),
       readState<HomeSyncInfo>("home_sync"),
       readState<{ at: string; error: string }>("home_sync_error"),
       loadRecentHighScores(20),
+      readState<Record<string, TitleLook>>("title_looks"),
+      readState<MyStats>("my_stats"),
     ]);
+    // 🎨 Logo + Farben je Titel: vom Highscore-Abgleich, sonst aus „Meine Statistiken“
+    const fromStats = new Map((stats?.titles || []).map((t) => [t.name, t]));
+    const machines = rows.map((m) => {
+      const s = fromStats.get(m.title);
+      const look: TitleLook | undefined =
+        looks?.[m.title] || (s ? { wideLogo: s.wideLogo, gradientStart: s.gradientStart, gradientStop: s.gradientStop } : undefined);
+      return { ...m, look };
+    });
     const lastError = syncError && (!sync || syncError.at > sync.at) ? syncError : null;
     return NextResponse.json({ ok: true, source: "db", machines, sync, lastError, recent });
   } catch (err) {

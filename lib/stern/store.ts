@@ -23,6 +23,11 @@ function check(error: { code?: string; message?: string } | null): void {
 
 // ---------- interner Zustand ----------
 
+export async function deleteState(key: string): Promise<void> {
+  const { error } = await supabaseAdmin().from("stern_state").delete().eq("key", key);
+  check(error);
+}
+
 export async function readState<T>(key: string): Promise<T | null> {
   const { data, error } = await supabaseAdmin().from("stern_state").select("value").eq("key", key).maybeSingle();
   check(error);

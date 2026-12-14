@@ -2,9 +2,10 @@
 // Holt die Heimgeräte bei Stern und speichert sie in Supabase. Wird später auch vom
 // Zeitplan (Cron) aufgerufen. Höchstens alle 2 Minuten, egal wie oft man drückt.
 
-import { fetchHomeMachinesRaw, parseHomeMachines } from "./homeMachines";
+import { fetchHomeMachinesRaw, parseHomeMachines, type TitleLook } from "./homeMachines";
 import { sternRequestCount } from "./client";
 import { readState, saveHomeMachines, writeState, type HomeSyncInfo } from "./store";
+import { saveAlerts } from "./alertsStore";
 
 const MIN_GAP_MS = 2 * 60 * 1000;
 
@@ -31,6 +32,11 @@ async function runSync(): Promise<HomeSyncResult> {
   try {
     const machines = parseHomeMachines(await fetchHomeMachinesRaw());
     const newHighScores = await saveHomeMachines(machines, at, !last);
+    await saveAlerts(machines, at); // 🔧 Technik-Meldungen sammeln (keine extra Stern-Anfrage)
+    // 🎨 Logo + Farben je Titel merken (für die Kartenköpfe; ohne neue Tabellenspalte)
+    const looks = (await readState<Record<string, TitleLook>>("title_looks")) || {};
+    for (const m of machines) if (m.look?.wideLogo || m.look?.gradientStart) looks[m.title] = m.look;
+    await writeState("title_looks", looks);
     const info: HomeSyncInfo = { at, machines: machines.length, newHighScores, requests: sternRequestCount() - before };
     await writeState("home_sync", info);
     return info;

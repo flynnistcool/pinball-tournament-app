@@ -1,6 +1,6 @@
 "use client";
 
-// 🎯 Stern → Unter-Reiter „Highscores“ (nur Admins): deine Stern-Heimgeräte mit Highscores und Technik-Meldungen.
+// ⭐ Stern → Unter-Reiter „Highscores“ (nur Admins): deine Stern-Heimgeräte mit Highscores (Technik-Meldungen: eigener Unter-Reiter).
 // Daten kommen aus Supabase (/api/stern/home). "Aktualisieren" holt sie neu von Stern (/api/stern/sync).
 // Solange supabase_stern.sql nicht ausgeführt ist, kommen sie direkt von Stern (wie Schritt 1).
 
@@ -29,18 +29,26 @@ const HS_LABELS = ["Grand Champion", "Highscore 1", "Highscore 2", "Highscore 3"
 
 function MachineCard({ m }: { m: SternMachine }) {
   return (
-    <Card>
-      <CardHeader>
-        <div className="flex items-center gap-3">
-          {m.image ? <img src={m.image} alt="" className="h-10 w-10 rounded-lg object-cover" /> : null}
-          <div className="min-w-0 flex-1">
-            <div className="truncate font-semibold">{m.title}</div>
-            <div className="text-xs text-neutral-500">
-              {m.model} · {m.online ? "🟢 online" : "⚪ offline"} · zuletzt gespielt {fmtDateTime(m.lastPlayed)}
-            </div>
-          </div>
+    <Card className="overflow-hidden">
+      {/* 🎨 Kopf im Stil von „Meine Statistiken“: Farbverlauf + breites Logo des Spiels */}
+      <header
+        className="px-4 py-3 text-white"
+        style={{ background: `linear-gradient(135deg, ${m.look?.gradientStart || "#333"}, ${m.look?.gradientStop || "#111"})` }}
+      >
+        <div className="flex min-h-[48px] items-center gap-3">
+          {m.look?.wideLogo ? (
+            <img src={m.look.wideLogo} alt={m.title} title={m.title} className="h-11 max-w-[70%] object-contain" />
+          ) : (
+            <>
+              {m.image ? <img src={m.image} alt="" className="h-10 w-10 rounded-lg object-cover" /> : null}
+              <div className="min-w-0 flex-1 truncate text-lg font-semibold">{m.title}</div>
+            </>
+          )}
         </div>
-      </CardHeader>
+        <div className="mt-1.5 text-xs text-white/80">
+          {m.model} · {m.online ? "🟢 online" : "⚪ offline"} · zuletzt gespielt {fmtDateTime(m.lastPlayed)}
+        </div>
+      </header>
       <CardBody>
         {m.highScores.length ? (
           <ol className="space-y-1 text-sm">
@@ -55,19 +63,7 @@ function MachineCard({ m }: { m: SternMachine }) {
         ) : (
           <div className="text-sm text-neutral-500">Keine Highscores von Stern.</div>
         )}
-        {m.alerts.length ? (
-          <div className="mt-3 rounded-xl bg-amber-50 p-2 text-xs text-amber-900">
-            <div className="mb-1 font-semibold">⚠️ Technik-Meldungen (letzte 7 Tage)</div>
-            <ul className="space-y-0.5">
-              {m.alerts.map((a, i) => (
-                <li key={i}>
-                  {a.message}
-                  {a.date ? <span className="text-amber-700"> · {fmtDateTime(a.date)}</span> : null}
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
+        {/* 🔧 Technik-Meldungen stehen im eigenen Unter-Reiter */}
       </CardBody>
     </Card>
   );
