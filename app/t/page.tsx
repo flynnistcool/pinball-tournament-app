@@ -145,6 +145,7 @@ import ScoreInput from "@/components/ScoreInput";
 import { scoreCheckLine, scoreCheckQuestion } from "@/lib/scoreCheck"; // 🔢 Tippfehler-Prüfung
 import { useTypicalScores } from "@/components/useTypicalScores"; // 🔢 üblicher Score je Flipper
 import { computeProvisionalRotationPoints, SUPER_FINAL_TP_BONUS } from "@/lib/points";
+import { superFinalBonusFor as pbSfBonusFor } from "@/lib/finaleRule"; // 🏆 +2 🔥 nur bei alten Turnieren
 import { rankChanges } from "@/lib/rankChange";
 import RankChangeBadge from "@/components/RankChangeBadge";
 import RecapLink from "@/components/RecapLink";
@@ -198,6 +199,7 @@ import FinalStartDialog, { type FinalStartResult } from "@/components/FinalStart
 import FinalStageCard from "@/components/FinalStageCard";
 import FinalLeaderboard from "@/components/FinalLeaderboard"; // 🏆 Leaderboard Finale
 import TypicalScoresButton from "@/components/TypicalScoresButton"; // 🔢 Fenster Tippfehler-Prüfung
+import EloChangePopup from "@/components/EloChangePopup"; // 📈 Elo-Popup nach Runde / Finale-Spiel
 
 
 function getExpectedPlayersForEliminationRound__DEPRECATED__nested(
@@ -3711,9 +3713,10 @@ async function loadMatchHistory() {
               </td>
               <td className="py-1 pr-2 text-right tabular-nums text-neutral-600">
                 {s.final_rank ?? "—"}
+                {s.qual_rank && s.qual_rank !== s.final_rank ? <span className="ml-1 text-[10px] text-neutral-400" title="Platz nach der Vorrunde (Endstand aus dem Finale)">(V {s.qual_rank}.)</span> : null}
               </td>
               <td className="py-1 pr-2 text-right tabular-nums font-semibold text-amber-600">
-                <TpWithBonus tp={Number(s.tournament_points ?? 0)} bonus={s.super_final_rank === 1 ? SUPER_FINAL_TP_BONUS : 0} />
+                <TpWithBonus tp={Number(s.tournament_points ?? 0)} bonus={pbSfBonusFor(s.super_final_rank, s.created_at)} />
               </td>
             </tr>
           ))}
@@ -3776,9 +3779,10 @@ async function loadMatchHistory() {
                 </td>
                 <td className="py-1 pr-2 text-right tabular-nums text-neutral-600">
                   {s.final_rank ?? "—"}
+                  {s.qual_rank && s.qual_rank !== s.final_rank ? <span className="ml-1 text-[10px] text-neutral-400" title="Platz nach der Vorrunde (Endstand aus dem Finale)">(V {s.qual_rank}.)</span> : null}
                 </td>
                 <td className="py-1 pr-2 text-right tabular-nums font-semibold text-amber-600">
-                  <TpWithBonus tp={Number(s.tournament_points ?? 0)} bonus={s.super_final_rank === 1 ? SUPER_FINAL_TP_BONUS : 0} />
+                  <TpWithBonus tp={Number(s.tournament_points ?? 0)} bonus={pbSfBonusFor(s.super_final_rank, s.created_at)} />
                 </td>
               </tr>
             ))}
@@ -3929,9 +3933,9 @@ async function loadMatchHistory() {
                   <td className="py-1 pr-2 text-neutral-500">
                     {s.created_at ? new Date(s.created_at).toLocaleDateString("de-DE") : "—"}
                   </td>
-                  <td className="py-1 pr-2 text-right tabular-nums text-neutral-600">{s.final_rank ?? "—"}</td>
+                  <td className="py-1 pr-2 text-right tabular-nums text-neutral-600">{s.final_rank ?? "—"}{s.qual_rank && s.qual_rank !== s.final_rank ? <span className="ml-1 text-[10px] text-neutral-400" title="Platz nach der Vorrunde (Endstand aus dem Finale)">(V {s.qual_rank}.)</span> : null}</td>
                   <td className="py-1 pr-2 text-right tabular-nums font-semibold text-amber-600">
-                  <TpWithBonus tp={Number(s.tournament_points ?? 0)} bonus={s.super_final_rank === 1 ? SUPER_FINAL_TP_BONUS : 0} />
+                  <TpWithBonus tp={Number(s.tournament_points ?? 0)} bonus={pbSfBonusFor(s.super_final_rank, s.created_at)} />
                 </td>
                 </tr>
               ))
@@ -13111,7 +13115,31 @@ const matchSize =
       )
         return;
     }
-    if (!bsFinish && !confirm("Turnier wirklich beenden? Danach ist nichts mehr änderbar."))
+    // 🏆 Finale (Nutzer 2026-12-15): fertig → Endstand + Turnierpunkte nach Finale-Tabelle;
+    //    läuft noch → nur beenden, wenn das Finale vorher komplett gelöscht wird (Turnier zählt dann nach Vorrunde)
+    let finaleNote = "";
+    let dropOpenFinale = false;
+    if (finalStageExists) {
+      const st = await fetch(`/api/final-stage/state?code=${encodeURIComponent(code)}`, { cache: "no-store" })
+        .then((r) => r.json())
+        .catch(() => null);
+      if (st?.exists && st.stage?.status !== "finished") {
+        if (
+          !confirm(
+            "⚠️ Das Finale läuft noch!\n\n" +
+              "Wenn du jetzt beendest, wird das Finale KOMPLETT GELÖSCHT (alle Finalspiele und Ergebnisse) " +
+              "und das Turnier nach der Vorrunde gewertet.\n\n" +
+              "Später weiterspielen? Dann NICHT beenden – das Turnier einfach wieder öffnen.\n\n" +
+              "Finale löschen und Turnier beenden?"
+          )
+        )
+          return;
+        dropOpenFinale = true;
+      } else if (st?.exists) {
+        finaleNote = "\n\n🏆 Endstand und Turnierpunkte kommen aus dem Finale (Vorrunden-Platz wird mitgespeichert).";
+      }
+    }
+    if (!bsFinish && !dropOpenFinale && !confirm("Turnier wirklich beenden? Danach ist nichts mehr änderbar." + finaleNote))
       return;
 
     const tvWin = openTvWindowNow();
@@ -13136,7 +13164,7 @@ const matchSize =
     const res = await fetch("/api/tournaments/finish", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code }),
+      body: JSON.stringify({ code, dropOpenFinale }), // 🏆 laufendes Finale vorher löschen (nur nach Rückfrage)
     });
     const j = await res.json().catch(() => ({}));
     if (!res.ok || j?.ok === false) {
@@ -13146,6 +13174,7 @@ const matchSize =
       return;
     }
     if (j?.warning) alert(`⚠️ ${j.warning}`);
+    window.dispatchEvent(new Event("pb:finalStageReload")); // 🏆 Finale-Karte (evtl. gelöscht) neu laden
 
     showTvInWindow(tvWin);
     const nextAfterFinish = await reloadAll();
@@ -13731,6 +13760,16 @@ useEffect(() => {
 }, [scrollToMatchesNext, data, rounds.length, matches.length]);
 
 
+// 📈 Spielerliste „+7“ = Elo-Änderung des letzten Matches – kommt fertig vom Server (tournament_ratings.last_delta,
+//    geschrieben bei jeder Elo-Buchung, auch im Finale). Gleich auf allen Geräten, auch nach dem Neuladen.
+//    Fehlt die Spalte noch (elo_last = null), rechnet die Seite wie früher selbst (Effekte unten).
+useEffect(() => {
+  const m = data?.elo_last;
+  if (m == null || typeof m !== "object") return;
+  setEloDeltas(m as Record<string, number>);
+  expectEloUpdateRef.current = false;
+}, [data?.elo_last]);
+
 // ✅ Baseline pro Runde setzen/laden (damit Besucher auch Elo-Δ sehen)
 useEffect(() => {
   if (!code) return;
@@ -13763,6 +13802,7 @@ return;
 
 
 useEffect(() => {
+  if (data?.elo_last != null) return; // 📈 Server liefert die Änderung (oben) – nicht selbst rechnen
   if (!profiles || profiles.length === 0) {
     setEloDeltas({});
     expectEloUpdateRef.current = false;
@@ -13805,7 +13845,7 @@ useEffect(() => {
 
   setEloDeltas(deltas);
   expectEloUpdateRef.current = false;
-}, [profiles, roundBaseline]);
+}, [profiles, roundBaseline, data?.elo_last]);
 
 
 
@@ -16194,6 +16234,14 @@ const tasksById = useMemo(() => {
 
   return (
     <div className="space-y-4">
+      {/* 📈 Elo-Popup: nach jeder fertigen Runde (RtP: Durchgang) bzw. jedem Finale-Spiel */}
+      <EloChangePopup
+        code={code}
+        eloLast={data?.tournament?.status === "finished" ? null : data?.elo_last}
+        names={Object.fromEntries((profiles ?? []).map((p: any) => [String(p.id), String(p.name ?? "?")]))}
+        variant="admin"
+        ratings={Object.fromEntries((profiles ?? []).filter((p: any) => typeof p.rating === "number").map((p: any) => [String(p.id), p.rating]))}
+      />
       {/* 🎉 Gegner-Ereignisse: klein rechts unten */}
       <RivalryEventToasts
         events={rivEvents.events}
@@ -16557,7 +16605,7 @@ const tasksById = useMemo(() => {
       >
         <div className="font-semibold">{superFinalBoostOverlay}</div>
         <div className="text-xs text-emerald-300">
-          Super Final Boost +8 Elo
+          📈 Sieg zählt für die Elo (schlägt jeden im Spiel)
         </div>
       </div>
     </div>

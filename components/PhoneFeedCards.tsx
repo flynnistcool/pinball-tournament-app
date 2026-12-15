@@ -17,7 +17,7 @@ import { closeChancesOf } from "@/lib/closeMatch";
 import { splitFormLine } from "@/lib/scoreForm";
 
 const FOR_ALL = new Set(["record", "month", "flawless"]);
-const FOR_ME = new Set(["scoreForm", "personal", "wins", "streak", "streakEnd", "unbeaten", "unbeatenEnd", "leader", "upset", "photo", "blowout", "revenge", "premiere", "premiereWin", "eloMark", "closeMatch", "scoreThanks", "scoreHelper", "scoreTip", "titleDefender"]);
+const FOR_ME = new Set(["scoreForm", "personal", "wins", "streak", "streakEnd", "unbeaten", "unbeatenEnd", "leader", "upset", "photo", "blowout", "revenge", "premiere", "premiereWin", "eloMark", "closeMatch", "scoreThanks", "scoreHelper", "scoreTip", "titleDefender", "superfinalStart", "superfinalGame", "superfinalChampion"]);
 
 const fmt = (n: unknown) => (typeof n === "number" ? n.toLocaleString("de-DE") : String(n ?? ""));
 
@@ -46,6 +46,10 @@ const TONE: Record<string, string> = {
   scoreThanks: "border-teal-200 bg-teal-50 text-teal-900",
   scoreHelper: "border-teal-300 bg-gradient-to-r from-teal-50 to-cyan-50 text-teal-900",
   scoreTip: "border-teal-200 bg-teal-50 text-teal-900",
+  // 🏆 Finale
+  superfinalStart: "border-amber-200 bg-gradient-to-r from-amber-50 to-orange-50 text-amber-900",
+  superfinalGame: "border-sky-200 bg-gradient-to-r from-sky-50 to-indigo-50 text-sky-900",
+  superfinalChampion: "border-yellow-300 bg-gradient-to-r from-yellow-50 via-amber-100 to-yellow-50 text-amber-900",
 };
 
 /** persönlicher Text (falls Angaben da sind), sonst der Ticker-Text */
@@ -219,6 +223,24 @@ function cardText(x: FeedItem, me: boolean, meId?: string): { title: string; tex
         title: "Serie beendet! 🧯",
         text: d.victim != null && d.n != null ? `Du hast die Siegesserie von ${d.victim} beendet (${d.n} Siege in Folge).` : x.body,
       };
+    // 🏆 Finale (nur eigene – lib/finaleFeed.ts)
+    case "superfinalStart":
+      return { title: "Du bist im Finale! 🏆", text: d.format ? `${String(d.format)} – viel Glück!` : x.body };
+    case "superfinalGame": {
+      const winner = d.winner != null ? String(d.winner) : null;
+      const iWon = winner ? winner === meId : true; // ältere Meldungen: nur der Sieger ist eingetragen
+      const line = [d.machine ? String(d.machine) : null, d.standing ? String(d.standing) : null].filter(Boolean).join(" · ") || x.body;
+      if (d.matchWinner != null) {
+        const iWonMatch = String(d.matchWinner) === meId;
+        return {
+          title: iWonMatch ? (d.final ? "Endspiel gewonnen! 🏆" : "Match gewonnen – du bist weiter! 🎉") : d.final ? "Endspiel verloren" : "Match verloren",
+          text: line,
+        };
+      }
+      return { title: iWon ? "Finalspiel gewonnen! 🎉" : "Finalspiel verloren", text: line };
+    }
+    case "superfinalChampion":
+      return { title: "Du hast das Finale gewonnen! 👑", text: x.body };
     default:
       return { title: x.title, text: x.body };
   }

@@ -10,6 +10,7 @@ import { fetchAllIn } from "@/lib/supabaseChunks";
 import { scoreLevel } from "@/lib/botRules";
 import { buildPriorRecords, machineKey, personalKey, type PriorRecords } from "@/lib/recordWatch";
 import { isExcludedProfile, loadHumanMatchContext, loadStatsExclusions } from "@/lib/statsExclusions";
+import { FINALE_FORMAT, FINALE_MATCH_PREFIX, loadFinaleGames } from "@/lib/finaleGamesServer";
 
 type Sb = ReturnType<typeof supabaseAdmin>;
 
@@ -96,8 +97,9 @@ async function loadPlayedAtLocation(sb: Sb, profileIds: string[], currentId: str
 export async function loadMachineRecords(
   sb: Sb,
   t: { id: string; location_id: string | null; format: string | null },
-  /** 📅 Stichtag: nur Turniere, die VOR diesem Zeitpunkt angelegt wurden (z. B. Start des Turniers – für die Bilanz) */
-  opts?: { before?: string | null }
+  /** 📅 Stichtag: nur Turniere, die VOR diesem Zeitpunkt angelegt wurden (z. B. Start des Turniers – für die Bilanz)
+   *  🏆 finale: Vergleichswerte für ein Finale-Spiel (Matchplay ohne Extraball, ganzes Spiel) statt fürs Turnierformat */
+  opts?: { before?: string | null; finale?: boolean }
 ): Promise<MachineRecordsResult> {
   const empty: MachineRecordsResult = { enabled: false, records: {}, monthly: {}, personal: {} };
   if (!t.location_id || NOT_COUNTED_FORMATS.has(String(t.format ?? ""))) return empty;
@@ -134,21 +136,41 @@ export async function loadMachineRecords(
     created_at: string | null;
     play_minutes?: number | null;
   }[];
+  // 🏆 Finale-Spiele beendeter Turniere zählen als eigenes „Turnier“ (Matchplay ohne Extraball, ganzes Spiel)
+  const finaleGames = await loadFinaleGames(sb, { tournamentIds: counted.map((o) => String(o.id)) });
+  const finaleTids = new Set(finaleGames.map((g) => g.tournamentId));
+  const withFinale = [
+    ...counted,
+    ...counted
+      .filter((o) => finaleTids.has(String(o.id)))
+      .map((o) => ({
+        id: FINALE_MATCH_PREFIX + String(o.id),
+        name: `${o.name ?? "Turnier"} · Finale`,
+        format: FINALE_FORMAT,
+        extraball: false as boolean | null,
+        created_at: o.created_at,
+        play_minutes: null as number | null,
+      })),
+  ];
   // 📊 Ø nur aus Turnieren mit gleichem Punkteniveau (wie bei den KI-Bots: lib/botRules.ts scoreLevel)
   const { data: cur } = await sb.from("tournaments").select("extraball, play_minutes").eq("id", t.id).maybeSingle();
-  const avgLevel = scoreLevel(t.format, (cur as { extraball?: boolean | null } | null)?.extraball ?? null);
-  const avgTournamentIds = counted.filter((o) => scoreLevel(o.format, o.extraball) === avgLevel).map((o) => String(o.id));
+  const avgLevel = opts?.finale
+    ? scoreLevel(FINALE_FORMAT, false)
+    : scoreLevel(t.format, (cur as { extraball?: boolean | null } | null)?.extraball ?? null);
+  const avgTournamentIds = withFinale.filter((o) => scoreLevel(o.format, o.extraball) === avgLevel).map((o) => String(o.id));
   // ⏱️ Ø nach Spielzeit: gleiche Zeit zählt direkt, andere Zeiten umgerechnet (Faktor wie bei den Bots)
   const { settings: botSettings } = await loadBotSettings(sb);
-  const targetMin = effectiveMinutes(t.format, (cur as { play_minutes?: number | null } | null)?.play_minutes ?? null);
+  const targetMin = opts?.finale
+    ? effectiveMinutes(FINALE_FORMAT, null)
+    : effectiveMinutes(t.format, (cur as { play_minutes?: number | null } | null)?.play_minutes ?? null);
   const avgTimeFactor: Record<string, number> = {};
-  for (const o of counted) {
+  for (const o of withFinale) {
     const f = timeFactor(effectiveMinutes(o.format, o.play_minutes ?? null), targetMin, botSettings.timeExponent);
     if (f !== 1) avgTimeFactor[String(o.id)] = f;
   }
   const tIds = counted.map((o) => String(o.id));
   const since = Date.now() - MONTH_MS;
-  const recentTournamentIds = counted
+  const recentTournamentIds = withFinale
     .filter((o) => o.created_at && new Date(o.created_at).getTime() >= since)
     .map((o) => String(o.id));
   if (!tIds.length) return { ...empty, enabled: true, played, profiles: personalFor };
@@ -182,6 +204,20 @@ export async function loadMachineRecords(
   );
   if (mpRes.error) throw new Error(`Scores laden fehlgeschlagen: ${mpRes.error.message}`);
 
+  // 🏆 Finale-Spiele als Matches an einem eigenen „Finale-Flipper“ (gehört zum Finale-„Turnier“ oben)
+  const virtualMachines = new Set<string>();
+  for (const g of finaleGames) {
+    if (!g.machineId) continue;
+    const vmid = `${FINALE_MATCH_PREFIX}${g.tournamentId}:${g.machineId}`;
+    if (!virtualMachines.has(vmid)) {
+      virtualMachines.add(vmid);
+      maRes.data.push({ id: vmid, name: g.machineName, tournament_id: FINALE_MATCH_PREFIX + g.tournamentId });
+    }
+    mRes.data.push({ id: g.matchId, machine_id: vmid });
+    for (const p of g.players)
+      if (p.score != null && p.score > 0) mpRes.data.push({ match_id: g.matchId, player_id: p.playerId, score: p.score, stats_ignored: false });
+  }
+
   const pRes = await fetchAllIn<{ id: string; name: string | null; profile_id: string | null }>(
     Array.from(new Set(mpRes.data.map((m) => String(m.player_id)))),
     (chunk) => sb.from("players").select("id, name, profile_id").in("id", chunk).order("id")
@@ -205,9 +241,9 @@ export async function loadMachineRecords(
     players: pRes.data,
     personalFor,
     recentTournamentIds,
-    tournamentDates: Object.fromEntries(counted.map((o) => [String(o.id), o.created_at ?? null])),
+    tournamentDates: Object.fromEntries(withFinale.map((o) => [String(o.id), o.created_at ?? null])),
     tournamentInfo: Object.fromEntries(
-      counted.map((o) => [
+      withFinale.map((o) => [
         String(o.id),
         { name: o.name ?? null, format: o.format ?? null, minutes: playMinutesOf(o.format, o.play_minutes ?? null) },
       ])
@@ -266,6 +302,11 @@ export async function loadPriorWins(sb: Sb, tournamentId: string): Promise<{ win
     const pid = profileByPlayer.get(String(w.player_id));
     if (!pid) continue;
     if (hc.position(String(w.match_id), String(w.player_id), w.position) === 1) wins[pid] = (wins[pid] ?? 0) + 1;
+  }
+  // 🏆 Finale-Spiele anderer, beendeter Turniere (Sieger = Platz 1)
+  for (const g of await loadFinaleGames(sb, {}, ex)) {
+    if (g.tournamentId === String(tournamentId)) continue;
+    for (const p of g.players) if (p.position === 1 && p.profileId && p.profileId in wins) wins[p.profileId] += 1;
   }
   // 🤖 Bots: keine Matchsieg-Meilensteine (Testprofile bekommen sie – Siege zählen aber nicht in der Statistik)
   const excluded = profileIds.filter((id) => ex.botProfileIds.has(String(id)));

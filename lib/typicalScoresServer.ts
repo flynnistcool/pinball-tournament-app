@@ -5,6 +5,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { SCORE_CHECK_FACTOR, typicalScore } from "@/lib/scoreCheck";
 import { isExcludedProfile, loadStatsExclusions, type StatsExclusions } from "@/lib/statsExclusions";
+import { loadFinaleGames } from "@/lib/finaleGamesServer";
 
 /** Bisherige Scores (> 0) für einen Flippernamen – höchstens 1000. */
 // 🛡️ ohne Bots, Platzhalter und als falsch markierte Scores (wie bei den Highscores)
@@ -18,6 +19,10 @@ async function scoresByName(sb: SupabaseClient, name: string, ex?: StatsExclusio
   const finished = new Set(((fin ?? []) as any[]).map((t) => String(t.id)));
   const ids = ((same ?? []) as any[]).filter((m) => finished.has(String(m.tournament_id))).map((m) => String(m.id));
   if (!ids.length) return [];
+  // 🏆 Finale-Scores beendeter Turniere an Flippern gleichen Namens (ohne Bots/Platzhalter)
+  const finaleScores = (await loadFinaleGames(sb as any, {}, exclusions))
+    .filter((g) => g.machineName === name)
+    .flatMap((g) => g.players.map((p) => p.score).filter((n): n is number => n != null && n > 0));
   const { data: rows } = await sb
     .from("match_players")
     .select("score, stats_ignored, player:players(profile_id), matches!inner(machine_id)")
@@ -25,10 +30,13 @@ async function scoresByName(sb: SupabaseClient, name: string, ex?: StatsExclusio
     .gt("score", 0)
     .limit(1000);
   const first = (x: any) => (Array.isArray(x) ? x[0] : x);
-  return ((rows ?? []) as any[])
-    .filter((r) => r.stats_ignored !== true && !isExcludedProfile(exclusions, first(r.player)?.profile_id))
-    .map((r) => Number(r.score))
-    .filter((n) => Number.isFinite(n) && n > 0);
+  return [
+    ...((rows ?? []) as any[])
+      .filter((r) => r.stats_ignored !== true && !isExcludedProfile(exclusions, first(r.player)?.profile_id))
+      .map((r) => Number(r.score))
+      .filter((n) => Number.isFinite(n) && n > 0),
+    ...finaleScores,
+  ];
 }
 
 /** Median der bisherigen Scores für einen Flippernamen (null bei zu wenigen Daten). */

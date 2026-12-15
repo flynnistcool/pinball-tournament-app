@@ -9,6 +9,7 @@ import { fetchAllIn, fetchAllRows } from "@/lib/supabaseChunks";
 import { loadStatsExclusions } from "@/lib/statsExclusions";
 import { computeRivalStats, duelLog, pickRivals, RIVAL_MIN_DUELS, RIVAL_MIN_STREAK, type RivalRow } from "@/lib/rivals";
 import { computeOverallForm } from "@/lib/matchStreaks";
+import { FINALE_FORMAT, finaleDuelGroups, finaleGamesOfProfiles, loadFinaleGames } from "@/lib/finaleGamesServer";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -76,6 +77,19 @@ export async function GET(req: Request) {
     tournamentId: r.matches?.rounds?.tournament_id ?? null,
   }));
 
+  // 🏆 Finale-Spiele beendeter Turniere zählen mit (wie Matchplay ohne Extraball, ohne Bots/Platzhalter)
+  const ex = await loadStatsExclusions(sb);
+  //    Duelle: „nur Sieger bekannt“ → je Verlierer ein Duell (Verlierer untereinander zählen nicht); Form: ein Spiel
+  const finale = finaleGamesOfProfiles(await loadFinaleGames(sb, {}, ex), [profileId]);
+  const formRows: RivalRow[] = [...rows];
+  for (const g of finale) {
+    for (const p of g.players)
+      formRows.push({ match_id: g.matchId, profile_id: p.profileId, position: p.position, team: null, format: FINALE_FORMAT, at: g.at, tournamentId: g.tournamentId });
+    for (const grp of finaleDuelGroups(g))
+      for (const p of grp.players)
+        rows.push({ match_id: grp.matchId, profile_id: p.profileId, position: p.position, team: null, format: FINALE_FORMAT, at: g.at, tournamentId: g.tournamentId });
+  }
+
   // 🔍 ?vs=<profileId>: Duell-Protokoll gegen diesen Gegner (zum Nachprüfen)
   const vs = (new URL(req.url).searchParams.get("vs") ?? "").trim();
   if (vs) {
@@ -89,12 +103,14 @@ export async function GET(req: Request) {
         round: rd?.number ?? null,
       });
     }
+    for (const g of finale)
+      for (const grp of finaleDuelGroups(g))
+        info.set(grp.matchId, { tournament: `${g.tournamentName} · Finale`, tournamentAt: g.tournamentAt, machine: g.machineName, round: null });
     const log = duelLog(profileId, vs, rows).map((e) => ({ ...e, ...info.get(e.matchId) }));
     return NextResponse.json({ ok: true, log }, { headers: NO_STORE });
   }
 
   // 4) rechnen (Bots + Platzhalter zählen nicht)
-  const ex = await loadStatsExclusions(sb);
   const allStats = computeRivalStats(profileId, rows, ex.excludedProfileIds);
   const result = pickRivals(allStats);
   // 🥶 längste Niederlagenserie gegen einen Gegner (Top 3, ab RIVAL_MIN_STREAK am Stück – wie Siegesserie)
@@ -103,7 +119,7 @@ export async function GET(req: Request) {
     .sort((a, b) => (b.worstLossStreak ?? 0) - (a.worstLossStreak ?? 0) || b.duels - a.duels)
     .slice(0, 3);
   // 📊 Form + Gesamt-Serien (alle Gegner zusammen)
-  const overall = computeOverallForm(profileId, rows, ex.excludedProfileIds);
+  const overall = computeOverallForm(profileId, formRows, ex.excludedProfileIds);
 
   // 5) Namen/Farben der genannten Gegner
   const ids = Array.from(

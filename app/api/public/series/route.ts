@@ -11,7 +11,7 @@
 
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
-import { superFinalTpBonus } from "@/lib/points";
+import { superFinalBonusFor } from "@/lib/finaleRule";
 import { GET as leaderboardTournamentsGET } from "@/app/api/leaderboards/tournaments/route";
 
 export const dynamic = "force-dynamic";
@@ -31,7 +31,7 @@ export async function GET(req: Request) {
   const sb = supabaseAdmin();
   const { data: t, error: tErr } = await sb
     .from("tournaments")
-    .select("id, name, category")
+    .select("id, name, category, created_at")
     .eq("code", code)
     .maybeSingle();
   if (tErr) return noStoreJson({ error: tErr.message }, { status: 500 });
@@ -86,7 +86,7 @@ export async function GET(req: Request) {
     profileId: profileByPlayer[r.player_id] ?? null,
     tournamentPoints: Number(r.tournament_points) || 0,
     finalRank: r.final_rank ?? null,
-    superFinalBonus: superFinalTpBonus(r.super_final_rank ?? null), // Anteil Superfinale an den TP
+    superFinalBonus: superFinalBonusFor(r.super_final_rank ?? null, (t as any).created_at), // Anteil Superfinale an den TP (neue Turniere: 0)
   }));
 
   return noStoreJson({ category, rows, name, nameRows, today });

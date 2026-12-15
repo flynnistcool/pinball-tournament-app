@@ -6,6 +6,7 @@ import { fetchAllIn } from "@/lib/supabaseChunks";
 import { machineKey } from "@/lib/machineStats";
 import { effectiveMinutes } from "@/lib/playMinutes";
 import type { MirrorSample } from "@/lib/botMirror";
+import { FINALE_FORMAT, loadFinaleGames } from "@/lib/finaleGamesServer";
 import type { supabaseAdmin } from "@/lib/supabaseServer";
 
 type Sb = ReturnType<typeof supabaseAdmin>;
@@ -95,6 +96,27 @@ export async function loadOwnerMachineScores(
   if (mp.error) return { samples: [], error: `Scores laden fehlgeschlagen: ${mp.error.message}` };
 
   const samples: MirrorSample[] = [];
+  // 🏆 eigene Finale-Scores beendeter Turniere an diesem Flipper (Matchplay ohne Extraball)
+  const finished = Array.from(tById.values()).filter((t) => t.status === "finished").map((t) => String(t.id));
+  for (const g of await loadFinaleGames(sb, { tournamentIds: finished })) {
+    if (machineKey(g.machineName) !== key) continue;
+    const t = tById.get(g.tournamentId);
+    if (!t) continue;
+    for (const p of g.players) {
+      if (!playerIds.has(p.playerId) || p.score == null || !(p.score > 0)) continue;
+      samples.push({
+        score: p.score,
+        format: FINALE_FORMAT,
+        extraball: false,
+        at: g.at ?? t.created_at ?? null,
+        round: null,
+        tournamentName: `${String(t.name ?? "Turnier")} · Finale`,
+        current: false,
+        scoreIgnored: false,
+        playMinutes: effectiveMinutes(FINALE_FORMAT, null),
+      });
+    }
+  }
   for (const r of mp.data) {
     if (!playerIds.has(String(r.player_id))) continue;
     const score = Number(r.score);

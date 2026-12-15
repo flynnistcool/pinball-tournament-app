@@ -121,6 +121,17 @@ export async function GET(req: Request) {
   const exCounts = exSelf ?? (await loadStatsExclusions(sb));
   const countsByT = await loadTournamentPlayerCounts(sb, tIds, exCounts);
 
+  // 🏆 Vorrunden-Platz (nur bei Turnieren mit Finale gesetzt; Spalte fehlt evtl. noch → einfach ohne)
+  const qualRankOf = new Map<string, number>();
+  if (tIds.length) {
+    const { data: qr, error: qrErr } = await sb
+      .from("tournament_results")
+      .select("tournament_id, player_id, qual_rank")
+      .in("tournament_id", tIds)
+      .not("qual_rank", "is", null);
+    if (!qrErr) for (const r of (qr ?? []) as any[]) qualRankOf.set(`${r.tournament_id}|${r.player_id}`, Number(r.qual_rank));
+  }
+
   const rows = (data ?? []).filter((r: any) => showRaw || keep.has(`${r.tournament_id}|${r.player_id}`)).map((r: any) => ({
     tournament_id: r.tournament_id,
     tournament_code: r.tournaments?.code ?? null,
@@ -134,6 +145,7 @@ export async function GET(req: Request) {
     final_rank: showRaw ? r.final_rank ?? null : keep.get(`${r.tournament_id}|${r.player_id}`) ?? r.final_rank ?? null,
     tournament_points: r.tournament_points ?? 0,
     super_final_rank: r.super_final_rank ?? null, // für Aufschlüsselung "6 TP + 2 🔥"
+    qual_rank: qualRankOf.get(`${r.tournament_id}|${r.player_id}`) ?? null, // 🏆 Platz nach der Vorrunde (bei Finale)
   }));
 
   // Sortierung: neuestes Turnier zuerst, bei gleichem Datum mehr Punkte zuerst

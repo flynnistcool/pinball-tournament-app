@@ -8,6 +8,8 @@
 
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
+import { recalcTournamentEloSafe } from "@/lib/eloRecalcServer";
+import { postFinaleFeed } from "@/lib/finaleFeedServer";
 import { busyMachineIds, raceState, winnerFromScoreMap } from "@/lib/finalStage";
 import { advOf, finaleMachines, loadStage, raceTarget, refreshStage, scoreWarnings, tournamentIdByCode } from "@/lib/finalStageServer";
 
@@ -73,6 +75,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true });
   }
 
+  let wonGameId: string | null = null; // 📣 für die Ticker-Meldung
   if (action === "win") {
     if (rs.finished) return fail("Dieser Block ist schon entschieden.", 400);
     if (!rs.open?.machineId) return fail("Bitte zuerst den Flipper auswählen, auf dem gespielt wurde.", 400);
@@ -113,6 +116,7 @@ export async function POST(req: Request) {
         return fail("Für Scores fehlt noch die Datenbank-Ergänzung (supabase_final_stages_scores.sql).", 500);
       return fail(error.message, 500);
     }
+    wonGameId = rs.open!.id;
   } else if (action === "undo") {
     // laufendes Spiel (noch ohne Sieger) verwerfen …
     if (rs.open) {
@@ -138,5 +142,9 @@ export async function POST(req: Request) {
   }
 
   const fresh = await refreshStage(sb, tid);
-  return NextResponse.json({ ok: true, status: fresh?.stage.status ?? "open" });
+  // 📈 Elo im Finale: nach jedem Ergebnis / ↩️ neu rechnen (Buchungsprinzip – nur die Differenz kommt ins Profil)
+  const elo = await recalcTournamentEloSafe(sb, { tournamentId: tid });
+  // 📣 Ticker: Finalspiel (+ 👑 Sieger, wenn entschieden)
+  if (wonGameId) await postFinaleFeed(sb, tid, { game: { gameId: wonGameId } }, fresh);
+  return NextResponse.json({ ok: true, status: fresh?.stage.status ?? "open", ...(elo.status !== 200 ? { eloError: elo.body?.error ?? "Elo-Fehler" } : {}) });
 }

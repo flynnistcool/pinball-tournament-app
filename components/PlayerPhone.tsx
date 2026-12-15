@@ -63,6 +63,7 @@ import { computeFinalMarks, FINAL_MARK_TITLES } from "@/lib/finalMark"; // 🏆 
 import { applyFinalMarkStyle, useFinalMarkStyle } from "@/components/useFinalMarkStyle";
 import { rankChanges } from "@/lib/rankChange"; // ▲▼ Platz-Änderung
 import RankChangeBadge from "@/components/RankChangeBadge";
+import EloChangePopup from "@/components/EloChangePopup"; // 📈 eigene Elo-Änderung nach Runde / Finale-Spiel
 import { OddsChip, OddsModeBar, oddsExplain, placeDistText, shownPct, useOddsMode, useTournamentOdds } from "@/components/TournamentOdds"; // 🎯 Chancen
 
 const POLL_MS = 6000;
@@ -263,6 +264,20 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
       {loadError ? (
         <div className="mb-3 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">{loadError}</div>
       ) : null}
+
+      {/* 📈 Elo-Popup: nur die eigene Änderung nach jeder fertigen Runde (RtP: Durchgang) bzw. jedem Finale-Spiel */}
+      <EloChangePopup
+        code={code}
+        eloLast={(data as { elo_last?: Record<string, number> | null }).elo_last}
+        names={{}}
+        variant="phone"
+        ratings={Object.fromEntries(
+          ((data as { profiles?: { id?: string; rating?: number | null }[] }).profiles ?? [])
+            .filter((p) => p.id && typeof p.rating === "number")
+            .map((p) => [String(p.id), Number(p.rating)])
+        )}
+        onlyProfileId={data.players.find((p) => String(p.id) === String(me.playerId))?.profile_id ?? null}
+      />
 
       {/* 🗺️ Abenteuer: mein Held, Karte, Tasche, Kampf – nur anschauen (gesteuert am iPad) */}
       {(data.tournament as { adventure?: boolean } | null | undefined)?.adventure && tab === "match" ? (

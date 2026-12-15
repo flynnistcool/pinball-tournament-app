@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { fetchAllIn } from "@/lib/supabaseChunks";
 import { isExcludedProfile, loadHumanMatchContext, loadStatsExclusions } from "@/lib/statsExclusions";
+import { FINALE_FORMAT, loadFinaleGames } from "@/lib/finaleGamesServer";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -124,6 +125,28 @@ export async function POST(req: Request) {
     if (format && formatIds.has(tid)) {
       acc[key].matchesFormat += 1;
       if (Number(row.position) === 1) acc[key].winsFormat += 1;
+    }
+  }
+
+  // 🏆 Finale-Spiele beendeter Turniere an dieser Location (wie Matchplay ohne Extraball, ohne Bots/Platzhalter)
+  {
+    const wantedProfiles = new Set(profileIds.map(String));
+    const wantedMachines = new Set(machineNames.map((n: string) => String(n).trim()));
+    for (const g of await loadFinaleGames(sb, { tournamentIds }, ex)) {
+      const machineName = String(g.machineName ?? "").trim();
+      if (!machineName || !wantedMachines.has(machineName)) continue;
+      for (const p of g.players) {
+        const profileId = p.profileId ? String(p.profileId) : "";
+        if (!profileId || !wantedProfiles.has(profileId)) continue;
+        const key = `${profileId}__${machineName}__${locationId}`;
+        acc[key] ||= { profileId, machineName, locationId, matchesPlayed: 0, wins: 0, matchesFormat: 0, winsFormat: 0 };
+        acc[key].matchesPlayed += 1;
+        if (p.position === 1) acc[key].wins += 1;
+        if (format === FINALE_FORMAT) {
+          acc[key].matchesFormat += 1;
+          if (p.position === 1) acc[key].winsFormat += 1;
+        }
+      }
     }
   }
 

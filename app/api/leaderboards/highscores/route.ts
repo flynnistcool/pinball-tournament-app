@@ -4,6 +4,7 @@ import { isExcludedProfile, loadStatsExclusions } from "@/lib/statsExclusions";
 import { fetchAllIn, fetchAllRows } from "@/lib/supabaseChunks";
 import { scoreLevel } from "@/lib/botRules";
 import { effectiveMinutes } from "@/lib/playMinutes";
+import { FINALE_FORMAT, loadFinaleGames } from "@/lib/finaleGamesServer";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -78,6 +79,35 @@ export async function GET() {
     (r) => r.stats_ignored !== true && !isExcludedProfile(ex, first(r.player)?.profile_id)
   );
 
+  // 🏆 Finale-Scores beendeter Turniere – gleiche Zeilenform (Turnier „· Finale“, Matchplay ohne Extraball)
+  for (const g of await loadFinaleGames(sb, {}, ex)) {
+    if (!g.machineId) continue;
+    for (const p of g.players) {
+      if (p.score == null || !(p.score > 0)) continue;
+      rows.push({
+        match_id: g.matchId,
+        player_id: p.playerId,
+        score: p.score,
+        player: { id: p.playerId, name: p.name, profile_id: p.profileId },
+        match: {
+          id: g.matchId,
+          machine: { id: g.machineId, name: g.machineName, icon_emoji: g.machineIcon },
+          round: {
+            tournament: {
+              id: g.tournamentId,
+              name: `${g.tournamentName} · Finale`,
+              location_id: g.locationId,
+              status: "finished",
+              created_at: g.tournamentAt,
+              format: FINALE_FORMAT,
+              finale: true,
+            },
+          },
+        },
+      });
+    }
+  }
+
   // Locations sammeln (robust, weil match/round/tournament evtl. Arrays sind)
   const locationIds = Array.from(
     new Set(
@@ -150,7 +180,7 @@ export async function GET() {
     if (!machine || !tournament) continue;
     {
       // Ø-Summen (vor allen Filtern unten, gleiche Gruppierung Location + Flipper)
-      const ti = tInfo.get(String(tournament.id));
+      const ti = tournament.finale ? { extraball: false, minutes: null } : tInfo.get(String(tournament.id));
       const lvl = scoreLevel(tournament.format, ti?.extraball ?? null);
       const rtp10 = tournament.format !== "rotation" || effectiveMinutes(tournament.format, ti?.minutes ?? null) === 10;
       const sc = Number(r.score);

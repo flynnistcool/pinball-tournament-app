@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { tournamentEndRatings } from "@/lib/eloEndServer";
+import { loadEloLast } from "@/lib/eloLastServer";
 import { FINAL_MARK_STYLE_KEY, normalizeFinalMarkStyle } from "@/lib/finalMark";
 
 export async function GET(req: Request) {
@@ -109,6 +110,9 @@ const { data: matchPlayers, error: mpErr } = matchIds.length
     .from("tournament_ratings")
     .select("profile_id, rating_before")
     .eq("tournament_id", t.id);
+
+  // 📈 letzte Elo-Änderung je Profil (Runde/Durchgang bzw. Finale-Spiel) – für das Elo-Popup auf TV + Handy
+  const eloLast = t.status === "finished" ? null : await loadEloLast(sb, String(t.id)).catch(() => null);
 
   // 📈 Elo am Turnier-ENDE (nur beendete Turniere) – "Start → Ende" statt "Start → aktuelle Elo"
   const endRatings: Record<string, number> =
@@ -220,6 +224,7 @@ const { data: matchPlayers, error: mpErr } = matchIds.length
     server_now: Date.now(), // TV: Uhr-Abgleich für die Restzeit
     profiles: profiles ?? [],
     start_ratings: startRatings ?? [],
+    elo_last: eloLast,
     end_ratings: endRatings,
     players: players ?? [],
     machines: machines ?? [],

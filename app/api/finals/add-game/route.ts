@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { computeFinalRanking, FinalState } from "@/lib/finals";
+import { usesFinaleStanding } from "@/lib/finaleRule";
+import { recalcTournamentEloSafe } from "@/lib/eloRecalcServer";
 
 export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
@@ -18,7 +20,7 @@ export async function POST(req: Request) {
   // 👉 Turnier mit Elo-Flag laden
   const { data: t } = await sb
     .from("tournaments")
-    .select("id, superfinal_elo_enabled")
+    .select("id, superfinal_elo_enabled, created_at")
     .eq("code", code)
     .single();
 
@@ -86,7 +88,10 @@ export async function POST(req: Request) {
   });
 
   // ⭐ Elo-Bonus: Nur wenn im Turnier erlaubt
-  if (t.superfinal_elo_enabled) {
+  // 📈 Turniere ab 15.12.2026 (lib/finaleRule): KEIN +8 mehr – jedes Spiel zählt als Duell „Sieger schlägt jeden“
+  //    in der normalen Elo-Rechnung (lib/eloRecalcServer, Buchungsprinzip), siehe unten.
+  const newEloRule = usesFinaleStanding((t as any).created_at);
+  if (t.superfinal_elo_enabled && !newEloRule) {
     const { data: winnerPlayer } = await sb
       .from("players")
       .select("profile_id")
@@ -117,6 +122,8 @@ export async function POST(req: Request) {
       .update({ points: p.points })
       .eq("id", p.id);
   }
+
+  if (newEloRule) await recalcTournamentEloSafe(sb, { tournamentId: String(t.id) });
 
   // Hat jemand target_points erreicht?
   const champion = updated.find(

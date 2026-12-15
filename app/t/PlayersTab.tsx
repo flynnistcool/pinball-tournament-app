@@ -204,6 +204,7 @@ import PlayerScoreBalanceCard from "@/components/PlayerScoreBalanceCard";
 import TournamentBalancePanel from "@/components/TournamentBalancePanel";
 import AchievementsPanel from "@/components/AchievementsPanel";
 import { SUPER_FINAL_TP_BONUS } from "@/lib/points";
+import { superFinalBonusFor } from "@/lib/finaleRule"; // 🏆 +2 🔥 nur bei alten Turnieren
 import { joinTournamentByCode } from "@/lib/joinTournament";
 import BotToggle, { BotBadge, PlaceholderToggle, PlaceholderBadge } from "@/components/BotToggle";
 import BotKindPicker from "@/components/BotKindPicker";
@@ -6540,10 +6541,10 @@ return (
               {pt.tournament_points != null && (
                 // ✅ aufgeschlüsselt: Superfinale-Bonus extra ("+ 6 TP" "+2 🔥 Superfinale")
                 <span className="rounded-full bg-amber-50 px-2 py-[1px] text-[11px] font-semibold text-amber-900 border">
-                  + {' '}{pt.tournament_points - (pt.super_final_rank === 1 ? SUPER_FINAL_TP_BONUS : 0)} TP
+                  + {' '}{pt.tournament_points - superFinalBonusFor(pt.super_final_rank, pt.created_at)} TP
                 </span>
               )}
-              {pt.tournament_points != null && pt.super_final_rank === 1 && (
+              {pt.tournament_points != null && superFinalBonusFor(pt.super_final_rank, pt.created_at) > 0 && (
                 <span
                   className="rounded-full bg-orange-50 px-2 py-[1px] text-[11px] font-semibold text-orange-700 border border-orange-200"
                   title="Bonus-Turnierpunkte für den Sieg im Superfinale"

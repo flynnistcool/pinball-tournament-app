@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
+import { loadFinaleGames } from "@/lib/finaleGamesServer";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -100,11 +101,27 @@ export async function POST(req: Request) {
     if (m.machine_id) machineIdByMatchId.set(m.id, m.machine_id);
   }
 
+  // 🏆 Finale-Scores (nur wenn das Turnier beendet ist; ohne Bots/Platzhalter)
+  const allMp: any[] = [...(mpRows ?? [])];
+  for (const g of await loadFinaleGames(sb, { tournamentIds: [String(t.id)] })) {
+    if (!g.machineId) continue;
+    machineIdByMatchId.set(g.matchId, g.machineId);
+    if (!machineNameById.has(g.machineId)) machineNameById.set(g.machineId, g.machineName ?? "Unbekannt");
+    for (const p of g.players) {
+      if (p.score == null || !p.profileId) continue;
+      allMp.push({ match_id: g.matchId, player_id: p.playerId, score: p.score });
+      if (!profileIdByPlayerId.has(p.playerId)) {
+        profileIdByPlayerId.set(p.playerId, p.profileId);
+        nameByProfileId.set(p.profileId, p.name);
+      }
+    }
+  }
+
   // best per machine (ties count for all)
   type Best = { score: number; winners: Set<string> }; // winners = profile_id
   const bestByMachine = new Map<string, Best>();
 
-  for (const mp of mpRows ?? []) {
+  for (const mp of allMp) {
     const machineId = machineIdByMatchId.get(mp.match_id);
     if (!machineId) continue;
     if (mp.score == null) continue;

@@ -3,7 +3,8 @@ import { NextResponse } from "next/server";
 import { tournamentEndRatings } from "@/lib/eloEndServer";
 import { avatarOrIfpa } from "@/lib/ifpaShared";
 import { supabaseAdmin } from "@/lib/supabaseServer";
-import { matchPoints, superFinalTpBonus } from "@/lib/points";
+import { matchPoints } from "@/lib/points";
+import { superFinalBonusFor } from "@/lib/finaleRule";
 import { loadStatsExclusions } from "@/lib/statsExclusions";
 
 type MPRow = {
@@ -31,7 +32,7 @@ export async function POST(req: Request) {
   const sb = supabaseAdmin();
   const { data: t } = await sb
     .from("tournaments")
-    .select("id, format, match_size, status")
+    .select("id, format, match_size, status, created_at")
     .eq("code", code)
     .single();
   if (!t)
@@ -94,7 +95,7 @@ sb
     const pid = row.player_id as string | undefined;
     if (!pid) continue;
     tournamentPointsByPlayer[pid] = Number(row.tournament_points ?? 0);
-    superFinalTpBonusByPlayer[pid] = superFinalTpBonus(row.super_final_rank ?? null);
+    superFinalTpBonusByPlayer[pid] = superFinalBonusFor(row.super_final_rank ?? null, (t as any).created_at); // neue Turniere: kein Bonus
   }
 
   // ⬇️ Avatare + Farben + Icons aus den Profilen holen

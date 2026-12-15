@@ -17,6 +17,7 @@ import { calcRoundsPerCycle, mainRoundBars, type MainRoundBar } from "@/lib/roun
 import FlawlessCelebration from "@/components/FlawlessCelebration";
 import { useFeedSync } from "@/components/useFeedSync";
 import FeedPopups from "@/components/FeedPopups";
+import EloChangePopup from "@/components/EloChangePopup"; // 📈 Elo-Popup nach Runde / Finale-Spiel
 import { RoundPointsBars } from "@/components/charts";
 import { computeFinalRanking } from "@/lib/finals";
 // @ts-ignore -- @types/react-dom ist im Projekt nicht installiert
@@ -1508,6 +1509,24 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
       {data && !(data as any)?.tournament?.adventure ? <FlawlessCelebration data={data as any} variant="tv" soundOn={soundOn} /> : null}
       {/* 🪧 Karten für Ticker-Meldungen ohne eigene Einblendung (z. B. Finalspiel im Superfinale) */}
       {data ? <FeedPopups code={code} variant="tv" soundOn={soundOn} /> : null}
+      {/* 📈 Elo-Popup: nach jeder fertigen Runde (RtP: Durchgang) bzw. jedem Finale-Spiel */}
+      {data ? (
+        <EloChangePopup
+          code={code}
+          eloLast={(data as { elo_last?: Record<string, number> | null }).elo_last}
+          names={Object.fromEntries(
+            ((data as { players?: { profile_id?: string | null; name?: string | null }[] }).players ?? [])
+              .filter((p) => p.profile_id)
+              .map((p) => [String(p.profile_id), String(p.name ?? "?")])
+          )}
+          variant="tv"
+          ratings={Object.fromEntries(
+            ((data as { profiles?: { id?: string; rating?: number | null }[] }).profiles ?? [])
+              .filter((p) => p.id && typeof p.rating === "number")
+              .map((p) => [String(p.id), Number(p.rating)])
+          )}
+        />
+      ) : null}
       {/* Platzhalter in skalierter Größe (für Zentrierung + Scrollen nur im Notfall) */}
       <div
         style={{

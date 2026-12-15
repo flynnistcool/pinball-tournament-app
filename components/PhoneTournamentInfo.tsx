@@ -184,8 +184,7 @@ export default function PhoneTournamentInfo({ data }: { data: MmData }) {
             <div className="font-bold">🔥 Superfinale (falls gespielt)</div>
             <p className="text-sm leading-snug text-neutral-600">
               Die Top 4 starten mit <b>{SUPER_FINAL_START_POINTS.join(" · ")}</b> Vorpunkten. Jeder Spielsieg = 1 Punkt,
-              wer zuerst <b>{SUPER_FINAL_TARGET}</b> hat, gewinnt – und bekommt <b>+{SUPER_FINAL_TP_BONUS_DISPLAY} TP</b>{" "}
-              extra.
+              wer zuerst <b>{SUPER_FINAL_TARGET}</b> hat, gewinnt. Die Superfinale-Plätze sind der Endstand – danach richten sich die Turnierpunkte.
             </p>
           </div>
         </div>

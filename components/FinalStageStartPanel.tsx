@@ -230,6 +230,11 @@ export default function FinalStageStartPanel({
 
       <AdvantagePicker kind={kind} adv={adv} onChange={setAdv} roundTrip={roundTrip} />
 
+      <div className="rounded-xl bg-neutral-100 px-3 py-2 text-xs text-neutral-700">
+        🚫 Im Finale wird immer <b>ohne Extraball</b> gespielt. · 🏆 Beim „Turnier beenden“ zählt die Finale-Tabelle als
+        Endstand (Turnierpunkte danach).
+      </div>
+
       {err ? <div className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{err}</div> : null}
       {!preview && !err ? <div className="text-sm text-neutral-500">Felder werden ermittelt …</div> : null}
 

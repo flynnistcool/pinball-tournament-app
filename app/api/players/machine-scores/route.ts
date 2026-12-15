@@ -10,6 +10,7 @@ import { supabaseAdmin } from "@/lib/supabaseServer";
 import { fetchAllIn } from "@/lib/supabaseChunks";
 import { loadBotSettings } from "@/lib/botSettingsServer";
 import { scoreModeLabel, scoreModeOf, sortModes } from "@/lib/machineScoreModes";
+import { FINALE_FORMAT, loadFinaleGames } from "@/lib/finaleGamesServer";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -71,7 +72,26 @@ export async function GET(req: Request) {
       if (t) games[t.mode] = (games[t.mode] ?? 0) + 1;
     }
     const mps = mpRes.data.filter((r) => r.score != null && r.score !== "" && r.stats_ignored !== true && Number(r.score) > 0);
-    if (!mps.length) return NextResponse.json({ ok: true, modes: [], machines: {}, factors, games }, { headers: NO_STORE });
+
+    // 🏆 Finale-Spiele beendeter Turniere = Modus „Matchplay ohne Extraball“ (ganzes Spiel)
+    const finaleMode = scoreModeOf(FINALE_FORMAT, false, null);
+    const myIds = new Set(players.map((p) => String(p.id)));
+    const locOfT = new Map(
+      tRes.data.map((t) => {
+        const l = (Array.isArray(t.locations) ? t.locations[0] : t.locations) as { name?: string | null } | null | undefined;
+        return [String(t.id), norm(String(l?.name ?? "").trim() || "Unbekannt")];
+      })
+    );
+    const finaleScores: { key: string; score: number }[] = [];
+    if (finaleMode)
+      for (const g of await loadFinaleGames(sb, { tournamentIds: Array.from(locOfT.keys()) })) {
+        const me = g.players.find((p) => myIds.has(p.playerId));
+        if (!me) continue;
+        games[finaleMode] = (games[finaleMode] ?? 0) + 1;
+        if (me.score != null && me.score > 0 && String(g.machineName ?? "").trim())
+          finaleScores.push({ key: `${locOfT.get(g.tournamentId) ?? "unbekannt"}__${norm(g.machineName)}`, score: me.score });
+      }
+    if (!mps.length && !finaleScores.length) return NextResponse.json({ ok: true, modes: [], machines: {}, factors, games }, { headers: NO_STORE });
 
     const mRes = await fetchAllIn<M>(
       Array.from(new Set(mps.map((r) => String(r.match_id)))),
@@ -97,6 +117,11 @@ export async function GET(req: Request) {
       (machines[key] ??= []).push([t.mode, Number(r.score)]);
       count[t.mode] = (count[t.mode] ?? 0) + 1;
     }
+    if (finaleMode)
+      for (const f of finaleScores) {
+        (machines[f.key] ??= []).push([finaleMode, f.score]);
+        count[finaleMode] = (count[finaleMode] ?? 0) + 1;
+      }
     const modes = sortModes([...Object.keys(count), ...Object.keys(games)]).map((mode) => ({ mode, label: scoreModeLabel(mode), n: count[mode] ?? 0, games: games[mode] ?? count[mode] ?? 0 }));
     return NextResponse.json({ ok: true, modes, machines, factors }, { headers: NO_STORE });
   } catch (e: unknown) {

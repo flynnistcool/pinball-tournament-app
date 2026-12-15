@@ -7,6 +7,8 @@
 
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
+import { recalcTournamentEloSafe } from "@/lib/eloRecalcServer";
+import { postFinaleFeed } from "@/lib/finaleFeedServer";
 import { allowedMachineIds, currentRound, pairedDuel, winnerFromScores } from "@/lib/finalStage";
 import { autoAssignMachines, finaleMachines, loadStage, refreshStage, tournamentIdByCode } from "@/lib/finalStageServer";
 
@@ -116,5 +118,9 @@ export async function POST(req: Request) {
   const status = fresh?.stage.status ?? "open";
   // 🎲 nächste Hinspiel-Runde: freie Flipper zulosen
   if (fresh && status === "open") await autoAssignMachines(sb, fresh, await finaleMachines(sb, tid, fresh)).catch(() => 0);
-  return NextResponse.json({ ok: true, status });
+  // 📈 Elo im Finale: nach jedem Ergebnis / ↩️ neu rechnen (Buchungsprinzip – nur die Differenz kommt ins Profil)
+  const elo = await recalcTournamentEloSafe(sb, { tournamentId: tid });
+  // 📣 Ticker: Finalspiel (+ 👑 Sieger, wenn entschieden) – Flipper-Zulosung oben ändert nichts am Duell
+  if (action === "result") await postFinaleFeed(sb, tid, { game: { duelId: duel.id } });
+  return NextResponse.json({ ok: true, status, ...(elo.status !== 200 ? { eloError: elo.body?.error ?? "Elo-Fehler" } : {}) });
 }

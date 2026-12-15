@@ -2,6 +2,10 @@ import { withSternSync } from "@/lib/stern/tournamentHook";
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { matchPoints, SUPER_FINAL_TP_BONUS } from "@/lib/points";
+import { loadStage } from "@/lib/finalStageServer";
+// 🏆 Neue Finale-Regel (Nutzer 2026-12-15): Endstand = Finale-Tabelle, Turnierpunkte danach (lib/finaleRule.ts)
+import { usesFinaleStanding } from "@/lib/finaleRule";
+import { recalcTournamentEloSafe } from "@/lib/eloRecalcServer";
 
 type MPRow = {
   player_id: string;
@@ -50,7 +54,7 @@ async function handlePost(req: Request) {
   // 1) Turnier holen (inkl. Status)
   const { data: t, error: terr } = await sb
     .from("tournaments")
-    .select("id, status")
+    .select("id, status, created_at")
     .eq("code", code)
     .single();
 
@@ -200,6 +204,34 @@ async function handlePost(req: Request) {
     return rounds.map((r) => ({ round: r, points: rp[r] }));
   }
 
+  // 3b) 🏆 Neues Finale (final_stages): läuft es noch → nur nach ausdrücklichem Löschen beenden
+  //     (Nutzer 2026-12-15: sonst verwirrend). Fertig → Endstand aus final_stage_players.final_rank.
+  const finaleRankByPlayer: Record<string, number> = {};
+  let eloWarning: string | null = null;
+  {
+    const stage = await loadStage(sb, String(t.id)).catch(() => null);
+    if (stage && stage.stage.status !== "finished") {
+      if (body.dropOpenFinale !== true) {
+        return NextResponse.json(
+          { ok: false, finaleOpen: true, error: "Das Finale läuft noch – erst fertig spielen oder abbrechen." },
+          { status: 409 }
+        );
+      }
+      const { error: delErr } = await sb.from("final_stages").delete().eq("tournament_id", t.id);
+      if (delErr) return NextResponse.json({ ok: false, error: `Finale konnte nicht gelöscht werden: ${delErr.message}` }, { status: 500 });
+      // 📈 Elo der gelöschten Finale-Spiele wieder herausrechnen (Buchungsprinzip)
+      const elo = await recalcTournamentEloSafe(sb, { tournamentId: String(t.id) });
+      if (elo.status !== 200)
+        eloWarning = `Finale gelöscht, aber die Elo konnte nicht neu berechnet werden (${elo.body?.error ?? "?"}) – bitte „Elo neu berechnen“ drücken.`;
+    } else if (stage) {
+      const { data: fsp } = await sb.from("final_stage_players").select("player_id, final_rank").eq("stage_id", stage.stage.id);
+      for (const r of (fsp ?? []) as { player_id: string; final_rank: number | null }[]) {
+        if (r.final_rank != null && r.final_rank > 0) finaleRankByPlayer[String(r.player_id)] = Number(r.final_rank);
+      }
+    }
+  }
+  const newFinaleRule = usesFinaleStanding((t as any).created_at);
+
   // 4) Super-Finale: fertiges Finale suchen und Ränge pro Spieler lesen
   const superFinalRankByPlayer: Record<string, number> = {};
 
@@ -262,6 +294,7 @@ async function handlePost(req: Request) {
       best_machine: bestMachine(p.id),
       super_final_rank: superFinalRankByPlayer[p.id] ?? null,
       tournament_points: 0, // 👉 NEU – wird gleich berechnet
+      qual_rank: null as number | null, // 🏆 Vorrunden-Platz (wird gleich gesetzt)
     };
   });
 
@@ -331,6 +364,38 @@ async function handlePost(req: Request) {
 }
 
 
+  // 🏆 Vorrunden-Platz merken – und bei Finale den Endstand aus dem Finale übernehmen
+  for (const r of resultRows) r.qual_rank = r.final_rank;
+  const finaleRanks: Record<string, number> = Object.keys(finaleRankByPlayer).length
+    ? finaleRankByPlayer // neues Finale (alle Turniere – gab es vorher nicht)
+    : newFinaleRule && Object.keys(superFinalRankByPlayer).length
+    ? superFinalRankByPlayer // 👑 altes Super-Finale, Regel A (nur neue Turniere)
+    : {};
+  const useFinaleStanding = Object.keys(finaleRanks).length > 0;
+  if (useFinaleStanding) {
+    const finalists = resultRows
+      .filter((r) => finaleRanks[String(r.player_id)] != null)
+      .sort((a, b) => finaleRanks[String(a.player_id)] - finaleRanks[String(b.player_id)]);
+    const rest = resultRows.filter((r) => finaleRanks[String(r.player_id)] == null); // schon in Vorrunden-Reihenfolge
+    for (const r of finalists) r.final_rank = finaleRanks[String(r.player_id)];
+    // Rest dahinter: Platz nach Vorrunde (Gleichstand bleibt Gleichstand)
+    const offset = finalists.length;
+    let lastQ: number | null = null;
+    let lastR = 0;
+    rest.forEach((r, i) => {
+      const rank = lastQ !== null && r.qual_rank === lastQ ? lastR : offset + i + 1;
+      r.final_rank = rank;
+      lastQ = r.qual_rank;
+      lastR = rank;
+    });
+    resultRows.splice(0, resultRows.length, ...finalists, ...rest);
+    // Turnierpunkte nach Endstand (gleicher Platz → gleiche Punkte), KEIN Super-Finale-Bonus mehr
+    for (const r of resultRows) r.tournament_points = tournamentPointsForRank(r.final_rank, nPlayersTournament);
+    bonusForWinnerOuter = 0;
+  } else {
+    for (const r of resultRows) r.qual_rank = null; // ohne Finale ist Endstand = Vorrunde → nichts extra speichern
+  }
+
   // 🤖 KI-Bots: Turnierpunkte der MENSCHEN ohne Bots berechnen.
   // - Bots behalten ihre Turnierpunkte nach echtem Platz (nur fürs Bot-Profil).
   // - 1 Mensch + Bots = "Training": der Mensch bekommt keine Turnierpunkte.
@@ -366,7 +431,7 @@ async function handlePost(req: Request) {
       (r) => !botPlayerIds.has(String(r.player_id)) && !placeholderPlayerIds.has(String(r.player_id))
     );
     if (botPlayerIds.size > 0 || placeholderPlayerIds.size > 0 || humansAll.length <= 1) {
-      const humans = humansAll; // schon nach points sortiert
+      const humans = humansAll; // schon nach Platz sortiert (Vorrunde bzw. Finale-Endstand)
       if (humans.length <= 1) {
         for (const r of humans) r.tournament_points = 0; // 🏋️ Training (mit Bots oder ganz allein)
       } else {
@@ -374,8 +439,9 @@ async function handlePost(req: Request) {
         let k = 0;
         while (k < humans.length) {
           const start = k;
-          const pts = Number(humans[k].points ?? 0);
-          while (k < humans.length && Number(humans[k].points ?? 0) === pts) k++;
+          // Gleichstand = gleicher Platz (ohne Finale gleichbedeutend mit gleichen Punkten)
+          const rk = Number(humans[k].final_rank ?? 0);
+          while (k < humans.length && Number(humans[k].final_rank ?? 0) === rk) k++;
           const rankStart = start + 1; // Competition Ranking unter Menschen
           // Gleichstand: alle bekommen die Punkte des besseren Platzes (wie oben)
           const tp = tournamentPointsForRank(rankStart, nHumans);
@@ -398,12 +464,20 @@ async function handlePost(req: Request) {
   }
 
   // 6) In tournament_results speichern (Upsert nach tournament_id + player_id)
+  let warning: string | null = eloWarning;
   if (resultRows.length > 0 && !isAdventure) {
-    const { error: insErr } = await sb
+    let { error: insErr } = await sb
       .from("tournament_results")
       .upsert(resultRows, {
         onConflict: "tournament_id,player_id",
       });
+    // Spalte qual_rank fehlt noch (supabase_tournament_results_qual_rank.sql) → ohne Vorrunden-Platz speichern
+    if (insErr && /qual_rank/.test(insErr.message)) {
+      const without = resultRows.map(({ qual_rank, ...rest }) => rest);
+      ({ error: insErr } = await sb.from("tournament_results").upsert(without, { onConflict: "tournament_id,player_id" }));
+      if (!insErr && useFinaleStanding)
+        warning = [warning, "Endstand gespeichert – der Vorrunden-Platz fehlt noch (SQL supabase_tournament_results_qual_rank.sql ausführen)."].filter(Boolean).join(" ");
+    }
 
     if (insErr) {
       console.error("Speichern in tournament_results fehlgeschlagen:", insErr);
@@ -443,7 +517,7 @@ async function handlePost(req: Request) {
     .is("finished_at", null);
   if (faErr) console.warn("finished_at nicht gesetzt (Spalte fehlt?):", faErr.message);
 
-  return NextResponse.json({ ok: true, results: resultRows.length });
+  return NextResponse.json({ ok: true, results: resultRows.length, ...(warning ? { warning } : {}) });
 }
 
 // ⭐ Danach Stern-Ranglisten des Turniers abgleichen (ohne verknüpfte Stern-Flipper passiert nichts)

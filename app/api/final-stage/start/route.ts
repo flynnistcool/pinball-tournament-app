@@ -14,6 +14,7 @@ import { supabaseAdmin } from "@/lib/supabaseServer";
 import { computeFinalSeeding, type SeedRow } from "@/lib/finalSeeding";
 import { defaultAdvantage, normalizeAdvantage, planDuels, splitFields, type StageSplit } from "@/lib/finalStage";
 import { autoAssignMachines, finaleMachines, loadStage, refreshStage } from "@/lib/finalStageServer";
+import { postFinaleFeed } from "@/lib/finaleFeedServer";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -213,6 +214,9 @@ export async function POST(req: Request) {
     const fresh = await loadStage(sb, tid).catch(() => null);
     if (fresh) await autoAssignMachines(sb, fresh, await finaleMachines(sb, tid, fresh)).catch(() => 0);
   }
+
+  // 📣 Ticker: 🏆 Finale gestartet
+  await postFinaleFeed(sb, tid, { start: true });
 
   return NextResponse.json({ ok: true, stage_id: stageId, fields: fieldsFor(ordered), duel_count: plan.length, notes: seeding.notes });
 }
