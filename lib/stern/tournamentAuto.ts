@@ -11,7 +11,7 @@ import { supabaseAdmin } from "@/lib/supabaseServer";
 import { sternConfigured } from "./client";
 import { deleteState, writeState } from "./store";
 import { applySuggestions, loadSuggestions } from "./tournamentApply";
-import { fetchTournamentBoards, type BoardRow } from "./tournamentBoards";
+import { fetchTournamentBoards, isSternOff, type BoardRow } from "./tournamentBoards";
 
 const KEY = (id: string) => `auto_apply:${id}`;
 const POLL_GAP_MS = 50 * 1000; // je Server-Instanz; die Stern-Anfrage selbst ist zusätzlich in der DB gedrosselt
@@ -35,6 +35,7 @@ export async function autoApply(tournamentId: string): Promise<number> {
   const t = await sb.from("tournaments").select("status, format").eq("id", tournamentId).maybeSingle();
   const info = t.data as { status: string; format: string | null } | null;
   if (!info || info.status === "finished" || info.format === "best_score") return 0;
+  if (await isSternOff(tournamentId)) return 0;
   const bs = await sb.from("stern_tournament_boards").select("*").eq("tournament_id", tournamentId);
   if (bs.error) return 0;
   const fresh = (await loadSuggestions(tournamentId, (bs.data || []) as BoardRow[])).filter((s) => s.status === "new");

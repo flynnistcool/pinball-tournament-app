@@ -153,12 +153,14 @@ function TournamentCard({
   onSync,
   onApply,
   onAuto,
+  onEnable,
   syncing,
 }: {
   t: TournamentWithBoards;
   onSync: (id: string) => void;
   onApply: (t: TournamentWithBoards, items: Suggestion[]) => void;
   onAuto: (t: TournamentWithBoards, on: boolean) => void;
+  onEnable: (t: TournamentWithBoards, on: boolean) => void;
   syncing: boolean;
 }) {
   const linked = t.machines.filter((m) => m.stern_machine_id);
@@ -172,7 +174,16 @@ function TournamentCard({
             {t.machines.length ? ` · ${linked.length}/${t.machines.length} Flipper mit Stern` : ""}
           </div>
         </div>
-        {t.status !== "finished" && linked.length && t.format !== "best_score" ? (
+        {t.status !== "finished" && linked.length ? (
+          <label
+            className={"flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-sm " + (t.sternOn ? "" : "border-neutral-300 bg-neutral-100 text-neutral-500")}
+            title="Aus: keine Stern-Listen für dieses Turnier (laufende werden abgeschlossen und bei Stern gelöscht)"
+          >
+            <input type="checkbox" checked={t.sternOn} disabled={syncing} onChange={(e) => onEnable(t, e.target.checked)} />
+            ⭐ Stern an
+          </label>
+        ) : null}
+        {t.status !== "finished" && linked.length && t.sternOn && t.format !== "best_score" ? (
           <label
             className={"flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-sm " + (t.autoApply ? "border-emerald-300 bg-emerald-50 text-emerald-900" : "")}
             title="Neue Stern-Scores ohne Klick in leere Turnier-Felder eintragen (Hand- und Foto-Eingaben bleiben)"
@@ -181,14 +192,20 @@ function TournamentCard({
             ⚡ automatisch eintragen
           </label>
         ) : null}
-        {t.status !== "finished" && linked.length ? (
+        {t.status !== "finished" && linked.length && t.sternOn ? (
           <button type="button" disabled={syncing} onClick={() => onSync(t.id)} className="rounded-full border px-3 py-1 text-sm hover:bg-neutral-100 disabled:opacity-50">
             {syncing ? "…" : "🔄 Abgleichen"}
           </button>
         ) : null}
       </header>
       <div className="space-y-3 px-4 py-3 text-sm">
+        {!t.sternOn && t.status !== "finished" ? (
+          <p className="rounded-lg bg-neutral-100 p-2 text-neutral-600">
+            ⭐ Stern ist für dieses Turnier ausgeschaltet – es werden keine Stern-Listen angelegt. Bereits Eingetragenes bleibt.
+          </p>
+        ) : null}
         {!t.boards.length ? (
+          !t.sternOn && t.status !== "finished" ? null : (
           <p className="text-neutral-500">
             {t.status === "finished"
               ? "Ohne Stern-Rangliste gespielt."
@@ -196,6 +213,7 @@ function TournamentCard({
                 ? "Keiner der Turnier-Flipper ist mit Stern verknüpft (⭐ Stern → 🔗 Verknüpfen)."
                 : "Die Stern-Rangliste entsteht automatisch, sobald die erste Runde angelegt ist."}
           </p>
+          )
         ) : (
           <>
             <Suggestions t={t} busy={syncing} onApply={(items) => onApply(t, items)} />
@@ -300,6 +318,7 @@ export default function SternTournaments() {
           t={t}
           syncing={busy === t.id}
           onSync={(id) => void post("/api/stern/tournaments/sync", { tournamentId: id }, id)}
+          onEnable={(tt, on) => void post("/api/stern/tournaments/enable", { tournamentId: tt.id, on }, tt.id)}
           onAuto={(tt, on) => void post("/api/stern/tournaments/auto", { tournamentId: tt.id, on }, tt.id)}
           onApply={(tt, items) =>
             void post(
