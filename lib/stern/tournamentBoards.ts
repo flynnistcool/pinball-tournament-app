@@ -14,6 +14,7 @@
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { STERN_API, STERN_CMS, SternError, sternDelete, sternGet, sternPost } from "./client";
 import { deleteState, readState, SternTablesMissing, writeState } from "./store";
+import { recordArrivals } from "./delayLog";
 import { loadSuggestions, type Suggestion } from "./tournamentApply";
 
 const FETCH_GAP_MS = 45 * 1000;
@@ -457,13 +458,13 @@ export async function fetchTournamentBoards(force = false, onlyIds?: string[]): 
   const graceStart = new Date(Date.now() - GRACE_MS).toISOString();
   let q = sb
     .from("stern_tournament_boards")
-    .select("id, suite_id, end_at, machines, scores, closed_at")
+    .select("id, suite_id, end_at, machines, scores, closed_at, fetched_at")
     .is("stern_deleted_at", null)
     .gte("end_at", new Date(Date.now() - 3600 * 1000).toISOString());
   q = onlyIds?.length ? q.in("id", onlyIds) : q.or(`closed_at.is.null,closed_at.gt."${graceStart}"`);
   const open = await q;
   check(open.error);
-  const boards = (open.data || []) as Pick<BoardRow, "id" | "suite_id" | "end_at" | "machines" | "scores" | "closed_at">[];
+  const boards = (open.data || []) as Pick<BoardRow, "id" | "suite_id" | "end_at" | "machines" | "scores" | "closed_at" | "fetched_at">[];
   if (!boards.length) return { fetched: false, boards: 0, skipped: "keine laufende Turnier-Rangliste" };
   const last = await readState<{ at: string }>("tournament_boards_fetch");
   if (!force && last && Date.now() - Date.parse(last.at) < FETCH_GAP_MS) return { fetched: false, boards: boards.length, skipped: "gerade erst geholt" };
@@ -483,6 +484,8 @@ export async function fetchTournamentBoards(force = false, onlyIds?: string[]): 
     const fresh = carry ? mergeMax(carry, parseScores(raw)) : parseScores(raw);
     const scores = b.closed_at ? mergeClosed(b.scores || [], fresh, b.closed_at) : fresh;
     check((await sb.from("stern_tournament_boards").update({ scores, fetched_at: at }).eq("id", b.id)).error);
+    // ⏱ Messung: wann kam welcher Score bei Stern an? (Fehler hier dürfen das Abholen nie stören)
+    await recordArrivals([...(b.scores || []), ...(carry || [])], scores, b.fetched_at, at).catch(() => undefined);
   }
   return { fetched: true, boards: boards.length };
 }

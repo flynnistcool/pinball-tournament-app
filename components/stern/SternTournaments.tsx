@@ -7,10 +7,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BoardView, TournamentWithBoards } from "@/lib/stern/tournamentBoards";
+import type { DelaySummary } from "@/lib/stern/delayLog";
 import type { Suggestion } from "@/lib/stern/tournamentApply";
 import { fmtDate, fmtNum, fmtTime } from "./format";
 
-type Resp = { ok: true; tournaments: TournamentWithBoards[] } | { ok: false; error: string; tablesMissing?: boolean };
+type Resp = { ok: true; tournaments: TournamentWithBoards[]; delay?: DelaySummary } | { ok: false; error: string; tablesMissing?: boolean };
 
 const FORMATS: Record<string, string> = {
   rotation: "Round the Pinball",
@@ -319,6 +320,7 @@ export default function SternTournaments() {
       {anyRunning ? <p className="text-xs text-neutral-500">Solange diese Seite offen ist, gleicht die App jede Minute mit Stern ab.</p> : null}
       {notice ? <div className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</div> : null}
       {error ? <div className="rounded-xl bg-red-50 p-3 text-sm text-red-800">{error}</div> : null}
+      {data.delay ? <DelayBox d={data.delay} /> : null}
       {!data.tournaments.length ? <p className="text-sm text-neutral-500">Keine Turniere in den letzten 14 Tagen.</p> : null}
       {data.tournaments.map((t) => (
         <TournamentCard
@@ -337,5 +339,44 @@ export default function SternTournaments() {
         />
       ))}
     </div>
+  );
+}
+
+// ⏱ Messung: wie lange bis ein Spiel in der Stern-Liste steht (lib/stern/delayLog.ts)
+const dur = (sec: number) => (sec < 90 ? `${sec} s` : `${Math.floor(sec / 60)} min ${String(sec % 60).padStart(2, "0")} s`);
+const hm = (iso: string) => new Date(iso).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+
+function DelayBox({ d }: { d: NonNullable<DelaySummary> }) {
+  return (
+    <details className="rounded-xl border bg-white p-3 text-sm">
+      <summary className="cursor-pointer">
+        <b>⏱ Wie schnell ist Stern?</b> <span className="text-neutral-600">typisch {dur(d.typicalSec)} · 9 von 10 unter {dur(d.slowSec)} · längste mind. {dur(d.maxSec)}</span>{" "}
+        <span className="text-xs text-neutral-400">({d.count} Scores gemessen)</span>
+      </summary>
+      <p className="mt-2 text-xs text-neutral-500">
+        Zeit vom Spielende bis der Score bei Stern in der Liste stand. Genau auf „zwischen … und …“, weil die App nur beim Abholen nachsieht – mit
+        „⭐ prüfen“ wird es genauer.
+      </p>
+      <table className="mt-2 w-full text-xs">
+        <thead className="text-left text-neutral-500">
+          <tr>
+            <th className="py-1 pr-2 font-normal">Spielende</th>
+            <th className="py-1 pr-2 font-normal">Flipper</th>
+            <th className="py-1 font-normal">bei Stern nach</th>
+          </tr>
+        </thead>
+        <tbody>
+          {d.recent.map((e, i) => (
+            <tr key={i} className="border-t">
+              <td className="py-1 pr-2 tabular-nums">{hm(e.when)}</td>
+              <td className="py-1 pr-2">{e.title}</td>
+              <td className="py-1 tabular-nums">
+                zwischen {dur(e.minSec)} und {dur(e.maxSec)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </details>
   );
 }
