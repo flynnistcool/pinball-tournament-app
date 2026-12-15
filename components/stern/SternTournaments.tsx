@@ -204,6 +204,26 @@ function TournamentCard({
             ⭐ Stern ist für dieses Turnier ausgeschaltet – es werden keine Stern-Listen angelegt. Bereits Eingetragenes bleibt.
           </p>
         ) : null}
+        {t.sternOn && t.pause && t.status !== "finished" && linked.length ? (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg bg-sky-50 p-2 text-sky-900">
+            <span className="font-semibold">⏸ Stern-Pause</span>
+            <span className="min-w-0 flex-1 text-sm">
+              {t.pause === "idle"
+                ? "12 Stunden ohne Aktivität."
+                : "Ein anderes Turnier ist gerade das Stern-Turnier (oder hier ist noch nichts passiert)."}{" "}
+              Geht von selbst weiter, sobald hier eine Runde angelegt, der Timer gestartet oder ein Ergebnis gespeichert wird. Bei
+              Matchplay vor dem Weiterspielen bitte fortsetzen.
+            </span>
+            <button
+              type="button"
+              disabled={syncing}
+              onClick={() => onEnable(t, true)}
+              className="rounded-full bg-sky-700 px-3 py-1 text-sm font-semibold text-white disabled:opacity-50"
+            >
+              ▶ Stern fortsetzen
+            </button>
+          </div>
+        ) : null}
         {!t.boards.length ? (
           !t.sternOn && t.status !== "finished" ? null : (
           <p className="text-neutral-500">

@@ -26,7 +26,7 @@ export type Suggestion = {
   status: SuggestionStatus;
 };
 
-const ENTERED_BY = "⭐ Stern";
+const ENTERED_BY = "⭐ Stern"; // = STERN_ENTERED_BY in tournamentHook.ts (zählt nicht als Turnier-Aktivität)
 
 type RoundRaw = {
   id: string;

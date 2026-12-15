@@ -447,4 +447,4 @@ async function handlePost(req: Request) {
 }
 
 // ⭐ Danach Stern-Ranglisten des Turniers abgleichen (ohne verknüpfte Stern-Flipper passiert nichts)
-export const POST = withSternSync(handlePost);
+export const POST = withSternSync(handlePost, { activity: false });

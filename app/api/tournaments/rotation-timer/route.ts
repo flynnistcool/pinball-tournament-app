@@ -1,3 +1,4 @@
+import { withSternSync } from "@/lib/stern/tournamentHook";
 // ⏱️ Round the Pinball: Timer-Stand speichern (Admin-iPad → TV zeigt "Timer läuft").
 // POST { code, state: "running" | "paused" | "prestart" | "off", remainingMs?, durationSec? }
 // remainingMs = Restzeit des Timers (running/paused) bzw. bis zum Start (prestart)
@@ -12,7 +13,7 @@ export const revalidate = 0;
 
 const NO_STORE = { "Cache-Control": "no-store" } as const;
 
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
   const code = String(body.code ?? "").trim().toUpperCase();
   if (!code) return NextResponse.json({ ok: false, error: "Code fehlt" }, { status: 400, headers: NO_STORE });
@@ -50,3 +51,6 @@ export async function POST(req: Request) {
   await syncRepairsWithTimer(sb, code, state, value?.endAt ?? null, now);
   return NextResponse.json({ ok: true, timer: value }, { headers: NO_STORE });
 }
+
+// ⭐ Timer starten/pausieren = Aktivität: dieses Turnier wird das Stern-Turnier (Stern-Pause endet)
+export const POST = withSternSync(handlePost);
