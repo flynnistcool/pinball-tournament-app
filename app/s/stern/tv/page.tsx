@@ -8,47 +8,48 @@ import { useMemo } from "react";
 import { TvStage, useTvData, num, ago, chunk, type Slide } from "@/components/stern/tv/TvStage";
 import type { SternTvData, TvMachine } from "@/lib/stern/tv";
 
-const SLIDE_MS = 12 * 1000;
+const SLIDE_MS = 15 * 1000; // 4 Flipper je Ansicht → etwas länger
 
 function MachineCard({ m }: { m: TvMachine }) {
   const from = m.look?.gradientStart || "#334155";
   const to = m.look?.gradientStop || "#0f172a";
   return (
-    <div className="flex h-full flex-col overflow-hidden rounded-[36px] bg-slate-900/80 ring-1 ring-white/10">
-      <div className="flex h-44 items-center justify-center px-10" style={{ background: `linear-gradient(120deg, ${from}, ${to})` }}>
+    <div className="flex h-full min-h-0 overflow-hidden rounded-[32px] bg-slate-900/80 ring-1 ring-white/10">
+      {/* links: Logo in den Spielfarben */}
+      <div className="flex w-[300px] shrink-0 flex-col items-center justify-center gap-4 px-6" style={{ background: `linear-gradient(160deg, ${from}, ${to})` }}>
         {m.look?.wideLogo ? (
-          <img src={m.look.wideLogo} alt={m.title} className="max-h-32 max-w-[90%] object-contain drop-shadow-[0_4px_12px_rgba(0,0,0,.5)]" />
+          <img src={m.look.wideLogo} alt={m.title} className="max-h-40 max-w-full object-contain drop-shadow-[0_4px_12px_rgba(0,0,0,.5)]" />
         ) : (
-          <span className="text-6xl font-black drop-shadow">{m.title}</span>
+          <span className="text-center text-4xl font-black drop-shadow">{m.title}</span>
         )}
+        <span className="flex items-center gap-2 rounded-full bg-black/35 px-3 py-1 text-xl text-white/85">
+          <span className={"h-3 w-3 rounded-full " + (m.online ? "bg-emerald-400" : "bg-slate-400")} />
+          {ago(m.lastPlayed)}
+        </span>
       </div>
-      <div className="flex flex-1 flex-col justify-center gap-3 px-10 py-6">
+      {/* rechts: Grand Champion + Plätze 1–4 */}
+      <div className="flex min-w-0 flex-1 flex-col justify-center gap-1 px-6 py-4">
         {m.scores.length ? (
           m.scores.map((s, i) =>
             i === 0 ? (
-              <div key={i} className="rounded-2xl bg-amber-400/15 px-6 py-4 ring-2 ring-amber-400/60">
-                <div className="text-3xl font-bold text-amber-300">👑 {s.label}</div>
-                <div className="flex items-baseline gap-5">
-                  <span className="min-w-0 flex-1 truncate text-6xl font-black">{s.name}</span>
-                  <span className="text-6xl font-bold tabular-nums text-amber-200">{num(s.score)}</span>
+              <div key={i} className="mb-1 rounded-2xl bg-amber-400/15 px-5 py-2 ring-2 ring-amber-400/60">
+                <div className="text-2xl font-bold text-amber-300">👑 {s.label}</div>
+                <div className="flex items-baseline gap-4">
+                  <span className="min-w-0 flex-1 truncate text-5xl font-black">{s.name}</span>
+                  <span className="text-5xl font-bold tabular-nums text-amber-200">{num(s.score)}</span>
                 </div>
               </div>
             ) : (
-              <div key={i} className="flex items-baseline gap-5 px-6 py-2">
-                <span className="w-16 shrink-0 text-4xl font-bold text-slate-500">{s.label}</span>
-                <span className="min-w-0 flex-1 truncate text-5xl font-black">{s.name}</span>
-                <span className="text-5xl font-bold tabular-nums text-slate-200">{num(s.score)}</span>
+              <div key={i} className="flex items-baseline gap-4 px-5 py-0.5">
+                <span className="w-12 shrink-0 text-3xl font-bold text-slate-500">{s.label}</span>
+                <span className="min-w-0 flex-1 truncate text-4xl font-bold">{s.name}</span>
+                <span className="text-4xl font-semibold tabular-nums text-slate-200">{num(s.score)}</span>
               </div>
             )
           )
         ) : (
           <div className="text-center text-3xl text-slate-500">Keine Highscores</div>
         )}
-      </div>
-      <div className="flex items-center gap-3 px-10 pb-5 text-2xl text-slate-500">
-        <span className={"h-4 w-4 rounded-full " + (m.online ? "bg-emerald-400" : "bg-slate-600")} />
-        {m.online ? "online" : "offline"}
-        <span className="ml-auto">zuletzt gespielt {ago(m.lastPlayed)}</span>
       </div>
     </div>
   );
@@ -61,12 +62,12 @@ export default function SternTvPage() {
     if (!data) return [];
     const out: Slide[] = [];
     const machines = data.machines.filter((m) => m.scores.length);
-    chunk(machines, 2).forEach((pair, i) =>
+    chunk(machines, 4).forEach((pair, i) =>
       out.push({
         key: `hs-${i}`,
         title: "Highscores",
         render: () => (
-          <div className="grid h-full grid-cols-2 gap-10">
+          <div className="grid h-full grid-cols-2 grid-rows-2 gap-8">
             {pair.map((m) => (
               <MachineCard key={m.title} m={m} />
             ))}
