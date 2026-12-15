@@ -18,7 +18,13 @@ export function useStageScale(): number {
     const fit = () => setS(Math.min(window.innerWidth / W, window.innerHeight / H));
     fit();
     window.addEventListener("resize", fit);
-    return () => window.removeEventListener("resize", fit);
+    window.visualViewport?.addEventListener("resize", fit);
+    const id = setInterval(fit, 2000); // falls sich die Größe ohne Ereignis ändert
+    return () => {
+      window.removeEventListener("resize", fit);
+      window.visualViewport?.removeEventListener("resize", fit);
+      clearInterval(id);
+    };
   }, []);
   return s;
 }

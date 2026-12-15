@@ -2,7 +2,7 @@
 /* eslint-disable @next/next/no-img-element -- Logos/Abzeichen kommen von Stern (fremde Adressen) */
 
 // 📺 /s/stern/statistik – deine Stern-Statistik für den Fernseher im Flipperraum (ohne Login):
-// Profil + Abzeichen, Bestwerte je Spiel, Erfolge je Spiel, seltenste/neueste Erfolge und nächste Ziele.
+// Profil (XP, Erfolge, Serien) + Abzeichen, Bestwerte je Spiel, Erfolge je Spiel, seltenste/neueste Erfolge und nächste Ziele.
 // Daten: /api/public/stern-tv/stats (nur aus der DB, nur Anzeige-Felder).
 
 import { useMemo } from "react";
@@ -34,11 +34,9 @@ function ProfileSlide({ d }: { d: SternTvStats }) {
         {d.user?.initials ? <div className="text-4xl font-bold tracking-[.3em] text-amber-300">{d.user.initials}</div> : null}
       </div>
       <div className="flex min-w-0 flex-1 flex-col gap-8">
-        <div className="grid grid-cols-3 gap-6">
+        <div className="grid grid-cols-2 gap-6">
           <Stat label="XP" value={num(p?.xp)} />
           <Stat label="Erfolge" value={num(p?.achievements)} />
-          <Stat label="Spiele" value={num(p?.gamesPlayed)} />
-          <Stat label="Spieltage" value={num(p?.daysPlayed)} />
           <Stat label="Tage am Stück" value={num(p?.dayStreak)} sub={p?.bestDayStreak ? `Rekord ${num(p.bestDayStreak)}` : undefined} />
           <Stat label="Wochen am Stück" value={num(p?.weekStreak)} />
         </div>
