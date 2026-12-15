@@ -11510,8 +11510,6 @@ if (joined)
     <div className="grid gap-4 grid-cols-1">
       {/* 🧮 Elo-Rechner: versteckter Knopf rechts unten (nur Admin, ab Tablet-Breite) */}
       {isAdmin ? <EloCalculator /> : null}
-      {/* ⭐ Stern-Leiste: nur bei Turnieren mit Stern-Flippern (components/stern/SternTournamentBar.tsx) */}
-      {isAdmin ? <SternTournamentBar code={joined.code} /> : null}
       {/* 🔸 Dein Header oben rechts (wie in AdminHome) */}
       <div className="flex items-center justify-end gap-2">
         {/* 📟 Notschalter ganz links: alle LED-Displays zurück auf Allzeit-Highscore */}
@@ -16764,6 +16762,9 @@ const tasksById = useMemo(() => {
           </button>
         ))}
       </div>
+
+      {/* ⭐ Stern an/aus, Stand, Pause fortsetzen – nur bei Turnieren mit Stern-Flippern (components/stern/SternTournamentBar.tsx) */}
+      {isAdmin && !isFinished && data?.tournament?.code ? <SternTournamentBar code={String(data.tournament.code)} /> : null}
     </div>
 
     <div className="ml-auto flex flex-col items-end gap-1">

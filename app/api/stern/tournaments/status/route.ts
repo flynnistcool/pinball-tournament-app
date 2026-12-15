@@ -11,7 +11,8 @@ export async function GET(req: Request) {
   if (!code) return NextResponse.json({ ok: false, error: "code fehlt" }, { status: 400 });
   try {
     return NextResponse.json({ ok: true, status: await tournamentSternStatus(code) });
-  } catch {
+  } catch (err) {
+    console.warn("[stern] Status für Stern-Leiste fehlgeschlagen:", err instanceof Error ? err.message : err);
     return NextResponse.json({ ok: true, status: null }); // Stern ist Zusatz (z. B. SQL fehlt) → Leiste ausblenden
   }
 }

@@ -134,6 +134,14 @@ async function computeSegments(tournamentId: string, sternMachineIds: Set<string
 // ---------- Stern: anlegen / löschen ----------
 
 async function createSternBoard(name: string, machines: BoardMachine[]): Promise<{ suite: string; start: Date; end: Date }> {
+  try {
+    return await createSternBoardRaw(name, machines);
+  } catch (err) {
+    throw new Error(`Stern-Liste anlegen fehlgeschlagen: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+async function createSternBoardRaw(name: string, machines: BoardMachine[]): Promise<{ suite: string; start: Date; end: Date }> {
   const linked = machines.filter((m) => m.stern_machine_id && m.title_code);
   if (!linked.length) throw new Error("Keiner der Turnier-Flipper ist mit Stern verknüpft (⭐ Stern → 🔗 Verknüpfen)");
   const loc = await homeLocation(linked[0].stern_machine_id!);
@@ -162,12 +170,16 @@ async function createSternBoard(name: string, machines: BoardMachine[]): Promise
   return { suite, start, end };
 }
 
-async function deleteSternBoard(suite: string): Promise<void> {
+/** Stern-Liste löschen. Klappt das nicht, läuft sie bei Stern einfach bis zu ihrem Ende (max. 48 h) aus –
+ *  darum nie abbrechen, nur melden. */
+async function deleteSternBoard(suite: string): Promise<boolean> {
   try {
     await sternDelete(`${STERN_API}/v1/portal/home-leaderboard/${encodeURIComponent(suite)}/`);
+    return true;
   } catch (err) {
-    if (err instanceof SternError && err.status === 404) return; // schon weg
-    throw err;
+    if (err instanceof SternError && err.status === 404) return true; // schon weg
+    console.warn(`[stern] Löschen der Stern-Liste ${suite} fehlgeschlagen:`, err instanceof Error ? err.message : err);
+    return false;
   }
 }
 
