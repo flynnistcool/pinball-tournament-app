@@ -53,7 +53,7 @@ export type BoardRow = {
   created_at: string;
 };
 type HomeLocation = { id: string; name: string };
-type TournamentInfo = { id: string; name: string; status: string; location_id: string | null };
+type TournamentInfo = { id: string; code: string; name: string; status: string; location_id: string | null };
 
 // ---------- Hilfen ----------
 
@@ -69,7 +69,7 @@ async function homeLocation(anyMachineId: number): Promise<HomeLocation> {
 }
 
 async function tournamentInfo(tournamentId: string): Promise<TournamentInfo> {
-  const t = await supabaseAdmin().from("tournaments").select("id, name, status, location_id").eq("id", tournamentId).maybeSingle();
+  const t = await supabaseAdmin().from("tournaments").select("id, code, name, status, location_id").eq("id", tournamentId).maybeSingle();
   check(t.error);
   if (!t.data) throw new Error("Turnier nicht gefunden");
   return t.data as TournamentInfo;
@@ -244,6 +244,13 @@ export async function markActivity(tournamentId: string): Promise<string[]> {
 
 // ---------- Abgleich ----------
 
+/** Name der Liste bei Stern: Turnier-Code zuerst (eindeutig – Namen wiederholen sich oft), z. B. „ECSGLQ · MF · Liste 1“ */
+function boardName(t: TournamentInfo, segment: number): string {
+  const tail = ` · Liste ${segment}`;
+  const head = `${String(t.code || "").toUpperCase()} · ${String(t.name || "Turnier").trim()}`;
+  return head.slice(0, 50 - tail.length) + tail;
+}
+
 export type SyncResult = { changed: string[] };
 const inFlight = new Map<string, Promise<SyncResult>>();
 
@@ -300,7 +307,7 @@ async function doSync(tournamentId: string): Promise<SyncResult> {
       carry = ((fresh.data as { scores: BoardTitleScores[] } | null)?.scores || carry) as BoardTitleScores[];
       await deleteSternBoard(current.suite_id);
     }
-    const again = await createSternBoard(current.name, machines);
+    const again = await createSternBoard(boardName(t, active), machines);
     await writeState(CARRY_KEY(current.id), carry);
     check(
       (
@@ -308,6 +315,7 @@ async function doSync(tournamentId: string): Promise<SyncResult> {
           .from("stern_tournament_boards")
           .update({
             suite_id: again.suite,
+            name: boardName(t, active),
             start_at: again.start.toISOString(),
             end_at: again.end.toISOString(),
             machines,
@@ -330,7 +338,7 @@ async function doSync(tournamentId: string): Promise<SyncResult> {
   }
   const seg = segments[active - 1];
   const nums = seg.rounds.map((r) => r.number);
-  const name = `${String(t.name || "Turnier").trim().slice(0, 34)} · Liste ${active}`;
+  const name = boardName(t, active);
   const created = await createSternBoard(name, machines);
   const ins = await sb.from("stern_tournament_boards").insert({
     tournament_id: tournamentId,
