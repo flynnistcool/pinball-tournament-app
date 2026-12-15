@@ -9427,8 +9427,8 @@ disabled={
                                           📷 OCR
                                         </label>
 
-                                        {/* ⭐ sofort bei Stern nachsehen (nur solange eine Stern-Liste läuft) */}
-                                        {!locked ? <SternCheckButton code={code} /> : null}
+                                        {/* ⭐ sofort bei Stern nachsehen (nur solange eine Stern-Liste läuft und das Match noch nicht fertig ist) */}
+                                        {!locked && !allPlacedCard ? <SternCheckButton code={code} /> : null}
                                       </div>
                                     ) : null}
                                     {/*
