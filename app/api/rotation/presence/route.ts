@@ -10,6 +10,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { fetchAllIn } from "@/lib/supabaseChunks";
 import { rotationBlocksFrom, rotationLevelState, rotationOpenBlock, rotationSlotIndex, type TurnPlayer } from "@/lib/rotationTurn";
+import { loadStage, refreshStage } from "@/lib/finalStageServer";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -122,7 +123,11 @@ export async function GET(req: Request) {
   const { data: pl } = await supabaseAdmin().from("players").select("id").eq("tournament_id", r.t.id);
   const withRows = new Set(r.mps.map((x) => String(x.player_id)));
   const missing = ((pl ?? []) as { id: string }[]).map((p) => String(p.id)).filter((id) => !withRows.has(id));
-  return NextResponse.json({ ok: true, away: awayPlayers(r.blockIds, r.blockMps), played, missing });
+  // ⏸️ läuft ein Finale: inaktive Spieler gelten als pausiert (Knopf zeigt dann „▶️ weiter“)
+  const away = new Set(awayPlayers(r.blockIds, r.blockMps));
+  const stage = await loadStage(supabaseAdmin(), r.t.id).catch(() => null);
+  if (stage && stage.stage.status !== "finished") for (const id of stage.paused) away.add(id);
+  return NextResponse.json({ ok: true, away: Array.from(away), played, missing });
 }
 
 export async function POST(req: Request) {
@@ -135,6 +140,15 @@ export async function POST(req: Request) {
   const r = await loadRotation(sb, code);
   if ("error" in r) return NextResponse.json({ ok: false, error: r.error }, { status: r.status });
   if (r.t.status === "finished") return NextResponse.json({ ok: false, error: "Turnier ist beendet" }, { status: 400 });
+
+  // ⏸️ Finale läuft → Pausieren = Spieler inaktiv (Finale gibt seine Matches kampflos ab), ▶️ weiter = wieder aktiv
+  const stage = await loadStage(sb, r.t.id).catch(() => null);
+  if (stage && stage.stage.status !== "finished") {
+    const { error } = await sb.from("players").update({ active: present }).eq("id", playerId);
+    if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
+    await refreshStage(sb, r.t.id).catch(() => null);
+    return NextResponse.json({ ok: true, finale: true, marked: 0, reopened: 0, missed: 0 });
+  }
 
   const mine = r.mps.filter((x) => String(x.player_id) === playerId);
   if (!mine.length) return NextResponse.json({ ok: false, error: "Spieler hat keine Flipper-Runden (erst Runden erzeugen)" }, { status: 400 });

@@ -81,6 +81,11 @@ export async function POST(req: Request) {
   if (tErr) return fail(tErr.message, 500);
   if (!t) return fail("Turnier nicht gefunden", 404);
   if (String(t.status ?? "") === "finished") return fail("Das Turnier ist beendet – Eintragen nicht mehr möglich", 403);
+  // 🔒 Finale läuft → Vorrunde gesperrt (Nutzer 2026-12-15); fehlt die Finale-Tabelle, einfach weiter
+  {
+    const { data: fs, error: fsErr } = await sb.from("final_stages").select("id").eq("tournament_id", t.id).limit(1);
+    if (!fsErr && (fs ?? []).length) return fail("Das Finale läuft – die Vorrunde kann nicht mehr geändert werden", 409);
+  }
 
   const mode = entryMode(t.format);
   if (mode === "none") return fail("In diesem Modus geht das Eintragen per Handy (noch) nicht", 403);

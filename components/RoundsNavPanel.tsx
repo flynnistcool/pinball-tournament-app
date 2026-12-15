@@ -4,6 +4,9 @@
 // alle Runden des Turniers mit ihren Flippern. Antippen springt sofort zur Runde (klappt sie auf),
 // Antippen eines Flippers springt direkt zu diesem Match.
 // Die Runden-Liste (RoundMatchesCard in app/t/page.tsx) hört auf das Ereignis "pb:openRound".
+// Neue Runde (und beim Öffnen) → Fenster scrollt nach unten, damit die neueste Runde sichtbar ist.
+
+import { useEffect, useRef } from "react";
 
 export type OpenRoundDetail = { roundId: string; matchId?: string | null };
 export const OPEN_ROUND_EVENT = "pb:openRound";
@@ -49,6 +52,12 @@ export default function RoundsNavPanel({
     else matchesByRound.set(k, [m]);
   }
   const list = rounds.slice().sort((a, b) => (a.number ?? 0) - (b.number ?? 0));
+  const lastId = list.length ? String(list[list.length - 1].id) : "";
+  const lastRef = useRef<HTMLDivElement | null>(null);
+  // neueste Runde ins Bild holen (nur das Fenster scrollt, "nearest" lässt die Seite in Ruhe)
+  useEffect(() => {
+    if (lastId) lastRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [lastId]);
   if (!list.length) return <div className="px-1 py-2 text-sm text-neutral-500">Noch keine Runden.</div>;
 
   return (
@@ -61,6 +70,7 @@ export default function RoundsNavPanel({
           // eine Zeile: Flipper zuerst, dahinter (dezent) die Runde + Stand – Antippen der Zeile springt zur Runde
           <div
             key={r.id}
+            ref={String(r.id) === lastId ? lastRef : undefined}
             role="button"
             tabIndex={0}
             onClick={() => requestOpenRound({ roundId: String(r.id) })}
