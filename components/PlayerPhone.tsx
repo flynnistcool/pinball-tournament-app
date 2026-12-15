@@ -9,6 +9,8 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ScoreInput from "@/components/ScoreInput";
+import { scoreCheckLine, scoreCheckQuestion } from "@/lib/scoreCheck"; // 🔢 Tippfehler-Prüfung
+import { useTypicalScores } from "@/components/useTypicalScores";
 import PhoneOcrButton from "@/components/PhoneOcrButton"; // 📷 Score per Foto
 import ScorePhotosDialog from "@/components/ScorePhotosDialog"; // 🖼️ eigene Score-Fotos
 import PhoneRotationTimer from "@/components/PhoneRotationTimer"; // ⏱️ Timer am Handy
@@ -709,6 +711,8 @@ function EntryCard({
 }) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const seenRef = useRef<Record<string, Seen>>({});
+  // 🔢 Tippfehler-Prüfung: üblicher Score je Flipper (einmal je Turnier geladen)
+  const typicalScores = useTypicalScores(code);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ kind: "ok" | "warn" | "err"; text: string } | null>(null);
   const [conflicts, setConflicts] = useState<Conflict[] | null>(null);
@@ -855,6 +859,16 @@ function EntryCard({
     });
     const expected: Record<string, Seen> = {};
     for (const e of entries) expected[e.player_id] = seenRef.current[e.player_id] ?? savedOf(e.player_id);
+
+    // 🔢 Tippfehler-Prüfung – nur für Felder, die vorher LEER waren und jetzt eingetippt wurden
+    if (!force) {
+      const mid = info.machine?.id ? String(info.machine.id) : "";
+      const lines = entries
+        .filter((e) => e.score != null && e.score > 0 && savedOf(e.player_id).score == null)
+        .map((e) => scoreCheckLine(nameOf(data, e.player_id), Number(e.score), typicalScores[mid], info.machine?.name ?? null))
+        .filter((x): x is string => !!x);
+      if (lines.length && !window.confirm(scoreCheckQuestion(lines))) return;
+    }
 
     setSaving(true);
     setMsg(null);

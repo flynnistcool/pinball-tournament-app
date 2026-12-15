@@ -1,8 +1,10 @@
 "use client";
 // 🏆 Super-Finale starten: Finalisten-Vorschau, Gleichstand-Auswahl (Stechen) und Race to 4 / 5
 // Ruft /api/finals/start erst mit preview, dann zum Starten. onStarted bekommt die Server-Antwort.
+// 🔄 Mit onStageStarted gibt es oben die Wahl „👑 Super-Finale | 🔄 Jeder gegen jeden | ⚔️ K.-o.“ (FinalStageStartPanel).
 
 import { useEffect, useState } from "react";
+import FinalStageStartPanel from "@/components/FinalStageStartPanel";
 
 type Finalist = { player_id: string; name: string; seed: number; start_points: number; points: number; wins: number };
 type Tie = { slots: number; candidates: { id: string; name: string }[] };
@@ -20,11 +22,18 @@ export default function FinalStartDialog({
   code,
   onClose,
   onStarted,
+  onStageStarted,
 }: {
   code: string;
   onClose: () => void;
   onStarted: (j: FinalStartResult) => void | Promise<void>;
+  /** gesetzt → Auswahl „Jeder gegen jeden“ anbieten */
+  onStageStarted?: (j: { notes?: string[] }) => void | Promise<void>;
 }) {
+  const [kind, setKind] = useState<"race" | "round_robin" | "knockout">("race");
+  // 👑 Super-Finale: nur Top 4 (bisheriges Super-Finale) oder 4er-Blöcke (neu, alle spielen)
+  const [raceSplit, setRaceSplit] = useState<"top4" | "blocks4">("top4");
+  const oldRace = kind === "race" && (!onStageStarted || raceSplit === "top4");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
@@ -89,13 +98,93 @@ export default function FinalStartDialog({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={busy ? undefined : onClose}>
-      <div className="w-full max-w-md space-y-4 rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
-        <div className="text-lg font-black">🏆 Super-Finale starten</div>
+      <div className="max-h-[92vh] w-full max-w-md space-y-4 overflow-y-auto rounded-2xl bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <div className="text-lg font-black">🏆 {onStageStarted ? "Finale starten" : "Super-Finale starten"}</div>
 
-        {err ? <div className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{err}</div> : null}
-        {!preview && !err ? <div className="text-sm text-neutral-500">Finalisten werden ermittelt …</div> : null}
+        {onStageStarted ? (
+          <div>
+            <div className="mb-1 text-sm font-semibold text-neutral-700">Wie wird gespielt?</div>
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => setKind("race")}
+                className={
+                  "rounded-xl border px-2 py-2 text-left " +
+                  (kind === "race" ? "border-amber-600 bg-amber-50 ring-1 ring-amber-600" : "bg-white")
+                }
+              >
+                <div className="text-sm font-bold">👑 Super-Finale</div>
+                <div className="text-[11px] leading-tight text-neutral-500">Top 4 an einem Flipper, Startbonus, Race to 4/5</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setKind("round_robin")}
+                className={
+                  "rounded-xl border px-2 py-2 text-left " +
+                  (kind === "round_robin" ? "border-sky-600 bg-sky-50 ring-1 ring-sky-600" : "bg-white")
+                }
+              >
+                <div className="text-sm font-bold">🔄 Jeder gegen jeden</div>
+                <div className="text-[11px] leading-tight text-neutral-500">1 gegen 1 in Feldern, kaum Wartezeit</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setKind("knockout")}
+                className={
+                  "rounded-xl border px-2 py-2 text-left " +
+                  (kind === "knockout" ? "border-rose-600 bg-rose-50 ring-1 ring-rose-600" : "bg-white")
+                }
+              >
+                <div className="text-sm font-bold">⚔️ K.-o.</div>
+                <div className="text-[11px] leading-tight text-neutral-500">1 gegen 1 im Turnierbaum, Best of 3/5/7</div>
+              </button>
+            </div>
+          </div>
+        ) : null}
 
-        {preview ? (
+        {onStageStarted && kind === "race" ? (
+          <div>
+            <div className="mb-1 text-sm font-semibold text-neutral-700">Wer spielt?</div>
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  ["top4", "Nur die Besten", "Top 4 – wie bisher"],
+                  ["blocks4", "4er-Blöcke", "A 1–4, B 5–8 … – alle spielen"],
+                ] as const
+              ).map(([id, label, hint]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setRaceSplit(id)}
+                  className={
+                    "rounded-xl border px-2 py-2 text-left " +
+                    (raceSplit === id ? "border-amber-600 bg-amber-50 ring-1 ring-amber-600" : "bg-white")
+                  }
+                >
+                  <div className="text-sm font-bold">{label}</div>
+                  <div className="text-[11px] leading-tight text-neutral-500">{hint}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {onStageStarted && kind === "round_robin" ? (
+          <FinalStageStartPanel code={code} onStarted={onStageStarted} />
+        ) : null}
+
+        {onStageStarted && kind === "knockout" ? (
+          <FinalStageStartPanel code={code} kind="knockout" onStarted={onStageStarted} />
+        ) : null}
+
+        {onStageStarted && kind === "race" && raceSplit === "blocks4" ? (
+          <FinalStageStartPanel code={code} kind="race" onStarted={onStageStarted} />
+        ) : null}
+
+        {oldRace && err ? <div className="rounded-xl bg-red-50 p-3 text-sm text-red-700">{err}</div> : null}
+        {oldRace && !preview && !err ? <div className="text-sm text-neutral-500">Finalisten werden ermittelt …</div> : null}
+
+        {oldRace && preview ? (
           <>
             <div>
               <div className="mb-1 text-sm font-semibold text-neutral-700">Finalisten (Startpunkte)</div>

@@ -140,6 +140,8 @@ import { chanceTone } from "@/components/ChanceChip";
 import { roleOfUser } from "@/lib/authRoles";
 import RotationTimerOverlay from "@/components/RotationTimerOverlay";
 import ScoreInput from "@/components/ScoreInput";
+import { scoreCheckLine, scoreCheckQuestion } from "@/lib/scoreCheck"; // 🔢 Tippfehler-Prüfung
+import { useTypicalScores } from "@/components/useTypicalScores"; // 🔢 üblicher Score je Flipper
 import { computeProvisionalRotationPoints, SUPER_FINAL_TP_BONUS } from "@/lib/points";
 import { rankChanges } from "@/lib/rankChange";
 import RankChangeBadge from "@/components/RankChangeBadge";
@@ -191,6 +193,9 @@ import { findOpenMatches } from "@/lib/openMatches";
 import { FormDots, usePlayerForms } from "@/components/PlayerFormDots";
 import SuperFinalRace from "@/components/SuperFinalRace";
 import FinalStartDialog, { type FinalStartResult } from "@/components/FinalStartDialog";
+import FinalStageCard from "@/components/FinalStageCard";
+import FinalLeaderboard from "@/components/FinalLeaderboard"; // 🏆 Leaderboard Finale
+import TypicalScoresButton from "@/components/TypicalScoresButton"; // 🔢 Fenster Tippfehler-Prüfung
 
 
 function getExpectedPlayersForEliminationRound__DEPRECATED__nested(
@@ -1041,7 +1046,7 @@ function PlayersList({
     const msg = present
       ? `${played ? "▶️" : "✅"} ${name} ${played ? "spielt weiter" : "ist da"}?\n\nEr spielt ab dem aktuellen Durchgang mit. Verpasste Flipper bleiben "nicht angetreten" (im Turnier verloren, ohne Elo/Statistik).`
       : played
-      ? `⏸️ ${name} pausieren?\n\nSeine noch offenen Flipper werden "nicht angetreten" – niemand wartet auf ihn (im Turnier verloren, ohne Elo/Statistik). Ist er zurück, auf "▶️ weiter" tippen.`
+      ? `⏸️ ${name} pausieren?\n\nSeine noch offenen Flipper werden "nicht angetreten" – niemand wartet auf ihn (im Turnier verloren, ohne Elo/Statistik). Im Finale geht sein Match kampflos an den Gegner. Ist er zurück, auf "▶️ weiter" tippen.`
       : `🕐 ${name} kommt später?\n\nSeine noch offenen Flipper werden "nicht angetreten" – niemand wartet auf ihn. Kommt er, auf "✅ ist da" tippen.`;
     if (!window.confirm(msg)) return;
     setPresenceBusy(playerId);
@@ -1057,6 +1062,7 @@ function PlayersList({
         setAwayIds((prev) => (present ? prev.filter((x) => x !== playerId) : Array.from(new Set([...prev, playerId]))));
         if (present && j.missed) window.alert(`✅ ${name} spielt ab jetzt mit. ${j.missed} Flipper zählen als "nicht angetreten".`);
         onReload?.();
+        window.dispatchEvent(new Event("pb:finalStageReload")); // ⏸️ Finale: pausiert/weiter
       }
     } finally {
       setPresenceBusy(null);
@@ -5320,6 +5326,7 @@ function MiniLeaderboard({
   };
 
   return (
+    <>
     <Card>
       {/* Kompaktere Ränder als CardHeader/CardBody, damit Namen mehr Platz haben */}
       <div className="px-2.5 pt-4 pb-2.5 border-b">
@@ -5531,6 +5538,9 @@ function MiniLeaderboard({
         ) : null}
       </div>
     </Card>
+    {/* 🏆 Leaderboard Finale (nur wenn ein neues Finale läuft/lief) – Nicht-Finalisten in Live-Reihenfolge */}
+    <FinalLeaderboard code={code} restRows={rows.filter((r: any) => !r?.isPlaceholder)} />
+    </>
   );
 }
 
@@ -7214,7 +7224,8 @@ function RoundMatchesCard({
   playersById,
   tasksById,      // ✅ HINZUFÜGEN
   onSaved,
-  locked,
+  locked: lockedRaw,
+  finaleLock,
   tournament,
   playersCount,
 }: {
@@ -7227,10 +7238,15 @@ function RoundMatchesCard({
   tasksById: Record<string, any>;   // ✅ HINZUFÜGEN
   onSaved: () => void;
   locked: boolean;
+  /** 🔒 Finale läuft → Vorrunde (Scores, Plätze, Flipper) nicht mehr änderbar */
+  finaleLock?: boolean;
   tournament?: any;
   playersCount?: number | null;
 }) {
+  const locked = lockedRaw || !!finaleLock;
   const [openRoundId, setOpenRoundId] = useState<string | null>(null);
+  // 🔢 Tippfehler-Prüfung: üblicher Score je Flipper (einmal je Turnier geladen)
+  const typicalScores = useTypicalScores(code);
   const advFight = useAdvFight(); // ⏱️ Abenteuer: Time-Attack-Limit je Match
   // 📈 aufgeklappter Spieler-Verlauf im Match (Schlüssel matchId|playerId)
   const [mhOpen, setMhOpen] = useState<Record<string, boolean>>({});
@@ -8832,7 +8848,7 @@ return (
             : isRotationFormat
             ? "Rotation: alle Maschinen-Runden sind automatisch offen"
             : "Zum Öffnen auf eine Runde klicken"}
-          {locked ? " • Turnier beendet (read-only)" : ""}
+          {lockedRaw ? " • Turnier beendet (read-only)" : finaleLock ? " • 🔒 Finale läuft – Vorrunde gesperrt" : ""}
         </div>
       </div>
     </CardHeader>
@@ -10719,7 +10735,7 @@ return (
         const key = k(mp.match_id, mp.player_id);
         setScoreOverride((prev) => ({ ...prev, [key]: cleaned }));
       }}
-      onBlur={async () => {
+      onBlur={async (ev) => {
 
         try {
           elimUnlockSpeechOnce();
@@ -10744,6 +10760,23 @@ return (
         if (!Number.isFinite(n) || n < 0) {
           alert("Ungültige Punkte");
           return;
+        }
+
+        // 🔢 Tippfehler-Prüfung – nur wenn das Feld vorher LEER war und jetzt etwas eingetippt wurde
+        if (mp.score == null && scoreOverride[key] != null) {
+          const mid = m?.machine_id ? String(m.machine_id) : "";
+          const line = scoreCheckLine(
+            playersById?.[String(mp.player_id)]?.name ?? "?",
+            n,
+            typicalScores[mid],
+            machinesInfoById?.[mid]?.name ?? null
+          );
+          if (line && !window.confirm(scoreCheckQuestion([line]))) {
+            // Wert bleibt im Feld stehen (nicht gespeichert) → korrigieren und erneut verlassen
+            const el = (ev as any)?.currentTarget as HTMLInputElement | undefined;
+            window.setTimeout(() => el?.focus(), 0);
+            return;
+          }
         }
 
         await setScore(mp.match_id, mp.player_id, n);
@@ -12722,6 +12755,9 @@ async function setSpeechRoundEnabled(next: boolean) {
     null
   );
   const [finalDialogOpen, setFinalDialogOpen] = useState(false); // 🏆 Fenster "Super-Finale starten"
+  // 🔄 Finale „Jeder gegen jeden“ (components/FinalStageCard): existiert eins? + Neu-Laden nach dem Start
+  const [finalStageExists, setFinalStageExists] = useState(false);
+  const [finalStageReload, setFinalStageReload] = useState(0);
   const [superFinalChampion, setSuperFinalChampion] = useState<string | null>(
     null
   );
@@ -14076,6 +14112,7 @@ async function reloadAll() {
     setBusy(false);
     if (!res.ok) return setNotice(j.error ?? "Fehler");
     await reloadAll();
+    window.dispatchEvent(new Event("pb:finalStageReload")); // ⏸️ Finale: inaktiv = pausiert
   }
 
   async function recalcElo() {
@@ -15677,6 +15714,11 @@ if (rotEndTimeoutRef.current != null) {
   // opts kommt nur vom Rotation-Fenster; beim Klick auf den Knopf ist das erste Argument das Klick-Ereignis
   async function createRound(opts?: any) {
     if (locked) return;
+    // 🏆 neues Finale gestartet → keine weiteren Vorrunden-Runden (erst „Finale abbrechen“)
+    if (finalStageExists) {
+      setNotice("🏆 Das Finale läuft – neue Vorrunden-Runden gehen erst wieder, wenn das Finale abgebrochen wird.");
+      return;
+    }
     if (createRoundLockRef.current) return;
     if (pbArcade) return arcadeNextStage(); // 🕹️
     if (pbAdventure) {
@@ -16515,6 +16557,8 @@ const tasksById = useMemo(() => {
     <div className="min-w-0">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="truncate text-2xl font-semibold leading-tight">{data?.tournament?.name}</h2>
+        {/* 🔢 Übersicht der Tippfehler-Prüfung (üblicher Score + Nachfrage-Grenzen je Flipper) – Fenster */}
+        {isAdmin ? <TypicalScoresButton code={code} /> : null}
         {isFinished && isAdmin ? (
           <button
             type="button"
@@ -16999,7 +17043,7 @@ const tasksById = useMemo(() => {
                   className="w-full md:w-auto px-6 py-3 font-semibold"
                   onClick={createRound}
                   disabled={
-                    busy || hasOpenPositions || locked || superFinalRunning
+                    busy || hasOpenPositions || locked || superFinalRunning || finalStageExists
                   }
                   title={
                     locked
@@ -17128,7 +17172,7 @@ const tasksById = useMemo(() => {
           busy ||
           hasOpenPositions ||
           locked ||
-          superFinalRunning ||
+          superFinalRunning || finalStageExists ||
           hasActiveRound ||
           (isTimeplayFormat && taskDifficulties.length === 0)
         }
@@ -17326,6 +17370,7 @@ const tasksById = useMemo(() => {
       tasksById={tasksById}   // ✅ HINZUFÜGEN
       onSaved={reloadAll}
       locked={locked}
+      finaleLock={finalStageExists}
       tournament={(data as any)?.tournament}
       playersCount={(data as any)?.players?.length ?? null}
     />
@@ -17647,9 +17692,13 @@ const tasksById = useMemo(() => {
             <div>
               <div className="text-sm text-neutral-500">Optional</div>
               <div className="text-lg font-semibold flex items-center gap-2">
-                Super-Finale
+                Finale
                 <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-700">
-                  Race to 4
+                  {finalState?.exists
+                    ? `Super-Finale · Race to ${finalState.target_points ?? 4}`
+                    : finalStageExists
+                    ? "Blöcke / Felder"
+                    : "Super-Finale oder Jeder gegen jeden"}
                 </span>
               </div>
             </div>
@@ -17661,18 +17710,31 @@ const tasksById = useMemo(() => {
               <div className="text-sm text-amber-700 font-medium">
                 Läuft…
               </div>
+            ) : finalStageExists ? (
+              // 🏆 neues Finale: Status + Knöpfe (🎰 Flipper, abbrechen) setzt FinalStageCard hier hinein (Portal)
+              <div id="pb-final-stage-actions" className="flex flex-wrap items-center justify-end gap-2" />
             ) : null}
           </div>
         </CardHeader>
         <CardBody>
           {!finalState || !finalState.exists ? (
             <div className="flex flex-col gap-3">
+              {/* 🔄 Finale „Jeder gegen jeden“ (zeigt nichts, solange keins existiert) */}
+              <FinalStageCard
+                code={code}
+                locked={locked}
+                reloadKey={finalStageReload}
+                onExistsChange={setFinalStageExists}
+              />
+              {!finalStageExists ? (
+              <>
               <p className="text-sm text-neutral-600">
                 Hier kannst du jederzeit ein optionales Super-Finale mit den
                 besten 4 Spielern aus dem aktuellen Leaderboard starten. Seed 1
                 beginnt mit 3 Punkten, Seed 2 mit 2, Seed 3 mit 1, Seed 4 mit 0.
                 Wer zuerst 4 Punkte (bzw. 5 – wählbar beim Start) erreicht, wird{" "}
-                <b>Super Grand Champion</b>.
+                <b>Super Grand Champion</b>. Oder 🔄 <b>Jeder gegen jeden</b>: 1 gegen 1 in Feldern
+                (nur die Besten, 4er-Blöcke oder Feld halbieren) – kaum Wartezeit.
               </p>
               {(data?.players ?? []).some((p: any) => p?.is_bot) ? (
                 <div className="rounded-xl bg-violet-50 px-3 py-2 text-sm text-violet-800">
@@ -17693,11 +17755,22 @@ const tasksById = useMemo(() => {
                 }
                   onClick={startSuperFinal}
                 >
-                  Super-Finale starten
+                  Finale starten
                 </Button>
               </div>
+              </>
+              ) : null}
               {finalDialogOpen ? (
-                <FinalStartDialog code={code} onClose={() => setFinalDialogOpen(false)} onStarted={onSuperFinalStarted} />
+                <FinalStartDialog
+                  code={code}
+                  onClose={() => setFinalDialogOpen(false)}
+                  onStarted={onSuperFinalStarted}
+                  onStageStarted={(j: any) => {
+                    setFinalDialogOpen(false);
+                    setFinalStageReload((x: number) => x + 1);
+                    if (Array.isArray(j?.notes) && j.notes.length) setNotice(`⚖️ ${j.notes.join(" · ")}`);
+                  }}
+                />
               ) : null}
             </div>
           ) : (
@@ -18092,7 +18165,7 @@ const tasksById = useMemo(() => {
         {!pbAdventure ? (
         <Button
           disabled={
-            busy || hasOpenPositions || locked || superFinalRunning || hasActiveRound ||
+            busy || hasOpenPositions || locked || superFinalRunning || finalStageExists || hasActiveRound ||
             (isTimeplayFormat && taskDifficulties.length === 0)
           }
           onClick={createRound}
@@ -18100,6 +18173,8 @@ const tasksById = useMemo(() => {
           title={
             locked
               ? "Turnier ist beendet"
+              : finalStageExists
+              ? "Finale läuft – keine neuen Runden"
               : hasOpenPositions
               ? "Erst alle Platzierungen in der aktuellen Runde eintragen"
               : "Neue Runde erzeugen und Flipper zuweisen"
