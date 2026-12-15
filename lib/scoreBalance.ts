@@ -8,6 +8,8 @@ import { machineKey, personalKey } from "@/lib/recordWatch";
 export type BalanceRow = {
   matchId: string;
   roundNumber: number | null;
+  /** eigener Name statt „Runde n“ (z. B. „Finale“) */
+  roundLabel?: string | null;
   machineName: string;
   icon: string | null;
   score: number;
@@ -38,7 +40,7 @@ type Input = {
   playerId: string;
   players: readonly { id: string; profile_id?: string | null }[];
   machines: readonly { id: string; name: string | null; icon_emoji?: string | null }[];
-  rounds: readonly { id: string; number: number | null }[];
+  rounds: readonly { id: string; number: number | null; label?: string | null }[];
   matches: readonly { id: string; round_id: string; machine_id: string | null }[];
   match_players: readonly { match_id: string; player_id: string; score: number | string | null }[];
   personal: Record<string, number>;
@@ -78,6 +80,7 @@ export function computeScoreBalance(inp: Input): { rows: BalanceRow[]; summary: 
     rows.push({
       matchId: String(mp.match_id),
       roundNumber: roundById.get(String(match.round_id))?.number ?? null,
+      roundLabel: roundById.get(String(match.round_id))?.label ?? null,
       machineName: name,
       icon: machine?.icon_emoji ?? null,
       score,

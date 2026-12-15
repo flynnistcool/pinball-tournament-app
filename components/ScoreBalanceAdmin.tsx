@@ -8,6 +8,8 @@
 import { forwardRef, useEffect, useMemo, useState } from "react";
 import { useBalanceRefs } from "@/components/useBalanceRefs";
 import { computeAllBalances, type BalanceRow, type PlayerBalance } from "@/lib/scoreBalance";
+import { finaleBalanceExtras } from "@/lib/finaleBalance";
+import { useFinalStageData, type FinalStageSignal } from "@/components/useFinalStageData";
 
 const OPEN_KEY = "pb_open_balance";
 const MAX_ROWS = 5;
@@ -19,6 +21,8 @@ type AdminData = {
   rounds?: readonly { id: string; number: number | null }[];
   matches?: readonly { id: string; round_id: string; machine_id: string | null }[];
   match_players?: readonly { match_id: string; player_id: string; score: number | string | null }[];
+  /** 🏆 neues Finale (kommt mit /api/tournaments/load) → Finale-Scores mit in die Bilanz */
+  final_stage?: FinalStageSignal;
 };
 
 export function pctTxt(p: number) {
@@ -51,7 +55,11 @@ export function MatchBlock({ r, scoreLabel = "Heute" }: { r: BalanceRow; scoreLa
         <div className="min-w-0 truncate font-semibold">
           {r.icon ? <span className="mr-1">{r.icon}</span> : null}
           {r.machineName}
-          {r.roundNumber != null ? <span className="ml-1.5 text-xs font-normal text-neutral-400">R{r.roundNumber}</span> : null}
+          {r.roundLabel ? (
+            <span className="ml-1.5 rounded bg-amber-100 px-1 text-[11px] font-semibold text-amber-800">🏆 {r.roundLabel}</span>
+          ) : r.roundNumber != null ? (
+            <span className="ml-1.5 text-xs font-normal text-neutral-400">R{r.roundNumber}</span>
+          ) : null}
         </div>
         <div className="shrink-0 text-xs font-semibold">
           {r.newBest ? (
@@ -160,23 +168,23 @@ const ScoreBalanceAdmin = forwardRef<
     });
 
   const { ref: refs, error } = useBalanceRefs(code, open);
-  const entries = useMemo(
-    () =>
-      open && refs?.enabled && data
-        ? computeAllBalances({
+  // 🏆 Finale-Spiele (Scores) nur laden, solange die Karte offen ist (30 s Takt)
+  const fin = useFinalStageData(code, open ? data?.final_stage ?? null : null, 30_000);
+  const entries = useMemo(() => {
+    if (!open || !refs?.enabled || !data) return [];
+    const extra = finaleBalanceExtras(fin?.stage, data.machines ?? []);
+    return computeAllBalances({
             players: data.players ?? [],
             profiles,
             machines: data.machines ?? [],
-            rounds: data.rounds ?? [],
-            matches: data.matches ?? [],
-            match_players: data.match_players ?? [],
+            rounds: [...(data.rounds ?? []), ...extra.rounds],
+            matches: [...(data.matches ?? []), ...extra.matches],
+            match_players: [...(data.match_players ?? []), ...extra.match_players],
             personal: refs.personal,
             personalAvg: refs.personalAvg,
             personalBest: refs.personalBest, // ⏱️ Bestwert nach Spielzeit (≈ = umgerechnet)
-          })
-        : [],
-    [open, refs, data, profiles]
-  );
+    });
+  }, [open, refs, data, profiles, fin]);
 
   return (
     <div ref={ref} className={embedded ? "" : "mt-6 rounded-2xl border bg-white"}>

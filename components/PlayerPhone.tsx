@@ -64,6 +64,8 @@ import { applyFinalMarkStyle, useFinalMarkStyle } from "@/components/useFinalMar
 import { rankChanges } from "@/lib/rankChange"; // ▲▼ Platz-Änderung
 import RankChangeBadge from "@/components/RankChangeBadge";
 import EloChangePopup from "@/components/EloChangePopup"; // 📈 eigene Elo-Änderung nach Runde / Finale-Spiel
+import PhoneFinale, { PhoneFinaleBoard, PhoneKoTree } from "@/components/PhoneFinale"; // 🏆 neues Finale (nur anzeigen)
+import { useFinalStageData } from "@/components/useFinalStageData";
 import { OddsChip, OddsModeBar, oddsExplain, placeDistText, shownPct, useOddsMode, useTournamentOdds } from "@/components/TournamentOdds"; // 🎯 Chancen
 
 const POLL_MS = 6000;
@@ -165,6 +167,12 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
   });
   // 📡 Ticker über den Server (falls eingeschaltet): auch Handys klopfen an (seltener)
   useFeedSync(code, { rotation: phFormat === "rotation", active: !!data, everyMs: 15_000 });
+  // 🏆 neues Finale: Daten nur, wenn es eins gibt (Signal aus /api/public/tournament)
+  const phFinStage = useFinalStageData(
+    code,
+    (data as { final_stage?: { id: string; kind: string; status: string } | null } | null)?.final_stage,
+    12_000
+  );
 
   // 🕹️ Arcade-Lauf: Leiste + Turm + Overlay (reine Anzeige)
   const phArcade = arcadeViewOf(data as any);
@@ -318,6 +326,9 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
               <RecapLink code={code} className="w-full py-3 text-base" />
             </div>
           </>
+        ) : phFinStage ? (
+          // 🏆 Finale läuft: Vorrunde ist gesperrt → mein Finale-Spiel + was gerade läuft
+          <PhoneFinale data={phFinStage} meId={String(me.playerId)} code={code} token={token} />
         ) : phFormat === "best_score" ? (
           // 🏆 Best-Score: Flipper wählen, anstellen, eigenen Score eintragen
           <BestScorePhone
@@ -340,7 +351,16 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
       ) : tab === "balance" ? (
         <PhoneScoreBalance code={code} data={data} meId={me.playerId} />
       ) : (
-        <InfoTab code={code} data={data} meId={me.playerId} />
+        <>
+          {phFinStage ? <PhoneFinaleBoard data={phFinStage} meId={String(me.playerId)} /> : null}
+          {phFinStage && phFinStage.stage.fields.some((f) => f.ko) ? (
+            <div className="mb-3 rounded-2xl bg-white p-3 shadow-sm">
+              <div className="mb-2 text-sm font-black">🌳 Turnierbaum</div>
+              <PhoneKoTree data={phFinStage} />
+            </div>
+          ) : null}
+          <InfoTab code={code} data={data} meId={me.playerId} />
+        </>
       )}
 
       <div className="mt-6 text-center text-[11px] text-neutral-400">aktualisiert sich automatisch</div>

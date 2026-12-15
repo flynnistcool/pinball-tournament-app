@@ -18,6 +18,8 @@ import FlawlessCelebration from "@/components/FlawlessCelebration";
 import { useFeedSync } from "@/components/useFeedSync";
 import FeedPopups from "@/components/FeedPopups";
 import EloChangePopup from "@/components/EloChangePopup"; // 📈 Elo-Popup nach Runde / Finale-Spiel
+import FinalStageTv, { finalHasLive, finalTableLabel, type FinalTvView } from "@/components/FinalStageTv"; // 🏆 neues Finale
+import { useFinalStageData } from "@/components/useFinalStageData";
 import { RoundPointsBars } from "@/components/charts";
 import { computeFinalRanking } from "@/lib/finals";
 // @ts-ignore -- @types/react-dom ist im Projekt nicht installiert
@@ -88,7 +90,7 @@ type PbLookup = (
 // Modi mit "Runden aus mehreren Matches" -> Match-Ansicht (aktuelle Runde + Archiv)
 const MATCH_FORMATS = new Set(["matchplay", "swiss", "round_robin"]);
 // Ansichten (Tabs) mit Auto-Wechsel; Dauer je Ansicht
-type TvTab = "current" | "archive" | "table" | "podium" | "superfinal" | "series" | "race" | "players" | "balance" | "qr";
+type TvTab = "current" | "archive" | "table" | "podium" | "superfinal" | "series" | "race" | "players" | "balance" | "qr" | "finLive" | "finTable" | "finBoard";
 const TAB_DURATION_MS: Record<TvTab, number> = {
   current: 15000, // Aktuelle Runde (laufendes Turnier: ⇄ Verlauf)
   archive: 15000, // Alle Runden
@@ -100,6 +102,9 @@ const TAB_DURATION_MS: Record<TvTab, number> = {
   players: 30000, // 🃏 Spielerkarten (blättert innen alle 10 s)
   balance: 30000, // 📈 Bilanz (nur per Antippen, blättert innen alle 10 s)
   qr: 30000, // 📱 QR-Codes (nur per Antippen, nicht im Auto-Wechsel)
+  finLive: 16000, // 🏆 Finale: laufende Spiele
+  finTable: 18000, // 🏆 Finale: Baum / Tabelle
+  finBoard: 14000, // 🏆 Finale: Gesamtstand
 };
 // Nach Turnierende: Siegerehrung -> Superfinale -> Verlauf, je 10 s
 const FINISHED_TAB_MS = 10000;
@@ -114,7 +119,11 @@ const TAB_LABEL: Record<TvTab, string> = {
   players: "🃏 Spieler",
   balance: "📈 Bilanz",
   qr: "📱 QR-Codes",
+  finLive: "🔴 Finale live",
+  finTable: "🏆 Finale",
+  finBoard: "🏅 Finale-Stand",
 };
+const FIN_VIEW: Partial<Record<TvTab, FinalTvView>> = { finLive: "live", finTable: "table", finBoard: "board" };
 
 const MACHINE_WR_REFRESH_MS = 60000; // Flipper-Winraten (über alle Turniere) nur 1x pro Minute laden
 
@@ -1011,6 +1020,10 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
     };
   }, [data, isMatchFormat, format, machineWr, rivFavTv, code, favRefsTv, favRefsErrTv, tvTodayForm]);
 
+  // ── 🏆 neues Finale (final_stages): Daten nur, wenn es eins gibt ─────────────
+  const finStage = useFinalStageData(code, (data as { final_stage?: { id: string; kind: string; status: string } | null } | null)?.final_stage);
+  const finHasLive = finalHasLive(finStage);
+
   // ── Superfinale (nur wenn wirklich gespielt + abgeschlossen) ────────────────
   const superFinal = useMemo(() => {
     const f = data?.final;
@@ -1191,6 +1204,7 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
     if (isFinished) {
       // Siegerehrung und Superfinale direkt hintereinander, dann Turnierpunkte/Serie, dann Runden/Tabelle
       const t: TvTab[] = ["podium"];
+      if (finStage) t.push("finTable"); // 🏆 neues Finale: Baum / Tabelle
       if (superFinal) t.push("superfinal");
       if (hasSeries) t.push("series");
       t.push(isMatchFormat ? "archive" : "table");
@@ -1199,6 +1213,8 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
       if (hasBalance) t.push("balance"); // 📈 Bilanz (nur per Antippen)
       return t;
     }
+    // 🏆 neues Finale läuft: nur Finale-Ansichten (Vorrunde ist vorbei)
+    if (finStage) return [...(finHasLive ? (["finLive"] as TvTab[]) : []), "finTable", "finBoard"];
     const t: TvTab[] = [isMatchFormat ? "current" : "table"];
     if (isMatchFormat && hasArchive) t.push("archive");
     if (isMatchFormat && hasRace) t.push("race");
@@ -1207,7 +1223,7 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
     if (hasBalance) t.push("balance"); // 📈 Bilanz (nur per Antippen)
     if (hasQr) t.push("qr"); // 📱 QR-Codes (nur per Antippen, nur mit Admin-Anmeldung)
     return t.length > 1 ? t : [];
-  }, [data, isFinished, isMatchFormat, hasArchive, superFinal, hasSeries, hasRace, hasQr, hasBalance]);
+  }, [data, isFinished, isMatchFormat, hasArchive, superFinal, hasSeries, hasRace, hasQr, hasBalance, finStage, finHasLive]);
 
   const [tvTab, setTvTab] = useState<TvTab>("current");
   const vtSupported = useViewTransitionSupport();
@@ -1313,7 +1329,9 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
   //   Matchplay & Co.: nur Aktuelle Runde ⇄ Verlauf (je 10 s) – "Alle Runden" + Serie per Klick
   const autoTabs: TvTab[] = (
     isFinished
-      ? tabs.filter((t) => t === "podium" || t === "superfinal" || t === "race")
+      ? tabs.filter((t) => t === "podium" || t === "finTable" || t === "superfinal" || t === "race")
+      : finStage
+      ? tabs // 🏆 neues Finale: alle Finale-Ansichten im Wechsel
       : liveFinal && isMatchFormat
       ? (["current"] as TvTab[]) // 🔥 Superfinale läuft: nur die Superfinale-Tabelle, kein Wechsel
       : preStart
@@ -1520,6 +1538,7 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
               .map((p) => [String(p.profile_id), String(p.name ?? "?")])
           )}
           variant="tv"
+          soundOn={soundOn}
           ratings={Object.fromEntries(
             ((data as { profiles?: { id?: string; rating?: number | null }[] }).profiles ?? [])
               .filter((p) => p.id && typeof p.rating === "number")
@@ -1773,7 +1792,7 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
                             : "text-white/60 hover:bg-white/10")
                         }
                       >
-                        {t === "current" && liveFinal ? "🔥 Superfinale" : TAB_LABEL[t]}
+                        {t === "current" && liveFinal ? "🔥 Superfinale" : t === "finTable" ? finalTableLabel(finStage?.stage.kind) : TAB_LABEL[t]}
                         {activeTab === t ? <TabProgress timer={mainTimer} /> : null}
                       </button>
                     ))}
@@ -1853,6 +1872,18 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
             <ScoreBalanceTv code={code} data={data as any} />
           ) : activeTab === "qr" && qrLinks ? (
             <PlayerQrWall code={code} players={qrPlayers} links={qrLinks} />
+          ) : FIN_VIEW[activeTab] && finStage ? (
+            // 🏆 neues Finale: laufende Spiele · Baum/Tabelle · Gesamtstand
+            <div style={{ width: Math.max(1500, headerNeed) }}>
+              <FinalStageTv
+                data={finStage}
+                view={FIN_VIEW[activeTab]!}
+                avatar={(id) => {
+                  const r = rowsTp.find((x) => String(x.id) === String(id));
+                  return r ? <PlayerAvatar row={r} size="h-14 w-14 text-2xl" /> : null;
+                }}
+              />
+            </div>
           ) : isMatchFormat && matchView ? (
             // Match-Formate: rechte Spalte (Leaderboard + Fortschritt) bleibt immer stehen
             <MatchTvView

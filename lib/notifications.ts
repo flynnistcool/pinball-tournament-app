@@ -433,17 +433,19 @@ export const NOTIFICATIONS: readonly NotificationDef[] = [
   {
     id: "superfinalStart",
     icon: "🏆",
-    title: "Superfinale gestartet",
+    title: "Finale gestartet",
     when: "Finale bzw. Superfinale wird gestartet – Format + Finalisten (Handy: „Du bist im Finale!“)",
     devices: {
       ticker: TICKER,
+      tv: { where: "Karte", seconds: 8, sound: { kind: "ding", label: "Ding" } },
+      admin: { where: "Karte", seconds: 6, sound: SILENT, note: "Antippen schließt" },
       phone: PHONE_ME,
     },
   },
   {
     id: "superfinalGame",
     icon: "🕹️",
-    title: "Superfinale: Finalspiel",
+    title: "Finale: Spiel",
     when: "Nach jedem Finalspiel – Sieger und Zwischenstand (alle Finale-Formate; Handy: nur die Spieler dieses Spiels)",
     devices: {
       ticker: TICKER,
@@ -455,13 +457,24 @@ export const NOTIFICATIONS: readonly NotificationDef[] = [
   {
     id: "superfinalChampion",
     icon: "👑",
-    title: "Super Grand Champion",
+    title: "Finale-Sieger",
     when: "Finale entschieden – Sieger + Endstand (Handy: nur der Sieger)",
     devices: {
       ticker: TICKER,
       phone: PHONE_ME,
       tv: { where: "große Karte (Mitte)", seconds: 10, sound: SILENT, note: "Fanfare kommt mit der Siegerehrung" },
       admin: { where: "große Karte (Mitte)", seconds: 8, sound: SILENT, note: "Antippen schließt" },
+    },
+  },
+  {
+    id: "eloChange",
+    icon: "📈",
+    title: "Elo-Änderungen (Popup)",
+    when: "Nach jeder fertigen Runde (Round the Pinball: Durchgang) und jedem Finale-Spiel – alle Spieler sortiert mit +/− Elo (Handy: nur die eigene Änderung)",
+    devices: {
+      tv: { where: "Karte oben (verdeckt nichts)", seconds: 18, sound: SILENT },
+      admin: { where: "Mitte", seconds: 15, sound: SILENT, note: "Antippen schließt" },
+      phone: { where: "Einblendung oben", seconds: null, sound: SILENT, note: "nur die eigene · bleibt bis Antippen" },
     },
   },
   {
@@ -873,6 +886,7 @@ const SCOPE_OF: Record<string, NotifScope> = {
   superfinalStart: "turnier",
   superfinalGame: "turnier",
   superfinalChampion: "turnier",
+  eloChange: "turnier",
   roundDone: "turnier",
   tournamentEnd: "turnier",
   timer: "turnier",

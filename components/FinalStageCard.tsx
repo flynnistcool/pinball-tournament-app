@@ -7,6 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useState } from "rea
 // @ts-ignore -- @types/react-dom ist im Projekt nicht installiert (createPortal funktioniert trotzdem)
 import { createPortal } from "react-dom";
 import KoBracketDiagram from "@/components/KoBracketDiagram";
+import { TvPodium } from "@/components/FinalStageTv"; // 🌙 TV-Look (Vorschau im Admin)
 import KoPodium from "@/components/KoPodium";
 import ScoreInput from "@/components/ScoreInput";
 import { scoreCheckQuestion } from "@/lib/scoreCheck";
@@ -991,6 +992,25 @@ function KoBlock({
   locked: boolean;
   onAct: (seriesId: string, p: Record<string, unknown>) => void;
 }) {
+  // 🌙 TV-Look zum Vergleichen (je Gerät gemerkt)
+  const [tvLook, setTvLook] = useState(false);
+  useEffect(() => {
+    try {
+      setTvLook(window.localStorage.getItem("pb_finalTvLook") === "1");
+    } catch {
+      /* ignore */
+    }
+  }, []);
+  const toggleTvLook = () =>
+    setTvLook((v) => {
+      try {
+        window.localStorage.setItem("pb_finalTvLook", v ? "0" : "1");
+      } catch {
+        /* ignore */
+      }
+      return !v;
+    });
+  const elo = useContext(EloCtx);
   // nach Seite + Runde gruppieren, Reihenfolge wie geliefert (Gewinner-Seite, Verliererrunde, Großes Finale);
   // Spiel um Platz 3 vor dem Endspiel zeigen
   const groups: string[] = [];
@@ -1004,11 +1024,44 @@ function KoBlock({
         <div className="text-lg font-black">
           {f.field}-Feld <span className="text-sm font-normal text-neutral-500">· Plätze {from}–{from + f.size - 1}</span>
         </div>
-        {f.finished ? <span className="text-xs font-semibold text-emerald-700">✅ entschieden</span> : null}
+        <span className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={toggleTvLook}
+            className={
+              "rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 " +
+              (tvLook ? "bg-indigo-600 text-white ring-indigo-600" : "text-neutral-500 ring-neutral-300")
+            }
+          >
+            🌙 TV-Look
+          </button>
+          {f.finished ? <span className="text-xs font-semibold text-emerald-700">✅ entschieden</span> : null}
+        </span>
       </div>
 
+      {/* 🌙 TV-Look: dunkler Baum + leuchtendes Podest (verkleinert) */}
+      {tvLook ? (
+        <div className="mb-3 overflow-hidden rounded-2xl bg-gradient-to-br from-slate-950 via-indigo-950 to-slate-900 p-4 text-white">
+          <div className="overflow-x-auto" style={{ zoom: 0.55 }}>
+            <div className="flex items-stretch gap-6">
+              <div className="flex min-w-0 flex-1 items-center rounded-3xl bg-[radial-gradient(ellipse_at_top_left,rgba(99,102,241,0.25)_0%,rgba(15,23,42,0.6)_55%,rgba(0,0,0,0)_100%)] p-8 ring-1 ring-white/10">
+                <KoBracketDiagram rounds={ko.rounds} double={ko.double} matches={ko.matches} theme="tv" />
+              </div>
+              <div className="w-[520px] shrink-0">
+                <TvPodium
+                  size={f.size}
+                  placed={(ko.placed?.length ? ko.placed : ko.ranks) as { id: string; name: string; qual_rank: number | null; rank: number }[]}
+                  from={from}
+                  eloOf={(id) => (elo[id] ? Math.round(elo[id].now) : null)}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {/* Turnierbaum als Diagramm */}
-      <div className="mb-3 rounded-xl border bg-neutral-50 p-2">
+      <div className={"mb-3 rounded-xl border bg-neutral-50 p-2" + (tvLook ? " hidden" : "")}>
         <KoBracketDiagram rounds={ko.rounds} double={ko.double} matches={ko.matches} />
         {/* Platzierungen: Podest + weitere Plätze (was schon feststeht) */}
         <div className="mt-3 border-t border-dashed pt-3">

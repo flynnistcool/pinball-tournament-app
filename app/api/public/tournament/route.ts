@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { tournamentEndRatings } from "@/lib/eloEndServer";
 import { loadEloLast } from "@/lib/eloLastServer";
+import { finalStageSignal } from "@/lib/finalStageServer";
 import { FINAL_MARK_STYLE_KEY, normalizeFinalMarkStyle } from "@/lib/finalMark";
 
 export async function GET(req: Request) {
@@ -110,6 +111,9 @@ const { data: matchPlayers, error: mpErr } = matchIds.length
     .from("tournament_ratings")
     .select("profile_id, rating_before")
     .eq("tournament_id", t.id);
+
+  // 🏆 neues Finale (final_stages) – nur Kennung + Status; die Details holen TV/Handy dann über /api/public/final-stage
+  const finalStage = await finalStageSignal(sb, String(t.id)).catch(() => null);
 
   // 📈 letzte Elo-Änderung je Profil (Runde/Durchgang bzw. Finale-Spiel) – für das Elo-Popup auf TV + Handy
   const eloLast = t.status === "finished" ? null : await loadEloLast(sb, String(t.id)).catch(() => null);
@@ -225,6 +229,7 @@ const { data: matchPlayers, error: mpErr } = matchIds.length
     profiles: profiles ?? [],
     start_ratings: startRatings ?? [],
     elo_last: eloLast,
+    final_stage: finalStage,
     end_ratings: endRatings,
     players: players ?? [],
     machines: machines ?? [],

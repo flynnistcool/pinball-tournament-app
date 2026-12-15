@@ -6,12 +6,15 @@
 //    beim allerersten Öffnen wird nur gemerkt, nicht gezeigt (kein altes Popup).
 //    TV: kompakt oben ohne Abdunkeln (verdeckt keine anderen Meldungen). Admin: mittig. Handy: Karte oben.
 import { useEffect, useRef, useState } from "react";
+import { notifSetting } from "@/lib/notifications";
+import { playSoundById } from "@/lib/playSound";
+import { useNotificationSettings } from "@/components/useNotificationSettings";
 
 type Variant = "admin" | "tv" | "phone";
 
 type Entry = { id: string; name: string; delta: number };
 
-/** Anzeigedauer; Handy: null = bleibt stehen, bis man es wegdrückt (wie alle Handy-Meldungen) */
+/** Standard-Anzeigedauer (falls in 🔔 Meldungen & Sounds nichts steht); Handy: null = bleibt bis Antippen */
 const SHOW_MS: Record<Variant, number | null> = { admin: 15000, tv: 18000, phone: null };
 
 const KEYFRAMES = `
@@ -89,6 +92,7 @@ export default function EloChangePopup({
   variant,
   onlyProfileId,
   ratings,
+  soundOn = true,
 }: {
   code: string;
   /** Profil → letzte Änderung (≠ 0); null/undefined = nicht verfügbar → nie zeigen */
@@ -100,8 +104,17 @@ export default function EloChangePopup({
   onlyProfileId?: string | null;
   /** Profil → aktuelle Elo (klein daneben); wird beim Anzeigen frisch gelesen */
   ratings?: Record<string, number>;
+  /** TV: Ton erst nach „🔊 Ton aktivieren“ */
+  soundOn?: boolean;
 }) {
   const [entries, setEntries] = useState<Entry[] | null>(null);
+  const [ms, setMs] = useState<number | null>(SHOW_MS[variant]);
+  // 🔔 Meldungen & Sounds: an/aus, Dauer, Ton je Gerät (Art "eloChange")
+  const ns = useNotificationSettings();
+  const nsRef = useRef(ns);
+  nsRef.current = ns;
+  const soundRef = useRef(soundOn);
+  soundRef.current = soundOn;
   const [showId, setShowId] = useState(0); // neu starten der Animationen je Popup
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const namesRef = useRef(names);
@@ -128,10 +141,14 @@ export default function EloChangePopup({
       if (list.length === 0) return; // eigener Wert unverändert → nichts zeigen
     }
     list.sort((a, b) => b.delta - a.delta || a.name.localeCompare(b.name, "de"));
+    const st = notifSetting(nsRef.current, "eloChange", variant);
+    if (!st.enabled) return; // in 🔔 ausgeschaltet
+    const showMs = variant === "phone" ? null : st.ms ?? SHOW_MS[variant];
+    setMs(showMs);
+    if (st.sound !== "none" && soundRef.current) playSoundById(st.sound, st.volume);
     setEntries(list);
     setShowId((n) => n + 1);
     if (timerRef.current) clearTimeout(timerRef.current);
-    const showMs = SHOW_MS[variant];
     if (showMs != null) timerRef.current = setTimeout(() => setEntries(null), showMs);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sig, code, variant, onlyProfileId]);
@@ -145,7 +162,6 @@ export default function EloChangePopup({
 
   if (!entries || entries.length === 0) return null;
   const close = () => setEntries(null);
-  const ms = SHOW_MS[variant];
   const eloOf = (id: string): number | null => {
     const v = ratings?.[id];
     return typeof v === "number" && Number.isFinite(v) ? Math.round(v) : null;

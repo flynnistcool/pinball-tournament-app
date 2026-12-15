@@ -69,6 +69,22 @@ export async function tournamentIdByCode(sb: SupabaseClient, code: string): Prom
   return data?.id ? String(data.id) : null;
 }
 
+/** 🏆 Signal für TV/Handy/Admin: gibt es ein (neues) Finale? Nur Kennung + Format + Status (fehlt die Tabelle → null). */
+export async function finalStageSignal(
+  sb: SupabaseClient,
+  tournamentId: string
+): Promise<{ id: string; kind: string; status: string } | null> {
+  const { data, error } = await sb
+    .from("final_stages")
+    .select("id, kind, status")
+    .eq("tournament_id", tournamentId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error || !data) return null;
+  return { id: String(data.id), kind: String(data.kind), status: String(data.status) };
+}
+
 /** Ziel beim Super-Finale in Blöcken (Standard 4). */
 export const raceTarget = (stage: StageRow) => (stage.target_points && stage.target_points > 0 ? stage.target_points : 4);
 

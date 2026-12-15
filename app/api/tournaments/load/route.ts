@@ -4,6 +4,7 @@ import { avatarOrIfpa } from "@/lib/ifpaShared";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { realDbError } from "@/lib/dbErrors";
 import { loadEloLast } from "@/lib/eloLastServer";
+import { finalStageSignal } from "@/lib/finalStageServer";
 
 async function handle(codeRaw: string) {
   const code = String(codeRaw ?? "").trim().toUpperCase();
@@ -222,10 +223,13 @@ async function handle(codeRaw: string) {
   // 📈 Elo-Änderung des letzten Matches je Profil (Spielerliste „+7“) – null = Spalte fehlt noch
   //    (supabase_tournament_ratings_last_delta.sql) → Seite rechnet wie früher selbst
   const eloLast = await loadEloLast(sb, String((t as any).id));
+  // 🏆 neues Finale vorhanden? (z. B. für Finale-Scores in der 📈 Bilanz)
+  const finalStage = await finalStageSignal(sb, String((t as any).id)).catch(() => null);
 
   // 6) Response in der Struktur, die deine page.tsx erwartet
   return NextResponse.json({
     elo_last: eloLast,
+    final_stage: finalStage,
     tournament: t,
     players: playersWithProfile ?? [],
     machines: machinesOut,

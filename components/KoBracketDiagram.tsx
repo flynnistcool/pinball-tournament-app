@@ -24,18 +24,111 @@ type DMatch = {
   winner: string | null;
 };
 
-const ROW_H = 64; // Höhe je Match in Runde 1
-const LINE = "border-neutral-400";
+// 🎨 Aussehen: "light" = Admin/Handy (wie bisher), "tv" = dunkel, groß, leuchtend (Infobildschirm)
+type Theme = {
+  rowH: number;
+  col: string;
+  colWin: string;
+  head: string;
+  headGrand: string;
+  line: string;
+  wait: string;
+  champ: string;
+  champEmpty: string;
+  lbHead: string;
+  lbNote: string;
+  lbTo: string;
+  thirdHead: string;
+  thirdBox: string;
+  box: string;
+  boxLive: string;
+  boxDone: string;
+  boxOpen: string;
+  row: string;
+  won: string;
+  lost: string;
+  open: string;
+  seed: string;
+  sep: string;
+  muted: string;
+  waitTxt: string;
+  wins: string;
+};
+const THEMES: Record<"light" | "tv", Theme> = {
+  light: {
+    rowH: 64,
+    col: "w-48",
+    colWin: "w-36",
+    head: "text-[11px] font-semibold text-neutral-500",
+    headGrand: "text-[11px] font-semibold text-amber-700",
+    line: "border-neutral-400",
+    wait: "text-xs text-neutral-400",
+    champ: "w-full rounded-md border px-2 py-1.5 text-sm border-amber-400 bg-amber-50 font-black text-amber-900",
+    champEmpty: "w-full rounded-md border px-2 py-1.5 text-sm border-dashed text-neutral-400",
+    lbHead: "mt-3 border-t border-dashed pt-2",
+    lbNote: "mb-1 text-[11px] font-semibold text-rose-700",
+    lbTo: "text-[11px] text-neutral-400",
+    thirdHead: "text-[11px] font-semibold text-neutral-500",
+    thirdBox: "w-44",
+    box: "w-full overflow-hidden rounded-md border bg-white py-0.5 text-xs ",
+    boxLive: "border-sky-400 ring-1 ring-sky-200",
+    boxDone: "border-neutral-300",
+    boxOpen: "border-neutral-200",
+    row: "flex items-center gap-1 px-2 ",
+    won: "font-black",
+    lost: "text-neutral-400",
+    open: "font-semibold",
+    seed: "ml-1 text-[10px] font-normal text-neutral-400",
+    sep: "mx-2 border-t border-neutral-100",
+    muted: "italic text-neutral-400",
+    waitTxt: "text-neutral-300",
+    wins: "tabular-nums",
+  },
+  tv: {
+    rowH: 132,
+    col: "w-[22rem]",
+    colWin: "w-72",
+    head: "text-lg font-bold uppercase tracking-widest text-amber-200/70",
+    headGrand: "text-lg font-bold uppercase tracking-widest text-amber-300",
+    line: "border-amber-300/40",
+    wait: "text-xl text-white/30",
+    champ:
+      "w-full rounded-2xl bg-gradient-to-br from-yellow-200 via-amber-400 to-orange-500 px-4 py-4 text-3xl font-black text-slate-900 shadow-[0_0_40px_rgba(251,191,36,0.55)] ring-2 ring-amber-200",
+    champEmpty: "w-full rounded-2xl border-2 border-dashed border-white/20 px-4 py-4 text-3xl font-bold text-white/30",
+    lbHead: "mt-8 border-t border-dashed border-white/15 pt-4",
+    lbNote: "mb-3 text-lg font-bold uppercase tracking-widest text-rose-300/80",
+    lbTo: "text-xl text-white/30",
+    thirdHead: "text-lg font-bold uppercase tracking-widest text-orange-200/70",
+    thirdBox: "w-[22rem]",
+    box: "w-full overflow-hidden rounded-2xl py-1.5 text-2xl text-white backdrop-blur ",
+    boxLive: "bg-sky-500/15 ring-2 ring-sky-400 shadow-[0_0_28px_rgba(56,189,248,0.45)]",
+    boxDone: "bg-white/[0.07] ring-1 ring-white/15",
+    boxOpen: "bg-white/[0.03] ring-1 ring-white/10",
+    row: "flex items-center gap-2 px-4 py-1 ",
+    won: "font-black text-amber-300",
+    lost: "text-white/35",
+    open: "font-semibold",
+    seed: "ml-2 text-base font-normal text-white/40",
+    sep: "mx-4 border-t border-white/10",
+    muted: "italic text-white/40",
+    waitTxt: "text-white/25",
+    wins: "text-3xl font-black tabular-nums",
+  },
+};
 
 export default function KoBracketDiagram({
   rounds,
   matches,
   double = false,
+  theme = "light",
 }: {
   rounds: number;
   matches: readonly DMatch[];
   double?: boolean;
+  /** "tv" = dunkle, große Variante für den Infobildschirm */
+  theme?: "light" | "tv";
 }) {
+  const T = THEMES[theme];
   const main = matches.filter((m) => !m.is_third && (m.leg ?? 1) === 1);
   const grand = double ? matches.find((m) => m.is_grand) ?? null : null;
   const lb = matches.filter((m) => m.leg === 2);
@@ -54,24 +147,24 @@ export default function KoBracketDiagram({
         {/* Rundennamen */}
         <div className="flex">
           {roundNos.map((r) => (
-            <div key={r} className="w-48 shrink-0 pl-3 text-[11px] font-semibold text-neutral-500">
+            <div key={r} className={`${T.col} shrink-0 pl-3 ${T.head}`}>
               {byRound(r)[0]?.round_name ?? `Runde ${r}`}
             </div>
           ))}
-          {double ? <div className="w-48 shrink-0 pl-3 text-[11px] font-semibold text-amber-700">👑 Großes Finale</div> : null}
-          <div className="w-36 shrink-0 pl-3 text-[11px] font-semibold text-neutral-500">Sieger</div>
+          {double ? <div className={`${T.col} shrink-0 pl-3 ${T.headGrand}`}>👑 Großes Finale</div> : null}
+          <div className={`${T.colWin} shrink-0 pl-3 ${T.head}`}>Sieger</div>
         </div>
 
         {/* Baum */}
-        <div className="flex" style={{ height: firstCount * ROW_H }}>
+        <div className="flex" style={{ height: firstCount * T.rowH }}>
           {roundNos.map((r) => {
             const list = byRound(r);
             const stub = r > 1;
             if (r === rounds) {
               return (
-                <div key={r} className="flex w-48 shrink-0 flex-col">
+                <div key={r} className={`flex ${T.col} shrink-0 flex-col`}>
                   {list.map((m) => (
-                    <Slot key={m.slot} m={m} stub={stub} out />
+                    <Slot key={m.slot} m={m} stub={stub} out T={T} />
                   ))}
                 </div>
               );
@@ -79,13 +172,13 @@ export default function KoBracketDiagram({
             const pairs: [DMatch, DMatch | undefined][] = [];
             for (let i = 0; i < list.length; i += 2) pairs.push([list[i], list[i + 1]]);
             return (
-              <div key={r} className="flex w-48 shrink-0 flex-col">
+              <div key={r} className={`flex ${T.col} shrink-0 flex-col`}>
                 {pairs.map(([x, y]) => (
                   <div key={x.slot} className="relative flex flex-1 flex-col">
-                    <Slot m={x} stub={stub} />
-                    {y ? <Slot m={y} stub={stub} /> : null}
+                    <Slot m={x} stub={stub} T={T} />
+                    {y ? <Slot m={y} stub={stub} T={T} /> : null}
                     {/* Klammer zum nächsten Match */}
-                    <div className={`pointer-events-none absolute bottom-1/4 right-0 top-1/4 w-3 rounded-r border-y border-r ${LINE}`} />
+                    <div className={`pointer-events-none absolute bottom-1/4 right-0 top-1/4 w-3 rounded-r border-y border-r ${T.line}`} />
                   </div>
                 ))}
               </div>
@@ -93,53 +186,48 @@ export default function KoBracketDiagram({
           })}
           {/* Großes Finale (Gegner kommt aus der Verliererrunde) */}
           {double ? (
-            <div className="flex w-48 shrink-0 flex-col">
+            <div className={`flex ${T.col} shrink-0 flex-col`}>
               {grand ? (
-                <Slot m={grand} stub out />
+                <Slot m={grand} stub out T={T} />
               ) : (
-                <div className="flex flex-1 items-center px-3 text-xs text-neutral-400">wartet …</div>
+                <div className={`flex flex-1 items-center px-3 ${T.wait}`}>wartet …</div>
               )}
             </div>
           ) : null}
           {/* Sieger */}
-          <div className="relative flex w-36 shrink-0 items-center pl-3">
-            <div className={`absolute left-0 top-1/2 w-3 border-t ${LINE}`} />
-            <div
-              className={
-                "w-full rounded-md border px-2 py-1.5 text-sm " +
-                (champ ? "border-amber-400 bg-amber-50 font-black text-amber-900" : "border-dashed text-neutral-400")
-              }
-            >
+          <div className={`relative flex ${T.colWin} shrink-0 items-center pl-3`}>
+            <div className={`absolute left-0 top-1/2 w-3 border-t ${T.line}`} />
+            <div className={champ ? T.champ : T.champEmpty}>
               🏆 {champ ? champ.name : "?"}
             </div>
           </div>
         </div>
 
         {double && lb.length ? (
-          <div className="mt-3 border-t border-dashed pt-2">
-            <div className="mb-1 text-[11px] font-semibold text-rose-700">⬇ Verliererrunde – wer hier verliert, ist raus</div>
+          <div className={T.lbHead}>
+            <div className={T.lbNote}>⬇ Verliererrunde – wer hier verliert, ist raus</div>
             <div className="flex gap-0">
               {lbRounds.map((r) => {
                 const list = lb.filter((m) => m.round === r).sort((x, y) => x.slot - y.slot);
                 return (
-                  <div key={r} className="w-48 shrink-0 space-y-2 pr-3">
-                    <div className="text-[11px] font-semibold text-neutral-500">{list[0]?.round_name ?? `Runde ${r}`}</div>
+                  <div key={r} className={`${T.col} shrink-0 space-y-2 pr-3`}>
+                    <div className={T.head}>{list[0]?.round_name ?? `Runde ${r}`}</div>
                     {list.map((m) => (
-                      <Box key={m.slot} m={m} />
+                      <Box key={m.slot} m={m} T={T} />
                     ))}
                   </div>
                 );
               })}
-              <div className="flex w-36 shrink-0 items-center text-[11px] text-neutral-400">→ ins Große Finale</div>
+              <div className={`flex ${T.colWin} shrink-0 items-center ${T.lbTo}`}>→ ins Große Finale</div>
             </div>
           </div>
         ) : null}
 
         {third && (third.a || third.b) ? (
           <div className="mt-2 flex items-center gap-2">
-            <div className="text-[11px] font-semibold text-neutral-500">🥉 Spiel um Platz 3</div>
-            <div className="w-44">
-              <Box m={third} />
+            <div className={T.thirdHead}>🥉 Spiel um Platz 3</div>
+            <div className={T.thirdBox}>
+              <Box m={third} T={T} />
             </div>
           </div>
         ) : null}
@@ -149,17 +237,17 @@ export default function KoBracketDiagram({
 }
 
 /** Ein Match im Baum: links ein Strich vom vorigen Match, rechts Platz für die Klammer. */
-function Slot({ m, stub, out }: { m: DMatch; stub: boolean; out?: boolean }) {
+function Slot({ m, stub, out, T }: { m: DMatch; stub: boolean; out?: boolean; T: Theme }) {
   return (
     <div className="relative flex flex-1 items-center pl-3 pr-3">
-      {stub ? <div className={`absolute left-0 top-1/2 w-3 border-t ${LINE}`} /> : null}
-      {out ? <div className={`absolute right-0 top-1/2 w-3 border-t ${LINE}`} /> : null}
-      <Box m={m} />
+      {stub ? <div className={`absolute left-0 top-1/2 w-3 border-t ${T.line}`} /> : null}
+      {out ? <div className={`absolute right-0 top-1/2 w-3 border-t ${T.line}`} /> : null}
+      <Box m={m} T={T} />
     </div>
   );
 }
 
-function Box({ m }: { m: DMatch }) {
+function Box({ m, T }: { m: DMatch; T: Theme }) {
   const live = !!m.series_id && !m.winner;
   // Vorrunden-Besserer spielt als Zweiter → unten (bei Freilos/„wartet“ bleibt der feste Spieler oben)
   // Großes Finale: Sieger der Gewinner-Seite (Vorsprung) unten
@@ -178,28 +266,25 @@ function Box({ m }: { m: DMatch }) {
     const lost = !!p && !!m.winner && !won;
     let label: ReactNode;
     if (p) label = p.name;
-    else if (m.bye && other) label = <span className="italic text-neutral-400">Freilos</span>;
-    else label = <span className="text-neutral-300">wartet …</span>;
+    else if (m.bye && other) label = <span className={T.muted}>Freilos</span>;
+    else label = <span className={T.waitTxt}>wartet …</span>;
     return (
-      <div className={"flex items-center gap-1 px-2 " + (won ? "font-black" : lost ? "text-neutral-400" : "font-semibold")}>
+      <div className={T.row + (won ? T.won : lost ? T.lost : T.open)}>
         <div className="min-w-0 flex-1 truncate">
           {won ? "🏆 " : ""}
           {label}
-          {p?.qual_rank ? <span className="ml-1 text-[10px] font-normal text-neutral-400">#{p.qual_rank}</span> : null}
+          {p?.qual_rank ? <span className={T.seed}>#{p.qual_rank}</span> : null}
         </div>
-        {m.series_id ? <div className="tabular-nums">{wins}</div> : null}
+        {m.series_id ? <div className={T.wins}>{wins}</div> : null}
       </div>
     );
   };
   return (
     <div
-      className={
-        "w-full overflow-hidden rounded-md border bg-white py-0.5 text-xs " +
-        (live ? "border-sky-400 ring-1 ring-sky-200" : m.winner ? "border-neutral-300" : "border-neutral-200")
-      }
+      className={T.box + (live ? T.boxLive : m.winner ? T.boxDone : T.boxOpen)}
     >
       {line(top, top === m.a ? m.wins_a : m.wins_b, top === m.a ? m.b : m.a)}
-      <div className="mx-2 border-t border-neutral-100" />
+      <div className={T.sep} />
       {line(bottom, bottom === m.a ? m.wins_a : m.wins_b, bottom === m.a ? m.b : m.a)}
     </div>
   );
