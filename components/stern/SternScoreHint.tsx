@@ -10,7 +10,7 @@
 import { useEffect, useRef, useState } from "react";
 
 type Slot = { score: number; when: string };
-type Entry = { slots: Record<string, Slot>; listeners: Set<() => void>; timer: ReturnType<typeof setInterval> | null };
+type Entry = { active: boolean; slots: Record<string, Slot>; listeners: Set<() => void>; timer: ReturnType<typeof setInterval> | null };
 
 const POLL_MS = 30 * 1000;
 const store = new Map<string, Entry>();
@@ -21,10 +21,12 @@ async function refresh(code: string) {
   try {
     const j = (await (await fetch(`/api/public/stern-scores?code=${encodeURIComponent(code)}&ts=${Date.now()}`, { cache: "no-store" })).json()) as {
       ok?: boolean;
+      active?: boolean;
       slots?: Record<string, Slot>;
     };
     if (j?.ok && j.slots) {
       e.slots = j.slots;
+      e.active = Boolean(j.active);
       e.listeners.forEach((l) => l());
     }
   } catch {
@@ -34,12 +36,17 @@ async function refresh(code: string) {
 
 /** Stern-Score eines Platzes (oder null) – teilt sich die Abfrage mit allen anderen Hinweisen des Turniers */
 export function useSternSlot(code: string, matchId: string, playerId: string): Slot | null {
+  useSternStore(code);
+  return store.get(code)?.slots[`${matchId}|${playerId}`] ?? null;
+}
+
+function useSternStore(code: string): void {
   const [, force] = useState(0);
   useEffect(() => {
     if (!code) return;
     let e = store.get(code);
     if (!e) {
-      e = { slots: {}, listeners: new Set(), timer: null };
+      e = { active: false, slots: {}, listeners: new Set(), timer: null };
       store.set(code, e);
     }
     const l = () => force((x) => x + 1);
@@ -58,7 +65,6 @@ export function useSternSlot(code: string, matchId: string, playerId: string): S
       }
     };
   }, [code]);
-  return store.get(code)?.slots[`${matchId}|${playerId}`] ?? null;
 }
 
 const fmt = new Intl.NumberFormat("de-DE");
@@ -139,5 +145,43 @@ export function SternPhoneHint({
         </button>
       )}
     </div>
+  );
+}
+
+/**
+ * Admin: Knopf „⭐ prüfen“ im Match-Kopf – holt sofort die Stern-Scores (statt bis zu 1 Min. zu warten).
+ * Nur sichtbar, solange eine Stern-Liste dieses Turniers läuft. Speichert nichts.
+ */
+export function SternCheckButton({ code }: { code: string }) {
+  useSternStore(code);
+  const [state, setState] = useState<"idle" | "busy" | "done" | "error">("idle");
+  if (!code || !store.get(code)?.active) return null;
+  async function check() {
+    setState("busy");
+    try {
+      const j = (await (
+        await fetch("/api/stern/tournaments/check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code }),
+        })
+      ).json()) as { ok?: boolean };
+      await refresh(code);
+      setState(j?.ok ? "done" : "error");
+    } catch {
+      setState("error");
+    }
+    window.setTimeout(() => setState("idle"), 2500);
+  }
+  return (
+    <button
+      type="button"
+      disabled={state === "busy"}
+      onClick={() => void check()}
+      title="Jetzt bei Stern nachsehen, ob neue Scores da sind (Stern selbst braucht ca. 1 Minute nach Spielende)"
+      className="inline-flex items-center justify-center rounded-xl border border-amber-300 bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-60"
+    >
+      {state === "busy" ? "⭐ …" : state === "done" ? "⭐ ✓" : state === "error" ? "⭐ ✕" : "⭐ prüfen"}
+    </button>
   );
 }

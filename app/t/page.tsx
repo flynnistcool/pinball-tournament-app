@@ -94,7 +94,7 @@ import PlayersTab from "./PlayersTab";
 import { ProfilePicker } from "@/components/ProfilePicker";
 import AdminTab from "./AdminTab";
 import SternTournamentBar from "@/components/stern/SternTournamentBar"; // ⭐ Stern-Leiste (an/aus, Pause)
-import { SternScoreHint } from "@/components/stern/SternScoreHint"; // ⭐ Stern-Score neben dem Punkte-Feld
+import { SternScoreHint, SternCheckButton } from "@/components/stern/SternScoreHint"; // ⭐ Stern-Score neben dem Punkte-Feld
 import SternTab from "./SternTab";
 import Image from "next/image";
 import PinballScore from "@/components/PinballScore";
@@ -9426,6 +9426,9 @@ disabled={
                                         >
                                           📷 OCR
                                         </label>
+
+                                        {/* ⭐ sofort bei Stern nachsehen (nur solange eine Stern-Liste läuft) */}
+                                        {!locked ? <SternCheckButton code={code} /> : null}
                                       </div>
                                     ) : null}
                                     {/*

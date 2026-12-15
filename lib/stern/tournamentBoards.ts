@@ -445,6 +445,13 @@ function mergeClosed(old: BoardTitleScores[], fresh: BoardTitleScores[], closedA
   });
 }
 
+/** „⭐ prüfen“ im Match: sofort bei Stern nachsehen – aber höchstens alle 15 s (schont das Stern-Konto) */
+export async function fetchTournamentBoardsNow(): Promise<{ fetched: boolean; boards: number; skipped?: string }> {
+  const last = await readState<{ at: string }>("tournament_boards_fetch");
+  if (last && Date.now() - Date.parse(last.at) < 15 * 1000) return { fetched: false, boards: 0, skipped: "gerade erst geholt" };
+  return fetchTournamentBoards(true);
+}
+
 export async function fetchTournamentBoards(force = false, onlyIds?: string[]): Promise<{ fetched: boolean; boards: number; skipped?: string }> {
   const sb = supabaseAdmin();
   const graceStart = new Date(Date.now() - GRACE_MS).toISOString();
