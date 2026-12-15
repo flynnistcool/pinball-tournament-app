@@ -1,12 +1,12 @@
 "use client";
 /* eslint-disable @next/next/no-img-element -- Logos kommen von Stern (fremde Adressen) */
 
-// 📺 /s/stern/tv – Wand-Fernseher im Flipperraum (ohne Login): Highscores je Flipper, laufende Stern-Ranglisten, Neues.
+// 📺 /s/stern/tv – Wand-Fernseher im Flipperraum (ohne Login): Highscores deiner Flipper + neue Highscores.
 // Daten: /api/public/stern-tv (nur aus der DB). Frisch gehalten über /api/public/stern-tv/refresh (gebremst).
 
 import { useMemo } from "react";
 import { TvStage, useTvData, num, ago, chunk, type Slide } from "@/components/stern/tv/TvStage";
-import type { SternTvData, TvMachine, TvBoard } from "@/lib/stern/tv";
+import type { SternTvData, TvMachine } from "@/lib/stern/tv";
 
 const SLIDE_MS = 12 * 1000;
 
@@ -49,36 +49,6 @@ function MachineCard({ m }: { m: TvMachine }) {
         <span className={"h-4 w-4 rounded-full " + (m.online ? "bg-emerald-400" : "bg-slate-600")} />
         {m.online ? "online" : "offline"}
         <span className="ml-auto">zuletzt gespielt {ago(m.lastPlayed)}</span>
-      </div>
-    </div>
-  );
-}
-
-function BoardGames({ board, games }: { board: TvBoard; games: TvBoard["games"] }) {
-  return (
-    <div className="flex h-full flex-col gap-5">
-      <div className="flex items-baseline gap-5">
-        <h2 className="truncate text-5xl font-black">{board.name}</h2>
-        <span className="shrink-0 text-3xl text-slate-400">
-          {board.city ? `${board.city} · ` : ""}
-          {board.stop ? `bis ${new Date(board.stop).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" })}` : "läuft"}
-        </span>
-      </div>
-      <div className={"grid min-h-0 flex-1 gap-6 " + (games.length > 3 ? "grid-cols-3 grid-rows-2" : games.length === 3 ? "grid-cols-3" : games.length === 2 ? "grid-cols-2" : "grid-cols-1")}>
-        {games.map((g) => (
-          <div key={g.name} className="flex flex-col rounded-3xl bg-slate-900/80 p-6 ring-1 ring-white/10">
-            <div className="mb-3 truncate text-3xl font-bold text-amber-300">{g.name}</div>
-            <div className="flex flex-1 flex-col justify-around">
-              {g.entries.map((e) => (
-                <div key={e.rank} className={"flex items-baseline gap-4 text-3xl " + (e.me ? "text-sky-300" : "")}>
-                  <span className="w-10 font-bold text-slate-500">{e.rank}.</span>
-                  <span className="min-w-0 flex-1 truncate font-bold">{e.name}</span>
-                  <span className="tabular-nums">{num(e.score)}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        ))}
       </div>
     </div>
   );
@@ -131,11 +101,6 @@ export default function SternTvPage() {
           </div>
         ),
       });
-    }
-    for (const b of data.boards) {
-      chunk(b.games, 6).forEach((games, i) =>
-        out.push({ key: `lb-${b.name}-${i}`, title: "Stern-Ranglisten", render: () => <BoardGames board={b} games={games} /> })
-      );
     }
     return out;
   }, [data]);

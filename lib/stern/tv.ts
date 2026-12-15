@@ -1,18 +1,17 @@
-// 📺 Stern-TV (öffentliche Wand-Anzeige, ohne Login): /s/stern/tv und /s/stern/statistik
+// 📺 Stern-TV (öffentliche Wand-Anzeige, ohne Login): /s/stern/tv (Highscores deiner Heimgeräte) und /s/stern/statistik
+// Bewusst NUR die eigenen Flipper – keine Ranglisten anderer Orte.
 // Liest NUR aus Supabase und gibt nur Anzeige-Felder heraus (Namen/Initialen, Punkte, Logos) –
 // keine E-Mail, Adresse, QR-Daten, Tokens oder Stern-IDs.
 // Frisch gehalten über refreshForTv(): höchstens 1 Etappe alle 5 Min. (egal wie viele Fernseher),
-// darin gelten zusätzlich die Bremsen der einzelnen Abgleiche (Highscores 30 Min., Ranglisten 30 Min., Statistik 1 h).
+// darin gelten zusätzlich die Bremsen der einzelnen Abgleiche (Highscores 30 Min., Statistik 1 h).
 
-import { supabaseAdmin } from "@/lib/supabaseServer";
 import { sternConfigured } from "./client";
 import { readState, writeState, loadHomeMachines, loadRecentHighScores, type HomeSyncInfo } from "./store";
 import type { TitleLook } from "./homeMachines";
-import type { LbGame } from "./leaderboards";
 import type { MyStats, TrophySummary } from "./stats";
 import type { TrophyHighlights } from "./trophy";
 
-// ---------- Highscores + Ranglisten ----------
+// ---------- Highscores ----------
 
 export type TvMachine = {
   title: string;
@@ -21,14 +20,12 @@ export type TvMachine = {
   look: TitleLook | null;
   scores: { rank: number; label: string; score: number; name: string }[];
 };
-export type TvBoard = { name: string; city: string | null; stop: string | null; games: { name: string; entries: { rank: number; name: string; score: number; me: boolean }[] }[] };
 export type TvNews = { title: string; score: number; name: string; rank: number | null; at: string };
-export type SternTvData = { machines: TvMachine[]; boards: TvBoard[]; news: TvNews[]; fetchedAt: string | null };
+export type SternTvData = { machines: TvMachine[]; news: TvNews[]; fetchedAt: string | null };
 
 const RANK_LABEL = ["Grand Champion", "1.", "2.", "3.", "4."];
 
 export async function loadSternTv(): Promise<SternTvData> {
-  const sb = supabaseAdmin();
   const [rows, sync, looks, stats, recent] = await Promise.all([
     loadHomeMachines(),
     readState<HomeSyncInfo>("home_sync"),
@@ -53,22 +50,6 @@ export async function loadSternTv(): Promise<SternTvData> {
     };
   });
 
-  // laufende Stern-Ranglisten (ohne die Turnier-Listen der App)
-  const tb = await sb.from("stern_tournament_boards").select("suite_id");
-  const tournamentSuites = new Set(((tb.data || []) as { suite_id: string }[]).map((x) => String(x.suite_id)));
-  const ev = await sb.from("stern_events").select("code,name,city,stop_at,games").eq("running", true).order("stop_at");
-  const boards: TvBoard[] = ((ev.error ? [] : ev.data || []) as { code: string; name: string; city: string | null; stop_at: string | null; games: LbGame[] }[])
-    .filter((e) => !tournamentSuites.has(String(e.code)) && !/ · Liste \d+$/.test(e.name || ""))
-    .map((e) => ({
-      name: e.name,
-      city: e.city,
-      stop: e.stop_at,
-      games: (e.games || [])
-        .filter((g) => g.entries?.length)
-        .map((g) => ({ name: g.name, entries: g.entries.slice(0, 5).map((x) => ({ rank: x.rank, name: x.username, score: x.score, me: x.me })) })),
-    }))
-    .filter((b) => b.games.length);
-
   // Neu: Highscores der letzten 7 Tage
   const weekAgo = Date.now() - 7 * 86400 * 1000;
   const news: TvNews[] = recent
@@ -76,7 +57,7 @@ export async function loadSternTv(): Promise<SternTvData> {
     .slice(0, 8)
     .map((r) => ({ title: r.title, score: r.score, name: r.name, rank: r.rank_when_seen ?? null, at: r.first_seen_at }));
 
-  return { machines, boards, news, fetchedAt: sync?.at || null };
+  return { machines, news, fetchedAt: sync?.at || null };
 }
 
 // ---------- Meine Statistik ----------
@@ -158,12 +139,8 @@ async function runRefresh(what: "tv" | "stats"): Promise<string> {
     return "Statistik";
   }
   const home = await readState<HomeSyncInfo>("home_sync");
-  if (!home || Date.now() - Date.parse(home.at) > HOME_MAX_AGE_MS) {
-    const { syncHome } = await import("./sync");
-    await syncHome();
-    return "Highscores";
-  }
-  const { syncLeaderboards } = await import("./leaderboardsSync");
-  await syncLeaderboards(false);
-  return "Ranglisten";
+  if (home && Date.now() - Date.parse(home.at) < HOME_MAX_AGE_MS) return "noch frisch";
+  const { syncHome } = await import("./sync");
+  await syncHome();
+  return "Highscores";
 }
