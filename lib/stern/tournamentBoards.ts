@@ -364,8 +364,11 @@ export async function tickTournaments(force = false) {
     if (statusOf(b) === "finished") changed.push(...(await syncTournament(b.tournament_id)).changed);
   }
   const fetch = await fetchTournamentBoards(force);
+  // ⚡ Turniere mit Schalter „automatisch eintragen“ (erst hier laden: sonst Kreis-Import)
+  const { autoApplyAll } = await import("./tournamentAuto");
+  const applied = await autoApplyAll();
   const deleted = await cleanupBoards();
-  return { changed, deleted, fetch };
+  return { changed: applied ? [...changed, `${applied} Score${applied === 1 ? "" : "s"} automatisch eingetragen`] : changed, deleted, fetch };
 }
 
 // ---------- Anzeige ----------
@@ -391,6 +394,8 @@ export type TournamentWithBoards = {
   boards: BoardView[];
   /** Teil 3: Stern-Scores als Vorschläge für die Turnier-Plätze (nur laufende Turniere) */
   suggestions: Suggestion[];
+  /** ⚡ Stern-Scores automatisch eintragen */
+  autoApply: boolean;
 };
 
 export async function loadTournamentBoards(): Promise<TournamentWithBoards[]> {
@@ -403,7 +408,7 @@ export async function loadTournamentBoards(): Promise<TournamentWithBoards[]> {
     .order("created_at", { ascending: false })
     .limit(30);
   check(ts.error);
-  const tournaments = (ts.data || []) as (Omit<TournamentWithBoards, "machines" | "boards" | "suggestions"> & { location_id: string | null })[];
+  const tournaments = (ts.data || []) as (Omit<TournamentWithBoards, "machines" | "boards" | "suggestions" | "autoApply"> & { location_id: string | null })[];
   if (!tournaments.length) return [];
   const bs = await sb.from("stern_tournament_boards").select("*").in("tournament_id", tournaments.map((t) => t.id)).order("created_at");
   check(bs.error);
@@ -411,6 +416,9 @@ export async function loadTournamentBoards(): Promise<TournamentWithBoards[]> {
   const ps = await sb.from("profiles").select("name, stern_username").not("stern_username", "is", null);
   check(ps.error);
   const profileOf = new Map(((ps.data || []) as { name: string; stern_username: string }[]).map((p) => [p.stern_username.trim().toLowerCase(), p.name]));
+
+  const autoRows = await sb.from("stern_state").select("key").like("key", "auto_apply:%");
+  const autoOn = new Set(((autoRows.data || []) as { key: string }[]).map((x) => x.key.slice("auto_apply:".length)));
 
   const out: TournamentWithBoards[] = [];
   for (const { location_id, ...t } of tournaments) {
@@ -422,6 +430,7 @@ export async function loadTournamentBoards(): Promise<TournamentWithBoards[]> {
       ...t,
       machines,
       suggestions,
+      autoApply: autoOn.has(t.id),
       boards: own.map((b) => {
         const machineOfTitle = new Map((b.machines || []).filter((m) => m.title_code).map((m) => [m.title_code!, m.name]));
         const matched = (b.scores || []).flatMap((blk) =>

@@ -1,3 +1,4 @@
+import { pollTournament } from "@/lib/stern/tournamentAuto";
 import { NextResponse } from "next/server";
 import { avatarOrIfpa } from "@/lib/ifpaShared";
 import { supabaseAdmin } from "@/lib/supabaseServer";
@@ -239,5 +240,7 @@ export async function GET(req: Request) {
 // ✅ POST: { code: "XXXXXX" }
 export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
+  // ⭐ Stern-Turnier: höchstens ~1×/Minute Scores holen (+ ggf. automatisch eintragen); sonst sofort weiter
+  await pollTournament(String(body.code ?? ""));
   return handle(body.code ?? "");
 }

@@ -101,7 +101,10 @@ function Suggestions({ t, onApply, busy }: { t: TournamentWithBoards; onApply: (
     <div className="rounded-xl border border-amber-200 bg-amber-50/40">
       <div className="flex flex-wrap items-center gap-2 border-b border-amber-200 px-3 py-2">
         <span className="font-semibold">✍️ Fürs Turnier</span>
-        <span className="text-xs text-neutral-500">Nur leere Felder werden befüllt – Hand- und Foto-Eingaben bleiben.</span>
+        <span className="text-xs text-neutral-500">
+          {t.autoApply ? "⚡ Automatik an: neue Scores werden etwa 1 Minute nach Spielende eingetragen. " : ""}Nur leere Felder werden befüllt – Hand- und
+          Foto-Eingaben bleiben.
+        </span>
         <div className="flex-1" />
         {fresh.length > 1 ? (
           <button type="button" disabled={busy} onClick={() => onApply(fresh)} className="rounded-full bg-black px-3 py-1 text-sm font-semibold text-white disabled:opacity-50">
@@ -149,11 +152,13 @@ function TournamentCard({
   t,
   onSync,
   onApply,
+  onAuto,
   syncing,
 }: {
   t: TournamentWithBoards;
   onSync: (id: string) => void;
   onApply: (t: TournamentWithBoards, items: Suggestion[]) => void;
+  onAuto: (t: TournamentWithBoards, on: boolean) => void;
   syncing: boolean;
 }) {
   const linked = t.machines.filter((m) => m.stern_machine_id);
@@ -167,6 +172,15 @@ function TournamentCard({
             {t.machines.length ? ` · ${linked.length}/${t.machines.length} Flipper mit Stern` : ""}
           </div>
         </div>
+        {t.status !== "finished" && linked.length && t.format !== "best_score" ? (
+          <label
+            className={"flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-sm " + (t.autoApply ? "border-emerald-300 bg-emerald-50 text-emerald-900" : "")}
+            title="Neue Stern-Scores ohne Klick in leere Turnier-Felder eintragen (Hand- und Foto-Eingaben bleiben)"
+          >
+            <input type="checkbox" checked={t.autoApply} disabled={syncing} onChange={(e) => onAuto(t, e.target.checked)} />
+            ⚡ automatisch eintragen
+          </label>
+        ) : null}
         {t.status !== "finished" && linked.length ? (
           <button type="button" disabled={syncing} onClick={() => onSync(t.id)} className="rounded-full border px-3 py-1 text-sm hover:bg-neutral-100 disabled:opacity-50">
             {syncing ? "…" : "🔄 Abgleichen"}
@@ -286,6 +300,7 @@ export default function SternTournaments() {
           t={t}
           syncing={busy === t.id}
           onSync={(id) => void post("/api/stern/tournaments/sync", { tournamentId: id }, id)}
+          onAuto={(tt, on) => void post("/api/stern/tournaments/auto", { tournamentId: tt.id, on }, tt.id)}
           onApply={(tt, items) =>
             void post(
               "/api/stern/tournaments/apply",
