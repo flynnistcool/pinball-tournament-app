@@ -5,11 +5,29 @@
 // Frisch gehalten über refreshForTv(): höchstens 1 Etappe alle 5 Min. (egal wie viele Fernseher),
 // darin gelten zusätzlich die Bremsen der einzelnen Abgleiche (Highscores 30 Min., Statistik 1 h).
 
+import { supabaseAdmin } from "@/lib/supabaseServer";
 import { sternConfigured } from "./client";
 import { readState, writeState, loadHomeMachines, loadRecentHighScores, type HomeSyncInfo } from "./store";
 import type { TitleLook } from "./homeMachines";
 import type { MyStats, TrophySummary } from "./stats";
 import type { TrophyHighlights } from "./trophy";
+
+// ---------- Spiel-Hintergrundbilder (Artwork) ----------
+// Stern liefert sie in den Erfolgs-Details je Spiel mit (trophy_detail:<id> → game.background, vom Statistik-Abgleich).
+
+const norm = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+async function loadBackgrounds(): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const r = await supabaseAdmin().from("stern_state").select("bg:value->game->background, name:value->game->name").like("key", "trophy_detail:%");
+  if (r.error) return out;
+  for (const row of (r.data || []) as { bg: unknown; name: unknown }[]) {
+    if (typeof row.bg === "string" && row.bg && typeof row.name === "string") out.set(norm(row.name), row.bg);
+  }
+  return out;
+}
+
+const bgOf = (bgs: Map<string, string>, name: string) => bgs.get(norm(name)) || null;
 
 // ---------- Highscores ----------
 
@@ -18,6 +36,7 @@ export type TvMachine = {
   online: boolean;
   lastPlayed: string | null;
   look: TitleLook | null;
+  background: string | null;
   scores: { rank: number; label: string; score: number; name: string }[];
 };
 export type TvNews = { title: string; score: number; name: string; rank: number | null; at: string };
@@ -26,12 +45,13 @@ export type SternTvData = { machines: TvMachine[]; news: TvNews[]; fetchedAt: st
 const RANK_LABEL = ["Grand Champion", "1.", "2.", "3.", "4."];
 
 export async function loadSternTv(): Promise<SternTvData> {
-  const [rows, sync, looks, stats, recent] = await Promise.all([
+  const [rows, sync, looks, stats, recent, bgs] = await Promise.all([
     loadHomeMachines(),
     readState<HomeSyncInfo>("home_sync"),
     readState<Record<string, TitleLook>>("title_looks"),
     readState<MyStats>("my_stats"),
     loadRecentHighScores(30),
+    loadBackgrounds(),
   ]);
   const fromStats = new Map((stats?.titles || []).map((t) => [t.name, t]));
   const machines: TvMachine[] = rows.map((m) => {
@@ -42,6 +62,7 @@ export async function loadSternTv(): Promise<SternTvData> {
       online: m.online,
       lastPlayed: m.lastPlayed,
       look,
+      background: bgOf(bgs, m.title),
       scores: (m.highScores || [])
         .slice()
         .sort((a, b) => a.rank - b.rank)
@@ -66,8 +87,8 @@ export type SternTvStats = {
   user: { username: string | null; initials: string | null; avatarUrl: string | null; color: string | null } | null;
   profile: { xp: number | null; achievements: number | null; gamesPlayed: number | null; daysPlayed: number | null; dayStreak: number | null; bestDayStreak: number | null; weekStreak: number | null } | null;
   badges: { name: string; url: string; count: number }[];
-  titles: { name: string; logo: string | null; from: string | null; to: string | null; best: number | null; avg: number | null; last: number | null; lastDate: string | null; percentile: number | null }[];
-  trophies: { name: string; logo: string | null; earned: number | null; total: number | null }[];
+  titles: { name: string; logo: string | null; background: string | null; from: string | null; to: string | null; best: number | null; avg: number | null; last: number | null; lastDate: string | null; percentile: number | null }[];
+  trophies: { name: string; logo: string | null; background: string | null; earned: number | null; total: number | null }[];
   rarest: { name: string; game: string; rarity: number; icon: string | null }[];
   recent: { name: string; game: string; date: string | null; icon: string | null }[];
   nextGoals: { name: string; game: string; rarity: number }[];
@@ -75,10 +96,11 @@ export type SternTvStats = {
 };
 
 export async function loadSternTvStats(): Promise<SternTvStats> {
-  const [stats, summary, highlights] = await Promise.all([
+  const [stats, summary, highlights, bgs] = await Promise.all([
     readState<MyStats>("my_stats"),
     readState<TrophySummary>("trophy_summary"),
     readState<TrophyHighlights>("trophy_highlights"),
+    loadBackgrounds(),
   ]);
   const p = summary?.profile;
   return {
@@ -94,6 +116,7 @@ export async function loadSternTvStats(): Promise<SternTvStats> {
       .map((t) => ({
         name: t.name,
         logo: t.wideLogo || t.squareLogo,
+        background: bgOf(bgs, t.name),
         from: t.gradientStart,
         to: t.gradientStop,
         best: t.stats?.max_score ?? null,
@@ -103,7 +126,7 @@ export async function loadSternTvStats(): Promise<SternTvStats> {
         percentile: t.stats?.score_percentile ?? null,
       }))
       .sort((a, b) => (b.lastDate || "").localeCompare(a.lastDate || "")),
-    trophies: (summary?.games || []).filter((g) => g.total).map((g) => ({ name: g.name, logo: g.logo, earned: g.earned, total: g.total })),
+    trophies: (summary?.games || []).filter((g) => g.total).map((g) => ({ name: g.name, logo: g.logo, background: bgOf(bgs, g.name), earned: g.earned, total: g.total })),
     rarest: (highlights?.rarest || []).slice(0, 6).map((l) => ({ name: l.name, game: l.game, rarity: l.rarity, icon: l.icon })),
     recent: (highlights?.recent || []).slice(0, 6).map((l) => ({ name: l.name, game: l.game, date: l.date, icon: l.icon })),
     nextGoals: (highlights?.nextGoals || []).slice(0, 5).map((l) => ({ name: l.name, game: l.game, rarity: l.rarity })),

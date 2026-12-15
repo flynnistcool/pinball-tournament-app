@@ -69,8 +69,15 @@ function TitlesSlide({ rows }: { rows: SternTvStats["titles"] }) {
       </div>
       {rows.map((t) => (
         <div key={t.name} className="grid flex-1 grid-cols-[440px_1fr_1fr_1fr_220px] items-center gap-6 rounded-3xl bg-slate-900/80 px-6 ring-1 ring-white/10">
-          <div className="flex h-full max-h-28 items-center justify-center rounded-2xl px-4 py-2" style={{ background: `linear-gradient(120deg, ${t.from || "#334155"}, ${t.to || "#0f172a"})` }}>
-            {t.logo ? <img src={t.logo} alt={t.name} className="max-h-20 max-w-full object-contain" /> : <span className="truncate text-3xl font-black">{t.name}</span>}
+          <div
+            className="flex h-full max-h-28 items-center justify-center rounded-2xl bg-cover bg-center px-4 py-2"
+            style={
+              t.background
+                ? { backgroundImage: `linear-gradient(rgba(2,6,23,.35), rgba(2,6,23,.35)), url("${t.background}")` }
+                : { background: `linear-gradient(120deg, ${t.from || "#334155"}, ${t.to || "#0f172a"})` }
+            }
+          >
+            {t.logo ? <img src={t.logo} alt={t.name} className="max-h-20 max-w-full object-contain drop-shadow-[0_0_6px_rgba(0,0,0,.95)] drop-shadow-[0_3px_10px_rgba(0,0,0,.8)]" /> : <span className="truncate text-3xl font-black">{t.name}</span>}
           </div>
           <span className="text-right text-5xl font-black tabular-nums text-amber-200">{num(t.best)}</span>
           <span className="text-right text-4xl tabular-nums text-slate-300">{num(t.avg)}</span>
@@ -92,8 +99,11 @@ function TrophiesSlide({ rows }: { rows: SternTvStats["trophies"] }) {
         const share = g.total ? Math.min(1, (g.earned || 0) / g.total) : 0;
         return (
           <div key={g.name} className="flex items-center gap-6 rounded-3xl bg-slate-900/80 px-6 py-4 ring-1 ring-white/10">
-            <div className="flex h-20 w-44 shrink-0 items-center justify-center rounded-2xl bg-white/10 px-2">
-              {g.logo ? <img src={g.logo} alt={g.name} className="max-h-16 max-w-full object-contain" /> : <span className="text-4xl">🏆</span>}
+            <div
+              className="flex h-20 w-44 shrink-0 items-center justify-center rounded-2xl bg-white/10 bg-cover bg-center px-2"
+              style={g.background ? { backgroundImage: `linear-gradient(rgba(2,6,23,.35), rgba(2,6,23,.35)), url("${g.background}")` } : undefined}
+            >
+              {g.logo ? <img src={g.logo} alt={g.name} className="max-h-16 max-w-full object-contain drop-shadow-[0_0_6px_rgba(0,0,0,.95)] drop-shadow-[0_3px_10px_rgba(0,0,0,.8)]" /> : <span className="text-4xl">🏆</span>}
             </div>
             <div className="min-w-0 flex-1">
               <div className="mb-2 truncate text-3xl font-bold">{g.name}</div>

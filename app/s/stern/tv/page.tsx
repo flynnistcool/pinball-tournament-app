@@ -14,11 +14,21 @@ function MachineCard({ m }: { m: TvMachine }) {
   const from = m.look?.gradientStart || "#334155";
   const to = m.look?.gradientStop || "#0f172a";
   return (
-    <div className="flex h-full min-h-0 overflow-hidden rounded-[32px] bg-slate-900/80 ring-1 ring-white/10">
-      {/* links: Logo in den Spielfarben */}
-      <div className="flex w-[300px] shrink-0 flex-col items-center justify-center gap-4 px-6" style={{ background: `linear-gradient(160deg, ${from}, ${to})` }}>
+    <div
+      className="flex h-full min-h-0 overflow-hidden rounded-[32px] bg-slate-900 bg-cover bg-center ring-1 ring-white/10"
+      style={
+        m.background
+          ? { backgroundImage: `linear-gradient(90deg, rgba(2,6,23,.15) 0%, rgba(2,6,23,.55) 22%, rgba(2,6,23,.88) 42%, rgba(2,6,23,.93) 100%), url("${m.background}")` }
+          : undefined
+      }
+    >
+      {/* links: Logo (über dem Spiel-Artwork, sonst in den Spielfarben) */}
+      <div
+        className="flex w-[300px] shrink-0 flex-col items-center justify-center gap-4 px-6"
+        style={m.background ? undefined : { background: `linear-gradient(160deg, ${from}, ${to})` }}
+      >
         {m.look?.wideLogo ? (
-          <img src={m.look.wideLogo} alt={m.title} className="max-h-40 max-w-full object-contain drop-shadow-[0_4px_12px_rgba(0,0,0,.5)]" />
+          <img src={m.look.wideLogo} alt={m.title} className="max-h-40 max-w-full object-contain drop-shadow-[0_0_6px_rgba(0,0,0,.95)] drop-shadow-[0_3px_10px_rgba(0,0,0,.8)]" />
         ) : (
           <span className="text-center text-4xl font-black drop-shadow">{m.title}</span>
         )}
