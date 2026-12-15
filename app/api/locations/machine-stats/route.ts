@@ -11,6 +11,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { isExcludedProfile, loadStatsExclusions } from "@/lib/statsExclusions";
 import { fetchAllIn } from "@/lib/supabaseChunks";
+import { loadFinaleGames } from "@/lib/finaleGamesServer";
 import {
   computeMachineStats,
   type MsLocationMachine,
@@ -77,6 +78,13 @@ export async function GET(req: Request) {
   );
   if (mpRes.error) return json({ ok: false, error: mpRes.error.message }, 500);
 
+  // 🏆 Finale-Spiele dieser beendeten Turniere zählen wie Matches (Matchplay ohne Extraball, ohne Bots/Platzhalter)
+  const ex = await loadStatsExclusions(sb);
+  for (const g of await loadFinaleGames(sb, { tournamentIds }, ex)) {
+    matchRes.data.push({ id: g.matchId, machine_id: g.machineId });
+    for (const p of g.players) mpRes.data.push({ match_id: g.matchId, player_id: p.playerId, position: p.position, score: p.score } as MsMatchPlayer);
+  }
+
   const pRes = await fetchAllIn<MsPlayer>(mpRes.data.map((x) => x.player_id), (chunk) =>
     sb.from("players").select("id, name, profile_id").in("id", chunk).order("id") as any
   );
@@ -100,7 +108,6 @@ export async function GET(req: Request) {
   if (runRes.error) return json({ ok: false, error: runRes.error.message }, 500);
 
   // 🛡️ Statistik-Schutz: Bots/Platzhalter raus; als falsch markierte Scores zählen nur ohne Score
-  const ex = await loadStatsExclusions(sb);
   const profileOfPlayer = new Map(pRes.data.map((p) => [String(p.id), p.profile_id ? String(p.profile_id) : null]));
   const countedMps = mpRes.data
     .filter((r) => !isExcludedProfile(ex, profileOfPlayer.get(String(r.player_id))))

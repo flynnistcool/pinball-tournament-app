@@ -10,6 +10,7 @@ import { fetchAllIn, fetchAllRows } from "@/lib/supabaseChunks";
 import { loadStatsExclusions } from "@/lib/statsExclusions";
 import { computeRivalStats, pairMachineStats, type PairMachineStat, type RivalRow, type RivalStat } from "@/lib/rivals";
 import { machineKey } from "@/lib/machineStats";
+import { FINALE_FORMAT, finaleDuelGroups, finaleGamesOfProfiles, loadFinaleGames } from "@/lib/finaleGamesServer";
 import { buildInsights, buildPairStates, type PairState, type RivalryInsight } from "@/lib/rivalryInsights";
 import { findDefenders, liveMachineSig, type DefenderCurrent } from "@/lib/titleDefender";
 
@@ -139,6 +140,14 @@ export async function GET(req: Request) {
     tournamentId: r.matches?.rounds?.tournament_id ?? null,
   }));
 
+  // 🏆 Finale-Spiele beendeter Turniere zählen mit (wie Matchplay ohne Extraball, ohne Bots/Platzhalter)
+  const finale = finaleGamesOfProfiles(await loadFinaleGames(sb, {}, ex), profileIds);
+  //    „nur Sieger bekannt“ → je Verlierer ein Duell (Verlierer untereinander zählen nicht)
+  for (const g of finale)
+    for (const grp of finaleDuelGroups(g))
+      for (const p of grp.players)
+        rows.push({ match_id: grp.matchId, profile_id: p.profileId, position: p.position, team: null, format: FINALE_FORMAT, at: g.at, tournamentId: g.tournamentId });
+
   const statsByProfile = new Map<string, RivalStat[]>();
   for (const prof of profileIds) statsByProfile.set(prof, computeRivalStats(prof, rows, ex.excludedProfileIds));
 
@@ -147,6 +156,12 @@ export async function GET(req: Request) {
   // ⚔️ Bilanz je Paar an jedem Flipper DIESER Location (Admin: aufgeklappter Spieler) – Fehler → leer
   const locationId = t.location_id ? String(t.location_id) : null;
   const mk = await loadMatchMachineKeys(sb, locationId, matchIds).catch(() => null);
+  if (mk)
+    for (const g of finale)
+      for (const grp of finaleDuelGroups(g)) {
+        mk.keyOfMatch.set(grp.matchId, g.machineName && g.locationId === locationId ? machineKey(g.machineName) : null);
+        mk.nameOfMatch.set(grp.matchId, g.machineName);
+      }
   const keyOfMatch = mk?.keyOfMatch ?? null;
   const rowsWithMachine = rows.map((r) => ({
     ...r,

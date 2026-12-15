@@ -4,6 +4,7 @@
 
 import { fetchAllIn } from "@/lib/supabaseChunks";
 import { duelOutcome, type RivalDuel } from "@/lib/botRival";
+import { loadFinaleGames } from "@/lib/finaleGamesServer";
 import type { supabaseAdmin } from "@/lib/supabaseServer";
 
 type Sb = ReturnType<typeof supabaseAdmin>;
@@ -61,7 +62,18 @@ export async function loadRivalDuels(
     byMatch.set(String(r.match_id), e);
   }
   const both = Array.from(byMatch.entries()).filter(([, e]) => e.owner && e.rival);
-  if (!both.length) return { duels: [], error: null };
+
+  // 🏆 Finale-Spiele beendeter Turniere, in denen beide gespielt haben (wie Matchplay ohne Extraball)
+  const finaleDuels: RivalDuel[] = [];
+  for (const g of await loadFinaleGames(sb, { tournamentIds: common })) {
+    const o = g.players.find((p) => ownerPlayers.has(p.playerId));
+    const r = g.players.find((p) => rivalPlayers.has(p.playerId));
+    if (!o || !r) continue;
+    const won = duelOutcome({ position: o.position, score: o.score }, { position: r.position, score: r.score });
+    if (won == null) continue;
+    finaleDuels.push({ at: g.at, round: null, tournament: `${g.tournamentName} · Finale`, machine: g.machineName, ownerWon: won, current: false });
+  }
+  if (!both.length) return { duels: finaleDuels, error: null };
 
   const ma = await fetchAllIn<{ id: string; round_id: string | null; machine_id: string | null }>(
     both.map(([id]) => id),
@@ -99,5 +111,6 @@ export async function loadRivalDuels(
       current: String(t.id) === String(opts.currentTournamentId ?? ""),
     });
   }
+  duels.push(...finaleDuels);
   return { duels, error: null };
 }

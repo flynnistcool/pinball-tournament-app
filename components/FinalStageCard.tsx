@@ -115,6 +115,8 @@ type Stage = {
   paused?: string[];
   /** ⚖️ Vorteil aus der Vorrunde (Kurztext) */
   advantage_text?: string;
+  /** 📈 Elo im Finale an (Standard) / aus */
+  elo_enabled?: boolean;
 };
 
 const SPLIT_TXT: Record<Stage["split"], string> = {
@@ -129,6 +131,20 @@ function PauseMark({ id }: { id: string | null | undefined }) {
   const paused = useContext(PausedCtx);
   if (!id || !paused.has(id)) return null;
   return <span className="ml-1 rounded bg-neutral-200 px-1 py-0.5 text-[10px] font-semibold text-neutral-600">⏸️ pausiert</span>;
+}
+
+/** 📈 Elo je Finalist (players.id): jetzt + Änderung im ganzen Turnier (Vorrunde + Finale) – aus /api/final-stage/state */
+type EloMap = Record<string, { now: number; delta: number }>;
+const EloCtx = createContext<EloMap>({});
+function EloMark({ id }: { id: string | null | undefined }) {
+  const elo = useContext(EloCtx);
+  const e = id ? elo[id] : undefined;
+  if (!e) return null;
+  return (
+    <span className="ml-1 whitespace-nowrap text-[11px] font-normal tabular-nums text-neutral-400" title="Elo jetzt">
+      Elo {Math.round(e.now)}
+    </span>
+  );
 }
 
 const fmt = (n: number | null) => (n == null ? "" : n.toLocaleString("de-DE"));
@@ -148,6 +164,7 @@ export default function FinalStageCard({
 }) {
   const [stage, setStage] = useState<Stage | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [elo, setElo] = useState<EloMap>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [showMachines, setShowMachines] = useState(false);
   // Platz im Kopf der Finale-Karte (erscheint, sobald page.tsx weiß, dass ein Finale existiert)
@@ -166,6 +183,7 @@ export default function FinalStageCard({
       }
       setErr(null);
       setStage(j.exists ? (j.stage as Stage) : null);
+      setElo(j.elo && typeof j.elo === "object" ? (j.elo as EloMap) : {});
       // 🏆 Leaderboard Finale (rechte Spalte) gleich mit aktualisieren
       window.dispatchEvent(new CustomEvent(FINAL_STAGE_EVENT, { detail: { code, json: j } }));
       onExistsChange?.(!!j.exists);
@@ -206,6 +224,7 @@ export default function FinalStageCard({
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.ok) setErr(j.error ?? "Speichern fehlgeschlagen");
+      else if (j.eloError) window.alert(`⚠️ Gespeichert – aber die Elo konnte nicht neu berechnet werden: ${j.eloError}`);
       await load();
     } finally {
       setBusyId(null);
@@ -235,6 +254,7 @@ export default function FinalStageCard({
         j = await r.json().catch(() => ({}));
       }
       if (!r.ok || !j.ok) setErr(j.error ?? "Speichern fehlgeschlagen");
+      else if (j.eloError) window.alert(`⚠️ Gespeichert – aber die Elo konnte nicht neu berechnet werden: ${j.eloError}`);
       await load();
     } finally {
       setBusyId(null);
@@ -264,6 +284,7 @@ export default function FinalStageCard({
         j = await r.json().catch(() => ({}));
       }
       if (!r.ok || !j.ok) setErr(j.error ?? "Speichern fehlgeschlagen");
+      else if (j.eloError) window.alert(`⚠️ Gespeichert – aber die Elo konnte nicht neu berechnet werden: ${j.eloError}`);
       await load();
     } finally {
       setBusyId(null);
@@ -283,6 +304,36 @@ export default function FinalStageCard({
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.ok) setErr(j.error ?? "Speichern fehlgeschlagen");
+      else if (j.eloError) window.alert(`⚠️ Gespeichert – aber die Elo konnte nicht neu berechnet werden: ${j.eloError}`);
+      await load();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  // 📈 Elo im Finale an/aus – rechnet die Elo des Turniers sofort neu
+  async function toggleElo() {
+    if (locked || !stage) return;
+    const next = stage.elo_enabled === false;
+    if (
+      !window.confirm(
+        next
+          ? "📈 Elo im Finale EINschalten? Alle Finale-Spiele zählen dann für die Elo (wie Vorrunden-Duelle)."
+          : "📈 Elo im Finale AUSschalten? Die Finale-Spiele zählen dann nicht für die Elo – schon gebuchte Finale-Elo wird zurückgerechnet."
+      )
+    )
+      return;
+    setBusyId("elo");
+    setErr(null);
+    try {
+      const r = await fetch("/api/final-stage/elo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, enabled: next }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) window.alert(j.error ?? "Speichern fehlgeschlagen");
+      else if (j.eloError) window.alert(`⚠️ Gespeichert – aber die Elo konnte nicht neu berechnet werden: ${j.eloError}`);
       await load();
     } finally {
       setBusyId(null);
@@ -299,6 +350,7 @@ export default function FinalStageCard({
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.ok) setErr(j.error ?? "Abbrechen fehlgeschlagen");
+    else if (j.eloError) window.alert(`⚠️ Finale abgebrochen – aber die Elo konnte nicht neu berechnet werden: ${j.eloError}`);
     await load();
   }
 
@@ -356,6 +408,18 @@ export default function FinalStageCard({
       </button>
       <button
         type="button"
+        disabled={locked || busyId === "elo"}
+        onClick={toggleElo}
+        className={
+          "rounded-lg border px-2 py-1 text-xs disabled:opacity-40 " +
+          (stage.elo_enabled === false ? "bg-white text-neutral-500" : "border-emerald-300 bg-emerald-50 text-emerald-800")
+        }
+        title="Zählen die Finale-Spiele für die Elo? (jedes Spiel = Duell wie in der Vorrunde; kampflos zählt nie)"
+      >
+        📈 Elo im Finale: {stage.elo_enabled === false ? "aus" : "an"}
+      </button>
+      <button
+        type="button"
         disabled={locked}
         onClick={cancelStage}
         className="rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-xs text-red-700 disabled:opacity-40"
@@ -370,6 +434,7 @@ export default function FinalStageCard({
     .filter(Boolean);
   return (
     <PausedCtx.Provider value={new Set(stage.paused ?? [])}>
+    <EloCtx.Provider value={elo}>
     <div className="space-y-4">
       {slot ? createPortal(actions, slot) : null}
       {pausedNames.length && stage.status === "open" ? (
@@ -395,6 +460,7 @@ export default function FinalStageCard({
               : `${SPLIT_TXT[stage.split]}${stage.round_trip ? " · Hin- und Rückrunde" : ""} · Punkte = Siege + Startbonus · Gleichstand → Vorrunden-Platz`}
           </div>
           {stage.advantage_text ? <div className="text-xs text-violet-700">⚖️ {stage.advantage_text}</div> : null}
+          <div className="text-xs font-semibold text-neutral-600">🚫 Im Finale wird immer ohne Extraball gespielt</div>
         </div>
         {slot ? null : actions}
       </div>
@@ -514,6 +580,7 @@ export default function FinalStageCard({
                   <div className="col-span-5 truncate">
                     {s.name} <span className="text-[11px] font-normal text-neutral-400">V#{s.qual_rank}</span>
                 <PauseMark id={s.id} />
+                <EloMark id={s.id} />
                   </div>
                   <div className="col-span-1 text-right tabular-nums">{s.wins}</div>
                   <div className="col-span-2 text-right tabular-nums text-amber-700">{s.bonus ? `+${fmtPts(s.bonus)}` : "–"}</div>
@@ -568,10 +635,11 @@ export default function FinalStageCard({
       })}
 
       <div className="text-[11px] text-neutral-500">
-        Hinweis: Die Endplätze im Turnier übernimmt das Finale erst in einem späteren Schritt – bis dahin zählt beim
-        Turnier-Abschluss weiter die Vorrunde.
+        🏆 Beim „Turnier beenden“ zählt die Finale-Tabelle als Endstand (Turnierpunkte danach) – wer kein Finale spielt,
+        behält seinen Vorrunden-Platz. Läuft das Finale beim Beenden noch, wird es gelöscht und die Vorrunde zählt.
       </div>
     </div>
+    </EloCtx.Provider>
     </PausedCtx.Provider>
   );
 }
@@ -679,9 +747,11 @@ function DuelBox({
         <div className="text-base font-bold">
           {L.p.name} <span className="text-[11px] font-normal text-neutral-400">V#{L.p.qual_rank}</span>
           <PauseMark id={L.p.id} />
+          <EloMark id={L.p.id} />
           <span className="mx-1 font-normal text-neutral-400">gegen</span>
           {R.p.name} <span className="text-[11px] font-normal text-neutral-400">V#{R.p.qual_rank}</span>
           <PauseMark id={R.p.id} />
+          <EloMark id={R.p.id} />
         </div>
       </div>
       <div className="text-xs text-sky-800">{roleText}</div>
@@ -796,6 +866,7 @@ function RaceBlock({
                 {champ ? "👑 " : ""}
                 {s.name} <span className="text-[11px] font-normal text-neutral-400">V#{s.qual_rank}</span>
                 <PauseMark id={s.id} />
+                <EloMark id={s.id} />
               </div>
               <div className="flex flex-1 gap-1">
                 {Array.from({ length: target }, (_, i) => (
@@ -1058,6 +1129,7 @@ function KoMatchBox({
           {won ? "🏆 " : ""}
           {p.name} <span className="text-[11px] font-normal text-neutral-400">V#{p.qual_rank}</span>
           <PauseMark id={p.id} />
+          <EloMark id={p.id} />
         </div>
         <div className="flex gap-0.5">
           {Array.from({ length: need }, (_, i) => (

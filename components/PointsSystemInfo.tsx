@@ -176,7 +176,7 @@ function PointsSystemDialog({
             – wer zuerst <b>{SUPER_FINAL_TARGET}</b> hat, gewinnt.
           </div>
           <div className="mt-1 text-sm text-neutral-700">
-            Der Superfinale-Sieger bekommt <b>+{SUPER_FINAL_TP_BONUS} TP</b> 🔥 zusätzlich.
+            Die Superfinale-Plätze sind der Endstand – danach richten sich die Turnierpunkte (bis 14.12.2026: Sieger +{SUPER_FINAL_TP_BONUS} TP 🔥).
           </div>
         </section>
       </div>
@@ -212,7 +212,7 @@ export function PointsSystemTvChips({
       </span>
       {showSuperFinal ? (
         <span className={chip}>
-          🔥 Superfinale <b className="font-bold text-white">+{SUPER_FINAL_TP_BONUS}</b>
+          🔥 Superfinale <b className="font-bold text-white">= Endstand</b>
         </span>
       ) : null}
     </>

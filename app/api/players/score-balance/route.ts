@@ -11,6 +11,7 @@ import { fetchAllIn } from "@/lib/supabaseChunks";
 import { loadMachineRecords } from "@/lib/feedContextServer";
 import { playMinutesOf } from "@/lib/playMinutes";
 import { computeScoreBalance, type BalanceRow, type BalanceSummary } from "@/lib/scoreBalance";
+import { FINALE_FORMAT, FINALE_MATCH_PREFIX, loadFinaleGames } from "@/lib/finaleGamesServer";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -95,7 +96,17 @@ export async function GET(req: Request) {
       );
     if (mpRes.error) return fail(`Scores laden fehlgeschlagen: ${mpRes.error.message}`, 500);
     const mps = mpRes.data.filter((r) => r.stats_ignored !== true && Number(r.score) > 0);
-    if (!mps.length) return NextResponse.json({ ok: true, groups: [], summary: null });
+
+    // 🏆 eigene Finale-Scores beendeter Turniere (mit Location) – eigene Gruppe „· Finale“, Vergleich = Matchplay ohne Extraball
+    const myPlayerIds = new Set(players.map((p) => String(p.id)));
+    const tWithLoc = new Map(tRes.data.filter((t) => t.location_id).map((t) => [String(t.id), t]));
+    const finaleItems = (await loadFinaleGames(sb, { tournamentIds: Array.from(tWithLoc.keys()) })).flatMap((g) => {
+      const me = g.players.find((p) => myPlayerIds.has(p.playerId));
+      const t = tWithLoc.get(g.tournamentId);
+      if (!me || !t || me.score == null || !(me.score > 0)) return [];
+      return [{ g, me, t }];
+    });
+    if (!mps.length && !finaleItems.length) return NextResponse.json({ ok: true, groups: [], summary: null });
 
     // 4) Matches + Runden (für die Reihenfolge)
     const mRes = await fetchAllIn<Match>(
@@ -113,25 +124,40 @@ export async function GET(req: Request) {
 
     // 5) die letzten 10: neuestes Turnier zuerst, darin höchste Runde zuerst
     const ms = (iso: string | null | undefined) => (iso ? new Date(iso).getTime() || 0 : 0);
-    const sorted = mps
-      .filter((r) => matchById.has(String(r.match_id)))
-      .map((r) => {
-        const m = matchById.get(String(r.match_id)) as Match;
-        const t = tById.get(tournamentOfPlayer.get(String(r.player_id)) as string) as Tournament;
-        return { r, m, t, round: roundNo.get(String(m.round_id)) ?? 0 };
-      })
+    const finaleRows = finaleItems
+      .sort((a, b) => String(a.g.at ?? "").localeCompare(String(b.g.at ?? "")))
+      .map(({ g, me, t }, i) => ({
+        r: { match_id: g.matchId, player_id: me.playerId, score: me.score } as Mp,
+        m: { id: g.matchId, round_id: FINALE_MATCH_PREFIX + t.id, machine_id: g.machineId } as Match,
+        t: t as Tournament,
+        round: 100000 + i, // Finale nach der Vorrunde
+        finale: true,
+      }));
+    const sorted = [
+      ...mps
+        .filter((r) => matchById.has(String(r.match_id)))
+        .map((r) => {
+          const m = matchById.get(String(r.match_id)) as Match;
+          const t = tById.get(tournamentOfPlayer.get(String(r.player_id)) as string) as Tournament;
+          return { r, m, t, round: roundNo.get(String(m.round_id)) ?? 0, finale: false };
+        }),
+      ...finaleRows,
+    ]
       .sort((a, b) => ms(b.t.created_at) - ms(a.t.created_at) || b.round - a.round)
       .slice(0, LAST_N);
 
     // 6) je Turnier: Vergleichswerte wie im Turnier (Stand Turnierstart) + Zeilen
     const groups: ScoreBalanceGroup[] = [];
-    for (const tId of Array.from(new Set(sorted.map((x) => String(x.t.id))))) {
-      const items = sorted.filter((x) => String(x.t.id) === tId);
+    const groupKey = (x: { t: Tournament; finale: boolean }) => (x.finale ? FINALE_MATCH_PREFIX : "") + String(x.t.id);
+    for (const tId of Array.from(new Set(sorted.map(groupKey)))) {
+      const items = sorted.filter((x) => groupKey(x) === tId);
       const t = items[0].t;
+      const isFinale = items[0].finale;
       const refs = await loadMachineRecords(
         sb,
-        { id: String(t.id), location_id: t.location_id ? String(t.location_id) : null, format: t.format ?? null },
-        { before: t.created_at ? String(t.created_at) : null }
+        // Finale: Vergleich wie Matchplay ohne Extraball (Timeplay/DYP-Vorrunde egal – das Finale ist ein ganzes Spiel)
+        { id: String(t.id), location_id: t.location_id ? String(t.location_id) : null, format: isFinale ? FINALE_FORMAT : t.format ?? null },
+        { before: t.created_at ? String(t.created_at) : null, finale: isFinale }
       );
       const machineIds = Array.from(new Set(items.map((x) => String(x.m.machine_id ?? "")).filter(Boolean)));
       const { data: machines, error: maErr } = machineIds.length
@@ -143,7 +169,7 @@ export async function GET(req: Request) {
         playerId,
         players: [{ id: playerId, profile_id: profileId }],
         machines: (machines ?? []) as { id: string; name: string | null; icon_emoji?: string | null }[],
-        rounds: items.map((x) => ({ id: String(x.m.round_id), number: x.round })),
+        rounds: items.map((x) => ({ id: String(x.m.round_id), number: x.finale ? null : x.round })),
         matches: items.map((x) => ({ id: String(x.m.id), round_id: String(x.m.round_id), machine_id: x.m.machine_id })),
         match_players: items.map((x) => ({ match_id: String(x.r.match_id), player_id: playerId, score: x.r.score })),
         personal: refs.personal ?? {},
@@ -152,10 +178,10 @@ export async function GET(req: Request) {
       });
       if (bal.rows.length) groups.push({
           tournamentId: tId,
-          tournamentName: t.name ?? null,
+          tournamentName: isFinale ? `${t.name ?? "Turnier"} · Finale` : t.name ?? null,
           createdAt: t.created_at ?? null,
-          format: t.format ?? null,
-          playMinutes: playMinutesOf(t.format, t.play_minutes ?? null),
+          format: isFinale ? FINALE_FORMAT : t.format ?? null,
+          playMinutes: isFinale ? null : playMinutesOf(t.format, t.play_minutes ?? null),
           rows: bal.rows,
         });
     }

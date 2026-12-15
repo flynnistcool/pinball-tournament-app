@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { isExcludedProfile, loadHumanMatchContext, loadHumanResultsContext, loadStatsExclusions } from "@/lib/statsExclusions";
 import { fetchAllIn, fetchAllRows } from "@/lib/supabaseChunks";
+import { loadFinaleGames } from "@/lib/finaleGamesServer";
 
 
 export const dynamic = "force-dynamic";
@@ -111,6 +112,17 @@ export async function POST(req: Request) {
 
   const unionIds = Array.from(new Set([...aPlayerIds, ...bPlayerIds]));
 
+  // 🏆 Finale-Spiele beendeter Turniere, in denen beide gespielt haben (wie Matchplay ohne Extraball)
+  const finaleBoth = (await loadFinaleGames(sb, {}, ex))
+    .map((g) => ({
+      g,
+      pa: g.players.find((p) => p.profileId === String(profileAId)) ?? null,
+      pb: g.players.find((p) => p.profileId === String(profileBId)) ?? null,
+    }))
+    .filter((x) => x.pa && x.pb)
+    // 👑 nur Sieger bekannt: zwei Verlierer zählen gegeneinander nicht
+    .filter((x) => !x.g.winnerOnly || x.pa.position === 1 || x.pb.position === 1);
+
   // ---- Matches: Head-to-Head ----
   // (>1000 Zeilen / lange ID-Listen: in Paketen + seitenweise laden)
   const { data: unionMp, error: mp0Err } = await fetchAllIn(unionIds, (chunk) =>
@@ -143,7 +155,7 @@ export async function POST(req: Request) {
     .filter(([_, v]) => v.hasA && v.hasB)
     .map(([mid]) => mid);
 
-  if (matchIdsBoth.length === 0) {
+  if (matchIdsBoth.length === 0 && finaleBoth.length === 0) {
     // Matches 0 => Turniere sind sehr wahrscheinlich auch 0, aber wir geben payload zurück.
     return noStoreJson(payload);
   }
@@ -205,6 +217,24 @@ export async function POST(req: Request) {
     }
   }
 
+  for (const { g, pa, pb } of finaleBoth) {
+    const posA = pa.position;
+    const posB = pb.position;
+    payload.matches.togetherAny.count++;
+    if (posA === 1) payload.matches.togetherAny.aFirsts++;
+    if (posB === 1) payload.matches.togetherAny.bFirsts++;
+    const r = cmp(posA, posB);
+    if (r < 0) payload.matches.togetherAny.aBeatsB++;
+    else if (r > 0) payload.matches.togetherAny.bBeatsA++;
+    else payload.matches.togetherAny.draws++;
+    if (g.players.length === 2) {
+      payload.matches.oneVsOne.count++;
+      if (r < 0) payload.matches.oneVsOne.aWins++;
+      else if (r > 0) payload.matches.oneVsOne.bWins++;
+      else payload.matches.oneVsOne.draws++;
+    }
+  }
+
   // ---- 🎰 Bilanz je Flipper (Nutzer 2026-12-01): Matches, in denen BEIDE einen Score hatten → wer lag vorne? ----
   try {
     const { data: mRows } = await fetchAllIn(matchIdsBoth, (chunk) =>
@@ -234,6 +264,24 @@ export async function POST(req: Request) {
       const key = name.toLowerCase().replace(/\s+/g, " ");
       const e = byMachine.get(key) ?? { name, icon: mach?.icon_emoji ?? null, n: 0, aHigher: 0, bHigher: 0, aSum: 0, bSum: 0, aBest: 0, bBest: 0 };
       if (!e.icon && mach?.icon_emoji) e.icon = mach.icon_emoji;
+      e.n++;
+      if (sa > sb2) e.aHigher++;
+      else if (sb2 > sa) e.bHigher++;
+      e.aSum += sa;
+      e.bSum += sb2;
+      e.aBest = Math.max(e.aBest, sa);
+      e.bBest = Math.max(e.bBest, sb2);
+      byMachine.set(key, e);
+    }
+    // 🏆 Finale-Spiele mit Score von beiden
+    for (const { g, pa, pb } of finaleBoth) {
+      const sa = pa.score;
+      const sb2 = pb.score;
+      const name = String(g.machineName ?? "").trim();
+      if (sa == null || sb2 == null || !name) continue;
+      const key = name.toLowerCase().replace(/\s+/g, " ");
+      const e = byMachine.get(key) ?? { name, icon: g.machineIcon ?? null, n: 0, aHigher: 0, bHigher: 0, aSum: 0, bSum: 0, aBest: 0, bBest: 0 };
+      if (!e.icon && g.machineIcon) e.icon = g.machineIcon;
       e.n++;
       if (sa > sb2) e.aHigher++;
       else if (sb2 > sa) e.bHigher++;

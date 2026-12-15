@@ -28,9 +28,16 @@ export default function KoPodium({
           {p ? p.name : "?"}
         </div>
         {p?.qual_rank ? <div className="mb-1 text-[10px] text-neutral-400">V#{p.qual_rank}</div> : null}
-        <div className={`flex w-full flex-col items-center justify-start rounded-t-lg pt-1 ${h} ${p ? color : "bg-neutral-200"}`}>
-          <div className="text-xl">{medal}</div>
-          <div className="text-xs font-black text-white/90">{from + r - 1}.</div>
+        <div
+          className={`relative flex w-full flex-col items-center justify-start overflow-hidden rounded-t-xl pt-1.5 ${h} ${
+            p ? `bg-gradient-to-b ${color} shadow-lg ring-1 ring-inset ring-white/40` : "bg-gradient-to-b from-neutral-100 to-neutral-200"
+          }`}
+        >
+          {/* Glanz oben */}
+          {p ? <div className="pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-white/45 to-transparent" /> : null}
+          {p ? <div className="pointer-events-none absolute -left-6 top-0 h-full w-5 rotate-12 bg-white/25 blur-[2px]" /> : null}
+          <div className="relative text-xl drop-shadow">{medal}</div>
+          <div className={"relative text-sm font-black " + (p ? "text-neutral-700" : "text-neutral-400")}>{from + r - 1}.</div>
         </div>
       </div>
     );
@@ -40,9 +47,9 @@ export default function KoPodium({
     <div className="flex flex-wrap items-end justify-center gap-6">
       {/* Podest */}
       <div className="flex items-end gap-1">
-        {step(2, "h-16", "bg-slate-400", "🥈")}
-        {step(1, "h-24", "bg-amber-400", "🥇")}
-        {step(3, "h-12", "bg-orange-400", "🥉")}
+        {step(2, "h-16", "from-slate-100 via-slate-200 to-slate-300 shadow-slate-400/40", "🥈")}
+        {step(1, "h-24", "from-yellow-100 via-amber-200 to-amber-400 shadow-amber-400/50", "🥇")}
+        {step(3, "h-12", "from-orange-100 via-orange-200 to-orange-400 shadow-orange-400/40", "🥉")}
       </div>
 
       {/* weitere Plätze */}

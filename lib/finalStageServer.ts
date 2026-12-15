@@ -46,6 +46,8 @@ export type StageRow = {
   blocked_machine_ids: string[] | null;
   /** ⚖️ Vorteil aus der Vorrunde (null = Standard des Formats) */
   advantage: unknown;
+  /** 📈 Elo im Finale (null/fehlt = an) */
+  elo_enabled?: boolean | null;
   created_at: string;
   finished_at: string | null;
 };
@@ -129,7 +131,8 @@ export async function loadStage(sb: SupabaseClient, tournamentId: string): Promi
   {
     const q = (cols: string) =>
       sb.from("final_stages").select(cols).eq("tournament_id", tournamentId).order("created_at", { ascending: false }).limit(1).maybeSingle();
-    let r: any = await q(`${BASE}, target_points, best_of, third_place, blocked_machine_ids, advantage`);
+    let r: any = await q(`${BASE}, target_points, best_of, third_place, blocked_machine_ids, advantage, elo_enabled`);
+    if (r.error) r = await q(`${BASE}, target_points, best_of, third_place, blocked_machine_ids, advantage`);
     if (r.error) r = await q(`${BASE}, target_points, best_of, third_place, blocked_machine_ids`);
     if (r.error) r = await q(`${BASE}, target_points, best_of, third_place`);
     if (r.error) r = await q(`${BASE}, target_points`);
@@ -270,6 +273,7 @@ export function stageView(loaded: LoadedStage, machines: { id: string; name: str
     third_place: isKo ? !!stage.third_place : null,
     /** ⚖️ Vorteil aus der Vorrunde + Kurztext für den Kopf */
     advantage: advOf(stage),
+    elo_enabled: stage.elo_enabled !== false,
     advantage_text: advantageSummary(advOf(stage), stage.kind, stage.round_trip),
     machines,
     /** ⏸️ pausierte Finalisten */

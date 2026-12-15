@@ -8,6 +8,7 @@ import { loadOpenAdventureScope } from "@/lib/adventureStatsScope";
 import { machineKey } from "@/lib/machineStats";
 import { effectiveMinutes } from "@/lib/playMinutes";
 import type { BotRawSample } from "@/lib/botScore";
+import { FINALE_FORMAT, loadFinaleGames } from "@/lib/finaleGamesServer";
 import type { supabaseAdmin } from "@/lib/supabaseServer";
 
 type Sb = ReturnType<typeof supabaseAdmin>;
@@ -65,8 +66,14 @@ export async function loadBotSamples(
   );
   if (mp.error) return { samples: [], error: `Scores laden fehlgeschlagen: ${mp.error.message}` };
 
+  // 🏆 Finale-Spiele beendeter Turniere an diesem Flipper (Matchplay ohne Extraball, Spiele mit Bots/Platzhaltern fallen ganz weg)
+  const finale = (await loadFinaleGames(sb, { tournamentIds: tIds })).filter((g) => machineKey(g.machineName) === key);
+  const finaleScores = finale.flatMap((g) =>
+    g.players.filter((p) => p.score != null && p.score > 0).map((p) => ({ g, playerId: p.playerId, score: p.score as number }))
+  );
+
   const pl = await fetchAllIn<{ id: string; name: string | null; profile_id: string | null }>(
-    Array.from(new Set(mp.data.map((r) => String(r.player_id)))),
+    Array.from(new Set([...mp.data.map((r) => String(r.player_id)), ...finaleScores.map((x) => x.playerId)])),
     (chunk) => sb.from("players").select("id, name, profile_id").in("id", chunk).order("id")
   );
   if (pl.error) return { samples: [], error: `Spieler laden fehlgeschlagen: ${pl.error.message}` };
@@ -81,7 +88,7 @@ export async function loadBotSamples(
   const botIds = new Set(pr.data.filter((p) => p.is_bot).map((p) => String(p.id)));
   const placeholderIds = new Set(pr.data.filter((p) => p.exclude_from_stats).map((p) => String(p.id)));
 
-  const usedTournamentIds = Array.from(new Set(Array.from(tByMatch.values()).filter(Boolean)));
+  const usedTournamentIds = Array.from(new Set([...Array.from(tByMatch.values()), ...finale.map((g) => g.tournamentId)].filter(Boolean)));
   const tr = await fetchAllIn<{
     tournament_id: string;
     profile_id: string;
@@ -127,6 +134,31 @@ export async function loadBotSamples(
       playerId: String(row.player_id),
       profileId: profId,
       playMinutes: effectiveMinutes(t.format, t.play_minutes),
+    });
+  }
+  for (const x of finaleScores) {
+    const t: any = tById.get(x.g.tournamentId);
+    if (!t) continue;
+    const p = playerById.get(x.playerId);
+    const profId = p?.profile_id ? String(p.profile_id) : null;
+    const r = profId ? ratingOf.get(`${x.g.tournamentId}|${profId}`) : undefined;
+    samples.push({
+      score: x.score,
+      elo: r?.rating_before != null ? Number(r.rating_before) : null,
+      provisionalBefore: r?.provisional_before != null ? Number(r.provisional_before) : null,
+      matchesBefore: r?.matches_before != null ? Number(r.matches_before) : null,
+      isBot: false,
+      format: FINALE_FORMAT,
+      extraball: false,
+      playerName: String(p?.name ?? "?"),
+      tournamentName: `${String(t.name ?? "?")} · Finale`,
+      date: t.created_at ?? null,
+      placeholder: false,
+      scoreIgnored: false,
+      matchId: x.g.matchId,
+      playerId: x.playerId,
+      profileId: profId,
+      playMinutes: effectiveMinutes(FINALE_FORMAT, null),
     });
   }
   return { samples, error: null };

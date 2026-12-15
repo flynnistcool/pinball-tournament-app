@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { fetchAllRows } from "@/lib/supabaseChunks";
 import { isExcludedProfile, loadHumanMatchContext, loadStatsExclusions } from "@/lib/statsExclusions";
+import { finaleGamesOfProfiles, loadFinaleGames } from "@/lib/finaleGamesServer";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -119,6 +120,25 @@ export async function POST(req: Request) {
         return { ...r, position: pos };
       })
       .filter(Boolean)) as Row[];
+
+    // 🏆 Finale-Spiele beendeter Turniere (wie Matchplay ohne Extraball, ohne Bots/Platzhalter)
+    for (const g of finaleGamesOfProfiles(await loadFinaleGames(sb, {}, ex), [profileId])) {
+      const me = g.players.find((p) => p.profileId === String(profileId));
+      if (!me) continue;
+      rows.push({
+        match_id: g.matchId,
+        player_id: me.playerId,
+        position: me.position,
+        matches: {
+          id: g.matchId,
+          created_at: g.at,
+          machine_id: g.machineId,
+          machines: g.machineId ? { id: g.machineId, name: g.machineName ?? "" } : null,
+          rounds: { tournament_id: g.tournamentId, tournaments: { location_id: g.locationId, locations: g.locationName ? { name: g.locationName } : null } },
+        },
+        players: { profile_id: String(profileId) },
+      } as any);
+    }
 
 
     // Aggregation pro (LocationNameNormalized + MachineNameNormalized)

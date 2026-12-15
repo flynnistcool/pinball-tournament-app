@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { fetchAllRows } from "@/lib/supabaseChunks";
 import { isExcludedProfile, loadHumanMatchContext, loadStatsExclusions } from "@/lib/statsExclusions";
+import { finaleGamesOfProfiles, loadFinaleGames } from "@/lib/finaleGamesServer";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -95,6 +96,12 @@ export async function POST(req: Request) {
         return { ...r, position: pos };
       })
       .filter(Boolean)) as MPRow[];
+
+    // 🏆 Finale-Spiele beendeter Turniere zählen als Matches (Matchplay ohne Extraball, ohne Bots/Platzhalter)
+    for (const g of finaleGamesOfProfiles(await loadFinaleGames(sb, {}, ex), [profileId])) {
+      const me = g.players.find((p) => p.profileId === String(profileId));
+      if (me) rows.push({ match_id: g.matchId, player_id: me.playerId, position: me.position } as any);
+    }
 
     // nur gewertete Matches (Platz vergeben) – offene Matches sind weder Sieg noch Niederlage
     const matchesPlayed = rows.filter((r) => typeof r.position === "number").length;

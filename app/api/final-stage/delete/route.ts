@@ -3,6 +3,7 @@
 
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
+import { recalcTournamentEloSafe } from "@/lib/eloRecalcServer";
 import { tournamentIdByCode } from "@/lib/finalStageServer";
 
 export const dynamic = "force-dynamic";
@@ -20,5 +21,7 @@ export async function POST(req: Request) {
   // Spieler + Duelle gehen per „on delete cascade“ mit
   const { error } = await sb.from("final_stages").delete().eq("tournament_id", tid);
   if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
-  return NextResponse.json({ ok: true });
+  // 📈 Elo der Finale-Spiele wieder herausrechnen (Buchungsprinzip)
+  const elo = await recalcTournamentEloSafe(sb, { tournamentId: tid });
+  return NextResponse.json({ ok: true, ...(elo.status !== 200 ? { eloError: elo.body?.error ?? "Elo-Fehler" } : {}) });
 }

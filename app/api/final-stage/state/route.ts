@@ -38,8 +38,46 @@ export async function GET(req: Request) {
         all_machines: all.map((m) => ({ ...m, blocked: blocked.has(m.id) })),
       },
       overall: stageOverall(loaded),
+      // 📈 Elo der Finalisten: jetzt + Änderung im ganzen Turnier (schon gebucht, nichts neu gerechnet)
+      elo: await finalistElo(sb, tid, loaded.players.map((p) => p.player_id)).catch(() => ({})),
     });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message ?? e) }, { status: 500 });
   }
+}
+
+/**
+ * 📈 Elo je Finalist (players.id): now = Elo nach diesem Turnier (Start + gebucht), delta = Änderung im ganzen Turnier
+ * (Vorrunde + Finale). Ohne Buchungs-Spalte (applied_rating) oder für 🤖 Bots: kein Eintrag.
+ */
+async function finalistElo(
+  sb: ReturnType<typeof supabaseAdmin>,
+  tournamentId: string,
+  playerIds: string[]
+): Promise<Record<string, { now: number; delta: number }>> {
+  if (!playerIds.length) return {};
+  const [{ data: pl }, tr] = await Promise.all([
+    sb.from("players").select("id, profile_id").in("id", playerIds),
+    sb.from("tournament_ratings").select("profile_id, rating_before, applied_rating").eq("tournament_id", tournamentId),
+  ]);
+  if (tr.error) return {};
+  const byProfile = new Map(
+    ((tr.data ?? []) as { profile_id: string | null; rating_before: number | null; applied_rating: number | null }[]).map((r) => [
+      String(r.profile_id ?? ""),
+      r,
+    ])
+  );
+  const profIds = ((pl ?? []) as { profile_id: string | null }[]).map((p) => String(p.profile_id ?? "")).filter(Boolean);
+  const { data: bots } = profIds.length ? await sb.from("profiles").select("id").in("id", profIds).eq("is_bot", true) : { data: [] };
+  const botIds = new Set(((bots ?? []) as { id: string }[]).map((b) => String(b.id)));
+  const out: Record<string, { now: number; delta: number }> = {};
+  for (const p of (pl ?? []) as { id: string; profile_id: string | null }[]) {
+    const prof = String(p.profile_id ?? "");
+    if (!prof || botIds.has(prof)) continue;
+    const r = byProfile.get(prof);
+    const before = r?.rating_before == null ? NaN : Number(r.rating_before);
+    const delta = r?.applied_rating == null ? NaN : Number(r.applied_rating);
+    if (Number.isFinite(before) && Number.isFinite(delta)) out[String(p.id)] = { now: before + delta, delta };
+  }
+  return out;
 }
