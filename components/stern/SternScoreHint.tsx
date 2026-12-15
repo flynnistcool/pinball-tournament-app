@@ -125,14 +125,53 @@ export function SternPhoneHint({
   onUse: (score: number) => void;
 }) {
   const slot = useSternSlot(code, matchId, playerId);
+  const active = Boolean(store.get(code)?.active);
   const filled = useRef<number | null>(null);
+  const [check, setCheck] = useState<{ busy: boolean; note: string | null }>({ busy: false, note: null });
   useEffect(() => {
     if (autoFill && slot && current === null && filled.current !== slot.score) {
       filled.current = slot.score;
       onUse(slot.score);
     }
   }, [autoFill, slot, current, onUse]);
-  if (!slot) return null;
+  if (!slot && !active) return null;
+
+  // „⭐ bei Stern nachsehen“: sofort holen (Server bremst: höchstens alle 15 s für alle zusammen)
+  async function lookNow() {
+    setCheck({ busy: true, note: null });
+    let note: string | null = null;
+    try {
+      const j = (await (
+        await fetch("/api/public/stern-check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) })
+      ).json()) as { ok?: boolean; error?: string };
+      if (!j?.ok) note = j?.error || "Hat nicht geklappt";
+      await refresh(code);
+      if (!note && !store.get(code)?.slots[`${matchId}|${playerId}`]) note = "Noch nichts da – Stern braucht ca. 1 Minute nach Spielende.";
+    } catch {
+      note = "Server nicht erreichbar";
+    }
+    setCheck({ busy: false, note });
+  }
+
+  const lookButton = active ? (
+    <button
+      type="button"
+      disabled={check.busy}
+      onClick={() => void lookNow()}
+      className="rounded-full border border-amber-400 bg-white px-2 py-0.5 font-semibold disabled:opacity-60"
+    >
+      {check.busy ? "⭐ …" : slot ? "⭐ neu nachsehen" : "⭐ bei Stern nachsehen"}
+    </button>
+  ) : null;
+
+  if (!slot) {
+    return (
+      <div className="mt-1.5 flex flex-wrap items-center gap-2 rounded-lg bg-amber-50/70 px-2 py-1 text-xs text-amber-900">
+        {lookButton}
+        {check.note ? <span className="text-amber-800">{check.note}</span> : null}
+      </div>
+    );
+  }
   const same = current === slot.score;
   return (
     <div className="mt-1.5 flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 px-2 py-1 text-xs text-amber-900">
@@ -144,6 +183,8 @@ export function SternPhoneHint({
           übernehmen
         </button>
       )}
+      {lookButton}
+      {check.note ? <span className="w-full text-amber-800">{check.note}</span> : null}
     </div>
   );
 }
