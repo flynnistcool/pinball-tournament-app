@@ -2,7 +2,8 @@
 
 // 📺 Grundgerüst der Stern-TV-Seiten: feste 1920×1080-Bühne, die aufs Fenster skaliert wird (jeder Fernseher sieht
 // gleich aus), Kopfzeile mit Uhr, automatisch wechselnde Ansichten mit Fortschrittsbalken.
-// Tastatur/Fernbedienung: ← → blättern, Leertaste = anhalten.
+// Punkte unten antippen (Maus, Touch, Fernbedienung mit OK): springt zu der Ansicht und hält an;
+// den leuchtenden Punkt nochmal antippen = läuft weiter. Tastatur zusätzlich: ← → blättern, Leertaste = anhalten.
 
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -85,12 +86,35 @@ export function TvStage({ heading, slides, slideMs, footer }: { heading: string;
           )}
         </main>
         <footer className="flex items-center gap-6 px-14 pb-7 text-2xl text-slate-500">
-          <div className="flex gap-2">
-            {slides.map((s, i) => (
-              <span key={s.key} className={"h-3 rounded-full transition-all " + (i === idx % Math.max(1, count) ? "w-10 bg-amber-400" : "w-3 bg-slate-700")} />
-            ))}
+          <div className="flex items-center gap-1">
+            {slides.map((s, i) => {
+              const active = i === idx % Math.max(1, count);
+              return (
+                <button
+                  key={s.key}
+                  type="button"
+                  aria-label={`${s.title} (${i + 1} von ${count})`}
+                  onClick={() => {
+                    if (active) setPaused((p) => !p);
+                    else {
+                      setIdx(i);
+                      setPaused(true);
+                    }
+                    setStartedAt(Date.now());
+                  }}
+                  className="flex h-14 items-center justify-center px-1.5 outline-none focus-visible:ring-4 focus-visible:ring-sky-400 rounded-full"
+                >
+                  <span
+                    className={
+                      "block h-6 rounded-full transition-all " +
+                      (active ? (paused ? "w-16 bg-amber-400 ring-4 ring-amber-200/60" : "w-16 bg-amber-400") : "w-6 bg-slate-600 hover:bg-slate-400")
+                    }
+                  />
+                </button>
+              );
+            })}
           </div>
-          {paused ? <span className="text-amber-400">⏸ angehalten</span> : null}
+          {paused ? <span className="text-amber-400">⏸ angehalten – leuchtenden Punkt antippen zum Weiterlaufen</span> : null}
           <span className="ml-auto">{footer}</span>
         </footer>
         {!paused && count > 1 ? (
