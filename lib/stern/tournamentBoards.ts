@@ -477,11 +477,46 @@ export async function tickTournaments(force = false) {
     if (statusOf(b) === "finished") changed.push(...(await syncTournament(b.tournament_id)).changed);
   }
   const fetch = await fetchTournamentBoards(force);
-  // ⚡ Turniere mit Schalter „automatisch eintragen“ (erst hier laden: sonst Kreis-Import)
-  const { autoApplyAll } = await import("./tournamentAuto");
-  const applied = await autoApplyAll();
   const deleted = await cleanupBoards();
-  return { changed: applied ? [...changed, `${applied} Score${applied === 1 ? "" : "s"} automatisch eingetragen`] : changed, deleted, fetch };
+  return { changed, deleted, fetch };
+}
+
+// ---------- Kurzstatus für die Stern-Leiste auf der Turnier-Seite ----------
+
+export type TournamentSternStatus = {
+  tournamentId: string;
+  linked: number;
+  total: number;
+  finished: boolean;
+  sternOn: boolean;
+  pause: PauseReason;
+  board: { name: string; segment: number | null; rounds: BoardRound[]; closed: boolean; fetched_at: string | null } | null;
+};
+
+export async function tournamentSternStatus(code: string): Promise<TournamentSternStatus | null> {
+  const sb = supabaseAdmin();
+  const t = await sb.from("tournaments").select("id, status, location_id").eq("code", code.trim().toUpperCase()).maybeSingle();
+  check(t.error);
+  const tour = t.data as { id: string; status: string; location_id: string | null } | null;
+  if (!tour) return null;
+  const machines = await tournamentMachines(tour.id, tour.location_id);
+  const bs = await sb
+    .from("stern_tournament_boards")
+    .select("name, segment, rounds, closed_at, fetched_at, created_at")
+    .eq("tournament_id", tour.id)
+    .order("created_at", { ascending: false })
+    .limit(1);
+  check(bs.error);
+  const last = ((bs.data || []) as (Pick<BoardRow, "name" | "segment" | "rounds" | "closed_at" | "fetched_at">)[])[0];
+  return {
+    tournamentId: tour.id,
+    linked: machines.filter((m) => m.stern_machine_id).length,
+    total: (await sb.from("machines").select("id", { count: "exact", head: true }).eq("tournament_id", tour.id).eq("active", true)).count || 0,
+    finished: tour.status === "finished",
+    sternOn: !(await isSternOff(tour.id)),
+    pause: tour.status === "finished" ? null : pauseReason(tour.id, await activeTournament()),
+    board: last ? { name: last.name, segment: last.segment, rounds: last.rounds || [], closed: Boolean(last.closed_at), fetched_at: last.fetched_at } : null,
+  };
 }
 
 // ---------- Anzeige ----------
@@ -507,8 +542,6 @@ export type TournamentWithBoards = {
   boards: BoardView[];
   /** Teil 3: Stern-Scores als Vorschläge für die Turnier-Plätze (nur laufende Turniere) */
   suggestions: Suggestion[];
-  /** ⚡ Stern-Scores automatisch eintragen */
-  autoApply: boolean;
   /** ⭐ Stern für dieses Turnier an (Standard) */
   sternOn: boolean;
   /** ⏸ Stern-Pause: anderes Turnier aktiv oder 12 h ohne Aktivität */
@@ -525,7 +558,7 @@ export async function loadTournamentBoards(): Promise<TournamentWithBoards[]> {
     .order("created_at", { ascending: false })
     .limit(30);
   check(ts.error);
-  const tournaments = (ts.data || []) as (Omit<TournamentWithBoards, "machines" | "boards" | "suggestions" | "autoApply" | "sternOn" | "pause"> & { location_id: string | null })[];
+  const tournaments = (ts.data || []) as (Omit<TournamentWithBoards, "machines" | "boards" | "suggestions" | "sternOn" | "pause"> & { location_id: string | null })[];
   if (!tournaments.length) return [];
   const bs = await sb.from("stern_tournament_boards").select("*").in("tournament_id", tournaments.map((t) => t.id)).order("created_at");
   check(bs.error);
@@ -534,8 +567,6 @@ export async function loadTournamentBoards(): Promise<TournamentWithBoards[]> {
   check(ps.error);
   const profileOf = new Map(((ps.data || []) as { name: string; stern_username: string }[]).map((p) => [p.stern_username.trim().toLowerCase(), p.name]));
 
-  const autoRows = await sb.from("stern_state").select("key").like("key", "auto_apply:%");
-  const autoOn = new Set(((autoRows.data || []) as { key: string }[]).map((x) => x.key.slice("auto_apply:".length)));
   const off = await sternOffIds();
   const activeNow = await activeTournament();
 
@@ -549,7 +580,6 @@ export async function loadTournamentBoards(): Promise<TournamentWithBoards[]> {
       ...t,
       machines,
       suggestions,
-      autoApply: autoOn.has(t.id),
       sternOn: !off.has(t.id),
       pause: t.status === "finished" ? null : pauseReason(t.id, activeNow),
       boards: own.map((b) => {

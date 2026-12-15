@@ -9,6 +9,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ScoreInput from "@/components/ScoreInput";
+import { SternPhoneHint } from "@/components/stern/SternScoreHint"; // ⭐ Stern-Score vorausfüllen (nicht speichern)
 import { scoreCheckLine, scoreCheckQuestion } from "@/lib/scoreCheck"; // 🔢 Tippfehler-Prüfung
 import { useTypicalScores } from "@/components/useTypicalScores";
 import PhoneOcrButton from "@/components/PhoneOcrButton"; // 📷 Score per Foto
@@ -1049,6 +1050,20 @@ function EntryCard({
                         </span>
                       ) : null}
                     </button>
+                  </div>
+                ) : null}
+
+                {/* ⭐ Stern-Score: nach dem Durchgang (bzw. ohne Timer) ins leere Feld vorausfüllen – gespeichert wird erst per Knopf */}
+                {editable ? (
+                  <div className="pl-7">
+                    <SternPhoneHint
+                      code={code}
+                      matchId={String(info.match.id)}
+                      playerId={pid}
+                      current={digits ? Number(digits) : null}
+                      autoFill={mode !== "own" || !timerActive}
+                      onUse={(v) => edit(pid, { score: String(v) })}
+                    />
                   </div>
                 ) : null}
 

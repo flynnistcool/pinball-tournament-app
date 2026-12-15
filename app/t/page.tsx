@@ -93,6 +93,8 @@ import LocationsTab from "./LocationsTab";
 import PlayersTab from "./PlayersTab";
 import { ProfilePicker } from "@/components/ProfilePicker";
 import AdminTab from "./AdminTab";
+import SternTournamentBar from "@/components/stern/SternTournamentBar"; // ⭐ Stern-Leiste (an/aus, Pause)
+import { SternScoreHint } from "@/components/stern/SternScoreHint"; // ⭐ Stern-Score neben dem Punkte-Feld
 import SternTab from "./SternTab";
 import Image from "next/image";
 import PinballScore from "@/components/PinballScore";
@@ -10804,6 +10806,20 @@ return (
       }}
     />
 
+    {/* ⭐ Stern-Score dieses Platzes: Klick = ins Feld (danach Enter/Verlassen speichert wie gewohnt) */}
+    {!locked && !rotationWaitLocked ? (
+      <SternScoreHint
+        code={code}
+        matchId={String(mp.match_id)}
+        playerId={String(mp.player_id)}
+        current={(() => {
+          const d = String(getScoreStr(mp) ?? "").replace(/[^0-9]/g, "");
+          return d ? Number(d) : null;
+        })()}
+        onUse={(v) => setScoreOverride((prev) => ({ ...prev, [k(mp.match_id, mp.player_id)]: String(v) }))}
+      />
+    ) : null}
+
     {/* 🤖 KI-Bot: würfeln + Rechenzettel (Round the Pinball, Matchplay, Swiss, Round Robin) */}
     {botsAllowedInFormat(tournament?.format) && playersById?.[mp.player_id]?.isBot ? (
       <BotScoreButtons
@@ -11494,6 +11510,8 @@ if (joined)
     <div className="grid gap-4 grid-cols-1">
       {/* 🧮 Elo-Rechner: versteckter Knopf rechts unten (nur Admin, ab Tablet-Breite) */}
       {isAdmin ? <EloCalculator /> : null}
+      {/* ⭐ Stern-Leiste: nur bei Turnieren mit Stern-Flippern (components/stern/SternTournamentBar.tsx) */}
+      {isAdmin ? <SternTournamentBar code={joined.code} /> : null}
       {/* 🔸 Dein Header oben rechts (wie in AdminHome) */}
       <div className="flex items-center justify-end gap-2">
         {/* 📟 Notschalter ganz links: alle LED-Displays zurück auf Allzeit-Highscore */}

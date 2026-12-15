@@ -102,8 +102,7 @@ function Suggestions({ t, onApply, busy }: { t: TournamentWithBoards; onApply: (
       <div className="flex flex-wrap items-center gap-2 border-b border-amber-200 px-3 py-2">
         <span className="font-semibold">✍️ Fürs Turnier</span>
         <span className="text-xs text-neutral-500">
-          {t.autoApply ? "⚡ Automatik an: neue Scores werden etwa 1 Minute nach Spielende eingetragen. " : ""}Nur leere Felder werden befüllt – Hand- und
-          Foto-Eingaben bleiben.
+          Stern-Werte stehen auch neben dem Score-Feld im Turnier und am Handy. Nur leere Felder werden befüllt.
         </span>
         <div className="flex-1" />
         {fresh.length > 1 ? (
@@ -152,14 +151,12 @@ function TournamentCard({
   t,
   onSync,
   onApply,
-  onAuto,
   onEnable,
   syncing,
 }: {
   t: TournamentWithBoards;
   onSync: (id: string) => void;
   onApply: (t: TournamentWithBoards, items: Suggestion[]) => void;
-  onAuto: (t: TournamentWithBoards, on: boolean) => void;
   onEnable: (t: TournamentWithBoards, on: boolean) => void;
   syncing: boolean;
 }) {
@@ -181,15 +178,6 @@ function TournamentCard({
           >
             <input type="checkbox" checked={t.sternOn} disabled={syncing} onChange={(e) => onEnable(t, e.target.checked)} />
             ⭐ Stern an
-          </label>
-        ) : null}
-        {t.status !== "finished" && linked.length && t.sternOn && t.format !== "best_score" ? (
-          <label
-            className={"flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-sm " + (t.autoApply ? "border-emerald-300 bg-emerald-50 text-emerald-900" : "")}
-            title="Neue Stern-Scores ohne Klick in leere Turnier-Felder eintragen (Hand- und Foto-Eingaben bleiben)"
-          >
-            <input type="checkbox" checked={t.autoApply} disabled={syncing} onChange={(e) => onAuto(t, e.target.checked)} />
-            ⚡ automatisch eintragen
           </label>
         ) : null}
         {t.status !== "finished" && linked.length && t.sternOn ? (
@@ -339,7 +327,6 @@ export default function SternTournaments() {
           syncing={busy === t.id}
           onSync={(id) => void post("/api/stern/tournaments/sync", { tournamentId: id }, id)}
           onEnable={(tt, on) => void post("/api/stern/tournaments/enable", { tournamentId: tt.id, on }, tt.id)}
-          onAuto={(tt, on) => void post("/api/stern/tournaments/auto", { tournamentId: tt.id, on }, tt.id)}
           onApply={(tt, items) =>
             void post(
               "/api/stern/tournaments/apply",
