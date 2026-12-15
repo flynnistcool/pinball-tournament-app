@@ -12,8 +12,9 @@ import SternAlerts from "@/components/stern/SternAlerts";
 import SternPlay from "@/components/stern/SternPlay";
 import SternLinks from "@/components/stern/SternLinks";
 import SternTournaments from "@/components/stern/SternTournaments";
+import SternTv from "@/components/stern/SternTv";
 
-type SubTab = "highscores" | "ranglisten" | "statistiken" | "verlauf" | "technik" | "verknuepfen" | "turniere";
+type SubTab = "highscores" | "ranglisten" | "statistiken" | "verlauf" | "technik" | "verknuepfen" | "turniere" | "tv";
 
 const SUB_TABS: { id: SubTab; label: string; ready: boolean }[] = [
   { id: "highscores", label: "🏆 Highscores", ready: true },
@@ -23,6 +24,7 @@ const SUB_TABS: { id: SubTab; label: string; ready: boolean }[] = [
   { id: "technik", label: "🔧 Technik-Meldungen", ready: true },
   { id: "verknuepfen", label: "🔗 Verknüpfen", ready: true },
   { id: "turniere", label: "🏁 Turniere", ready: true },
+  { id: "tv", label: "📺 TV", ready: true },
 ];
 
 export default function SternTab() {
@@ -67,6 +69,7 @@ export default function SternTab() {
       {sub === "technik" ? <SternAlerts /> : null}
       {sub === "verknuepfen" ? <SternLinks /> : null}
       {sub === "turniere" ? <SternTournaments /> : null}
+      {sub === "tv" ? <SternTv /> : null}
     </div>
   );
 }

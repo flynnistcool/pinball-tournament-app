@@ -29,6 +29,26 @@ async function loadBackgrounds(): Promise<Map<string, string>> {
 
 const bgOf = (bgs: Map<string, string>, name: string) => bgs.get(norm(name)) || null;
 
+// ---------- Einstellungen (Stern-Reiter → 📺 TV) ----------
+
+export type TvSettings = { perSlide: 2 | 4 | 6 };
+const SETTINGS_KEY = "tv_settings";
+const PER_SLIDE = [2, 4, 6] as const;
+
+export async function loadTvSettings(): Promise<TvSettings> {
+  const v = await readState<Partial<TvSettings>>(SETTINGS_KEY).catch(() => null);
+  const n = Number(v?.perSlide);
+  return { perSlide: (PER_SLIDE as readonly number[]).includes(n) ? (n as TvSettings["perSlide"]) : 4 };
+}
+
+export async function saveTvSettings(input: { perSlide?: unknown }): Promise<TvSettings> {
+  const n = Number(input.perSlide);
+  if (!(PER_SLIDE as readonly number[]).includes(n)) throw new Error("Kacheln je Bild: 2, 4 oder 6");
+  const next: TvSettings = { perSlide: n as TvSettings["perSlide"] };
+  await writeState(SETTINGS_KEY, next);
+  return next;
+}
+
 // ---------- Highscores ----------
 
 export type TvMachine = {
@@ -40,18 +60,19 @@ export type TvMachine = {
   scores: { rank: number; label: string; score: number; name: string }[];
 };
 export type TvNews = { title: string; score: number; name: string; rank: number | null; at: string };
-export type SternTvData = { machines: TvMachine[]; news: TvNews[]; fetchedAt: string | null };
+export type SternTvData = { machines: TvMachine[]; news: TvNews[]; fetchedAt: string | null; settings: TvSettings };
 
 const RANK_LABEL = ["Grand Champion", "1.", "2.", "3.", "4."];
 
 export async function loadSternTv(): Promise<SternTvData> {
-  const [rows, sync, looks, stats, recent, bgs] = await Promise.all([
+  const [rows, sync, looks, stats, recent, bgs, settings] = await Promise.all([
     loadHomeMachines(),
     readState<HomeSyncInfo>("home_sync"),
     readState<Record<string, TitleLook>>("title_looks"),
     readState<MyStats>("my_stats"),
     loadRecentHighScores(30),
     loadBackgrounds(),
+    loadTvSettings(),
   ]);
   const fromStats = new Map((stats?.titles || []).map((t) => [t.name, t]));
   const machines: TvMachine[] = rows.map((m) => {
@@ -78,7 +99,7 @@ export async function loadSternTv(): Promise<SternTvData> {
     .slice(0, 8)
     .map((r) => ({ title: r.title, score: r.score, name: r.name, rank: r.rank_when_seen ?? null, at: r.first_seen_at }));
 
-  return { machines, news, fetchedAt: sync?.at || null };
+  return { machines, news, fetchedAt: sync?.at || null, settings };
 }
 
 // ---------- Meine Statistik ----------
