@@ -9,6 +9,8 @@
 //   - 5× nichts Neues (≈ 1 Min.) → Stufe 1: nur noch alle 30 s; weitere 5× nichts → Stufe 2: alle 60 s.
 //   - Etwas Neues, Antippen/Tippen auf der Seite oder Zurückkommen in den Tab → sofort wieder Stufe 0 (alle 12 s).
 //   - Abschaltbar (Klick auf die Anzeige) – merkt sich das Gerät in localStorage.
+//   - ⏱️ Round the Pinball: Ist der Timer abgelaufen, kommen gleich die Scores → boostSaver(): Sparmodus
+//     macht ein paar Minuten Pause (immer alle 12 s), danach wieder normal.
 // Alle Abfragen der Seite (Turnierstand, Feed, …) richten sich nach derselben Stufe (saverFactor).
 
 import { useEffect, useState } from "react";
@@ -17,9 +19,9 @@ const PREF_KEY = "pb_sparmodus";
 const SAME_PER_LEVEL = 5;
 const FACTORS = [1, 2.5, 5] as const; // 12 s → 30 s → 60 s
 
-type SaverState = { on: boolean; level: 0 | 1 | 2 };
+type SaverState = { on: boolean; level: 0 | 1 | 2; boostUntil: number };
 
-let state: SaverState = { on: true, level: 0 };
+let state: SaverState = { on: true, level: 0, boostUntil: 0 };
 let same = 0;
 let prefLoaded = false;
 const listeners = new Set<(s: SaverState) => void>();
@@ -36,7 +38,7 @@ function loadPref() {
 
 function set(next: Partial<SaverState>) {
   const merged = { ...state, ...next };
-  if (merged.on === state.on && merged.level === state.level) return;
+  if (merged.on === state.on && merged.level === state.level && merged.boostUntil === state.boostUntil) return;
   state = merged;
   listeners.forEach((l) => l(state));
 }
@@ -61,6 +63,10 @@ export function reportPoll(changed: boolean) {
     set({ level: 0 });
     return;
   }
+  if (Date.now() < state.boostUntil) {
+    same = 0; // ⏱️ Pause nach Timer-Ende: nicht sparen
+    return;
+  }
   same += 1;
   if (same >= SAME_PER_LEVEL && state.level < 2) {
     same = 0;
@@ -72,6 +78,12 @@ export function reportPoll(changed: boolean) {
 export function wakeSaver() {
   same = 0;
   set({ level: 0 });
+}
+
+/** ⏱️ Für ms Millisekunden nicht sparen (z. B. Rotation-Timer abgelaufen → gleich kommen die Scores) */
+export function boostSaver(ms: number) {
+  same = 0;
+  set({ level: 0, boostUntil: Date.now() + ms });
 }
 
 export function setSaverOn(on: boolean) {

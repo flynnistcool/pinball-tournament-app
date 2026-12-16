@@ -30,9 +30,13 @@ function recheckText(r: RecheckInfo) {
   }
 }
 
-function saverText(s: { on: boolean; level: number; factor: number }, baseMs: number) {
+function saverText(s: { on: boolean; level: number; factor: number; boostUntil?: number }, baseMs: number) {
   const every = `alle ${Math.round((baseMs * s.factor) / 1000)} s`;
   if (!s.on) return { icon: "⚡", text: `Sparmodus aus · immer ${every}`, cls: "border-neutral-200 bg-white text-neutral-500" };
+  if (s.boostUntil && s.boostUntil > Date.now()) {
+    const until = new Date(s.boostUntil).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+    return { icon: "⏱️", text: `Timer vorbei → Sparmodus Pause bis ${until} · ${every}`, cls: "border-sky-200 bg-sky-50 text-sky-800" };
+  }
   if (s.level === 0) return { icon: "🌿", text: `Sparmodus an · gerade was los → ${every}`, cls: "border-emerald-200 bg-emerald-50 text-emerald-800" };
   return { icon: "🌿", text: `Sparmodus an · ruhig → nur ${every}`, cls: "border-emerald-300 bg-emerald-100 text-emerald-900" };
 }
@@ -60,7 +64,7 @@ export default function RefreshCountdown({
   onRefreshNow?: () => void;
   recheck?: RecheckInfo | null;
   /** 🌿 Sparmodus-Stand (intervalMs ist schon damit verrechnet) */
-  saver?: { on: boolean; level: number; factor: number };
+  saver?: { on: boolean; level: number; factor: number; boostUntil?: number };
   onToggleSaver?: () => void;
 }) {
   const [now, setNow] = useState(() => Date.now());

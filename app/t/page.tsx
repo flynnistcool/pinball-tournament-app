@@ -43,7 +43,7 @@ import RotationProgressBar, { useCollapsed as useCardCollapsed } from "@/compone
 import RotationTurnSplash from "@/components/RotationTurnSplash";
 import MusicPreviewButton from "@/components/MusicPreviewButton";
 import RefreshCountdown, { type RecheckInfo } from "@/components/RefreshCountdown";
-import { reportPoll, saverDue, saverIsOn, setSaverOn, useSaver, wakeSaver } from "@/lib/pollSaver";
+import { boostSaver, reportPoll, saverDue, saverIsOn, setSaverOn, useSaver, wakeSaver } from "@/lib/pollSaver";
 import SideFloatingWindow from "@/components/FloatingWindow"; // 📋 rechte Spalte als schwebendes Fenster
 import BodyPortal from "@/components/BodyPortal";
 import ExtraTimeAnnouncer from "@/components/ExtraTimeAnnouncer"; // 🔊 Nachspielzeit-Ansagen
@@ -14515,6 +14515,22 @@ useEffect(() => {
     durationSec: 600,
   });
   const [_rotTimerTick, setRotTimerTick] = useState(0);
+
+  // ⏱️🌿 Timer abgelaufen → jetzt kommen die Scores: Sparmodus 5 Min. Pause (immer alle 12 s), danach wieder normal.
+  //    Auch wenn der Timer genau beim Ablaufen zurückgesetzt wird (Aufräumen kurz vor/nach endAt zählt mit).
+  useEffect(() => {
+    const endAt = rotTimer.endAt;
+    if (typeof endAt !== "number") return;
+    const ROT_BOOST_MS = 5 * 60 * 1000;
+    const justEnded = () => Date.now() >= endAt - 1500 && Date.now() - endAt < 60_000;
+    const left = endAt - Date.now();
+    if (left < -60_000) return; // längst vorbei (alter Stand)
+    const id = window.setTimeout(() => boostSaver(ROT_BOOST_MS), Math.max(0, left));
+    return () => {
+      window.clearTimeout(id);
+      if (justEnded()) boostSaver(ROT_BOOST_MS);
+    };
+  }, [rotTimer.endAt]);
 
   // Rotation Timer "Fullscreen" Anzeige (Overlay via Portal)
 const [rotTimerFullscreen, setRotTimerFullscreen] = useState(false);
