@@ -217,7 +217,15 @@ const { data: matchPlayers, error: mpErr } = matchIds.length
     if (!fmErr) finalMarkStyle = normalizeFinalMarkStyle((fm as { value?: { style?: unknown } } | null)?.value?.style);
   }
 
+  // 🔮 Tippspiel an? (Round the Pinball; Spalte fehlt → null = Reiter am Handy bleibt aus)
+  let tipsEnabled: boolean | null = null;
+  if (t.format === "rotation") {
+    const { data: tp, error: tpErr } = await sb.from("tournaments").select("tips_enabled").eq("id", t.id).maybeSingle();
+    if (!tpErr) tipsEnabled = (tp as { tips_enabled?: boolean | null } | null)?.tips_enabled !== false;
+  }
+
   return NextResponse.json({
+    tips_enabled: tipsEnabled,
     tournament: { ...t, play_minutes: playMinutes, ...(arcade ?? {}), ...(adventure ? { adventure: true } : {}) },
     final_mark_style: finalMarkStyle,
     final,

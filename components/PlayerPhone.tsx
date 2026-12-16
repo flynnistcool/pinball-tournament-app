@@ -65,6 +65,7 @@ import { applyFinalMarkStyle, useFinalMarkStyle } from "@/components/useFinalMar
 import { rankChanges } from "@/lib/rankChange"; // ▲▼ Platz-Änderung
 import RankChangeBadge from "@/components/RankChangeBadge";
 import EloChangePopup from "@/components/EloChangePopup"; // 📈 eigene Elo-Änderung nach Runde / Finale-Spiel
+import PhoneTips from "@/components/PhoneTips"; // 🔮 Tippspiel
 import PhoneFinale, { PhoneFinaleBoard, PhoneKoTree } from "@/components/PhoneFinale"; // 🏆 neues Finale (nur anzeigen)
 import { useFinalStageData } from "@/components/useFinalStageData";
 import { OddsChip, OddsModeBar, oddsExplain, placeDistText, shownPct, useOddsMode, useTournamentOdds } from "@/components/TournamentOdds"; // 🎯 Chancen
@@ -84,11 +85,11 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
   const [meError, setMeError] = useState<string | null>(null);
   const [data, setData] = useState<MmData | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [tab, setTabState] = useState<"match" | "balance" | "board">("match");
+  const [tab, setTabState] = useState<"match" | "balance" | "board" | "tips">("match");
   // 🔧 Rückfrage "Flipper defekt?" – Knopf oben rechts neben "Hallo …", Kasten im Reiter "Mein Match"
   const [repairAsk, setRepairAsk] = useState(false);
   // Reiter wechseln → nach oben springen (falls man in den Turnier-Infos weit unten war)
-  const setTab = (t: "match" | "balance" | "board") => {
+  const setTab = (t: "match" | "balance" | "board" | "tips") => {
     setTabState(t);
     if (typeof window !== "undefined" && window.scrollY > 0) window.scrollTo({ top: 0 });
   };
@@ -208,6 +209,8 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
   }
 
   const finished = String(data.tournament?.status ?? "") === "finished";
+  // 🔮 Tippspiel-Reiter: nur Round the Pinball + Admin-Schalter an (null = SQL fehlt → aus)
+  const tipsOn = phFormat === "rotation" && (data as { tips_enabled?: boolean | null }).tips_enabled === true;
 
   return (
     <Shell>
@@ -259,7 +262,12 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
         </div>
       </header>
 
-      <div className="sticky top-[env(safe-area-inset-top,0px)] z-20 mb-3 grid grid-cols-3 gap-1 rounded-2xl bg-neutral-200/80 p-1 backdrop-blur">
+      <div
+        className={
+          "sticky top-[env(safe-area-inset-top,0px)] z-20 mb-3 grid gap-1 rounded-2xl bg-neutral-200/80 p-1 backdrop-blur " +
+          (tipsOn ? "grid-cols-4" : "grid-cols-3")
+        }
+      >
         <TabBtn active={tab === "match"} onClick={() => setTab("match")}>
           🕹️ Mein Match
         </TabBtn>
@@ -269,6 +277,11 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
         <TabBtn active={tab === "board"} onClick={() => setTab("board")}>
           📊 Turnier
         </TabBtn>
+        {tipsOn ? (
+          <TabBtn active={tab === "tips"} onClick={() => setTab("tips")}>
+            🔮 Tippen
+          </TabBtn>
+        ) : null}
       </div>
 
       {loadError ? (
@@ -350,6 +363,8 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
             <MatchTab code={code} token={token} me={me} data={data} reload={load} repairAsk={repairAsk} setRepairAsk={setRepairAsk} />
           </>
         )
+      ) : tab === "tips" && tipsOn ? (
+        <PhoneTips code={code} token={token} data={data} meId={String(me.playerId)} />
       ) : tab === "balance" ? (
         <PhoneScoreBalance code={code} data={data} meId={me.playerId} />
       ) : (

@@ -41,6 +41,11 @@ async function handle(codeRaw: string) {
   // 📷 Foto-Pflicht (supabase_score_photos.sql) – eigene Abfrage, fehlt die Spalte: aus
   const { data: phr } = await sb.from("tournaments").select("photo_required").eq("id", t.id).maybeSingle();
   (t as any).photo_required = (phr as any)?.photo_required === true;
+  // 🔮 Tippspiel (supabase_tournament_tips.sql) – fehlt die Spalte: null (Admin-Schalter zeigt dann einen Hinweis)
+  {
+    const { data: tp, error: tpErr } = await sb.from("tournaments").select("tips_enabled").eq("id", t.id).maybeSingle();
+    (t as any).tips_enabled = tpErr ? null : (tp as any)?.tips_enabled !== false;
+  }
   // 🔧 Round the Pinball: Reparaturen / Nachspielzeit (Spalte fehlt → null)
   if ((t as any).format === "rotation") {
     const { data: rr, error: rrErr } = await sb.from("tournaments").select("rotation_repairs").eq("id", t.id).maybeSingle();

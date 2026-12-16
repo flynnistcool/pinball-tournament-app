@@ -184,6 +184,7 @@ import FlawlessCelebration from "@/components/FlawlessCelebration";
 import { useFeedSync } from "@/components/useFeedSync";
 import FeedPopups from "@/components/FeedPopups";
 import ScorePhotosDialog from "@/components/ScorePhotosDialog"; // 📷 Score-Fotos ansehen
+import TipsAdminToggle from "@/components/TipsAdminToggle"; // 🔮 Tippspiel an/aus
 import RotationRepairsPanel from "@/components/RotationRepairsPanel"; // 🔧 Reparaturen + ⏱️ Nachspielzeit (RtP)
 import ShortNewsWatcher from "@/components/ShortNewsWatcher";
 import CloseMatchWatcher from "@/components/CloseMatchWatcher";
@@ -16826,6 +16827,9 @@ const tasksById = useMemo(() => {
           allowPlayerFilter
           onClose={() => setScorePhotosOpen(false)}
         />
+      ) : null}
+      {isRotationFormat ? (
+        <TipsAdminToggle code={code} isAdmin={isAdmin} value={(data?.tournament as any)?.tips_enabled} onChanged={reloadAll} />
       ) : null}
 
       <label className="inline-flex items-center gap-2 text-sm text-neutral-700">
