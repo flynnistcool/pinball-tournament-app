@@ -7,7 +7,7 @@
 //   board = 🏅 Finale-Stand über alle Felder
 // Daten: /api/public/final-stage (components/useFinalStageData.ts).
 
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import KoBracketDiagram from "@/components/KoBracketDiagram";
 import type { PublicFinalStage } from "@/components/useFinalStageData";
 
@@ -63,6 +63,18 @@ export default function FinalStageTv({
       <Header stage={stage} view={view} />
       {view === "live" ? (
         <LiveView data={data} multi={multi} nm={nm} eloOf={eloOf} avatar={avatar} />
+      ) : view === "table" && multi && stage.fields.every((f) => f.ko) ? (
+        // 🌳 A- und B-Feld nebeneinander, Platzierungen jeweils darunter (Baum passt sich der Breite an)
+        <div className="grid grid-cols-2 items-start gap-6">
+          {stage.fields.map((f) => (
+            <div key={f.field}>
+              {fieldTitle(stage.kind, f.field, multi) ? (
+                <div className="mb-2 text-2xl font-bold text-white/70">{fieldTitle(stage.kind, f.field, multi)}</div>
+              ) : null}
+              <KoTable f={f} from={fieldFrom(stage.fields, f.field)} eloOf={eloOf} avatar={avatar} stacked />
+            </div>
+          ))}
+        </div>
       ) : view === "table" ? (
         <div className="space-y-6">
           {stage.fields.map((f) => (
@@ -419,20 +431,65 @@ function RaceRows({
 
 // ───────────────────────── Format-Ansicht ─────────────────────────
 
-function KoTable({ f, from, eloOf, avatar }: { f: Field; from: number; eloOf: (id: string) => number | null; avatar?: (id: string) => ReactNode }) {
+/** verkleinert den Inhalt, bis er in die Breite passt (kein Scrollbalken am TV) */
+function FitWidth({ children }: { children: ReactNode }) {
+  const outer = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState<{ s: number; h: number | null }>({ s: 1, h: null });
+  useLayoutEffect(() => {
+    const o = outer.current;
+    const i = inner.current;
+    if (!o || !i) return;
+    const calc = () => {
+      const natural = i.offsetWidth; // transform zählt hier nicht mit → echte Breite
+      const avail = o.clientWidth;
+      const s = natural > 0 && avail > 0 ? Math.min(1, avail / natural) : 1;
+      setFit((old) => (Math.abs(old.s - s) < 0.005 && old.h === i.offsetHeight * s ? old : { s, h: i.offsetHeight * s }));
+    };
+    calc();
+    const ro = new ResizeObserver(calc);
+    ro.observe(o);
+    ro.observe(i);
+    return () => ro.disconnect();
+  }, []);
+  return (
+    <div ref={outer} className="w-full overflow-hidden" style={{ height: fit.h ?? undefined }}>
+      <div ref={inner} className="w-max origin-top-left" style={{ transform: `scale(${fit.s})` }}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function KoTable({
+  f,
+  from,
+  eloOf,
+  avatar,
+  stacked = false,
+}: {
+  f: Field;
+  from: number;
+  eloOf: (id: string) => number | null;
+  avatar?: (id: string) => ReactNode;
+  /** Platzierungen unter dem Baum (A/B-Feld nebeneinander) */
+  stacked?: boolean;
+}) {
   const ko = f.ko!;
   const placed = (ko.placed.length ? ko.placed : ko.ranks) as (P & { rank: number })[];
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_520px] items-stretch gap-6">
+    <div className={stacked ? "flex flex-col gap-6" : "grid grid-cols-[minmax(0,1fr)_520px] items-stretch gap-6"}>
       {/* 🌳 Baum: dunkel, leuchtend (gleiche Logik wie Admin, theme="tv") */}
       <div className="relative overflow-hidden rounded-3xl bg-[radial-gradient(ellipse_at_top_left,rgba(99,102,241,0.25)_0%,rgba(15,23,42,0.6)_55%,rgba(0,0,0,0)_100%)] p-8 ring-1 ring-white/10">
         <div className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-amber-400/10 blur-3xl" />
         <div className="relative flex min-h-full items-center">
-          <KoBracketDiagram rounds={ko.rounds} double={ko.double} matches={ko.matches} theme="tv" />
+          <FitWidth>
+            <KoBracketDiagram rounds={ko.rounds} double={ko.double} matches={ko.matches} theme="tv" />
+          </FitWidth>
         </div>
       </div>
       {/* 🏆 Podest */}
-      <TvPodium size={f.size} placed={placed} from={from} eloOf={eloOf} avatar={avatar} />
+      <TvPodium size={f.size} placed={placed} from={from} eloOf={eloOf} avatar={avatar} flat={stacked} />
     </div>
   );
 }
@@ -444,12 +501,18 @@ export function TvPodium({
   from,
   eloOf,
   avatar,
+  frameless = false,
+  flat = false,
 }: {
+  /** flache Variante (A/B-Feld nebeneinander am TV): niedrige Stufen, weitere Plätze rechts daneben */
+  flat?: boolean;
   size: number;
   placed: (P & { rank: number })[];
   from: number;
   eloOf: (id: string) => number | null;
   avatar?: (id: string) => ReactNode;
+  /** ohne Umrandung (Admin-Vorschau unter dem Baum) */
+  frameless?: boolean;
 }) {
   const at = (r: number) => placed.find((p) => p.rank === r) ?? null;
   const step = (r: number, h: string, grad: string, glow: string, medal: string) => {
@@ -476,8 +539,59 @@ export function TvPodium({
     );
   };
   const rest = Array.from({ length: Math.max(0, size - 3) }, (_, i) => i + 4);
+  if (flat) {
+    // 🪜 flach: Name + Elo über niedriger Stufe, Medaille und Platz nebeneinander in der Stufe
+    const flatStep = (r: number, h: string, grad: string, glow: string, medal: string) => {
+      if (r > size) return <div className="w-36" />;
+      const p = at(r);
+      return (
+        <div className="flex w-36 flex-col items-center justify-end">
+          <div className={`max-w-full truncate text-center text-2xl font-black ${p ? "text-white" : "text-white/25"}`}>{p ? p.name : "?"}</div>
+          <div className="mb-1 h-5 text-sm text-white/45">
+            {p?.qual_rank ? `V#${p.qual_rank}` : ""}
+            {p && eloOf(p.id) != null ? ` · Elo ${eloOf(p.id)}` : ""}
+          </div>
+          <div
+            className={`relative flex w-full items-center justify-center gap-2 overflow-hidden rounded-t-2xl ${h} ${
+              p ? `bg-gradient-to-b ${grad} ${glow}` : "bg-white/5 ring-1 ring-white/10"
+            }`}
+          >
+            {p ? <div className="pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-white/50 to-transparent" /> : null}
+            <span className="relative text-3xl drop-shadow">{medal}</span>
+            <span className={`relative text-3xl font-black ${p ? "text-slate-900/80" : "text-white/25"}`}>{from + r - 1}.</span>
+          </div>
+        </div>
+      );
+    };
+    return (
+      <div className={"relative overflow-hidden rounded-3xl bg-[radial-gradient(ellipse_at_bottom_left,rgba(251,191,36,0.24)_0%,rgba(249,115,22,0.08)_45%,rgba(0,0,0,0)_80%)] px-6 pb-5 pt-4" + (frameless ? "" : " ring-1 ring-amber-300/25")}>
+        <div className="text-base font-bold uppercase tracking-[0.3em] text-amber-200/70">🏆 Platzierungen</div>
+        <div className="mt-2 flex items-end gap-6">
+          <div className="flex shrink-0 items-end gap-2">
+            {flatStep(2, "h-16", "from-slate-100 via-slate-300 to-slate-400", "shadow-[0_0_24px_rgba(203,213,225,0.35)]", "🥈")}
+            {flatStep(1, "h-24", "from-yellow-100 via-amber-300 to-amber-500", "shadow-[0_0_36px_rgba(251,191,36,0.6)]", "🥇")}
+            {flatStep(3, "h-12", "from-orange-100 via-orange-300 to-orange-500", "shadow-[0_0_24px_rgba(251,146,60,0.4)]", "🥉")}
+          </div>
+          {rest.length ? (
+            <div className="min-w-0 flex-1 space-y-1.5">
+              {rest.map((r) => {
+                const p = at(r);
+                return (
+                  <div key={r} className="flex items-center gap-3 rounded-xl bg-white/[0.05] px-3 py-1.5 ring-1 ring-white/10">
+                    <span className="w-10 text-xl font-black tabular-nums text-white/50">{from + r - 1}.</span>
+                    <span className={`min-w-0 flex-1 truncate text-xl ${p ? "font-bold text-white" : "text-white/25"}`}>{p ? p.name : "?"}</span>
+                    {p?.qual_rank ? <span className="text-sm text-white/40">V#{p.qual_rank}</span> : null}
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
   return (
-    <div className="relative flex flex-col overflow-hidden rounded-3xl bg-[radial-gradient(ellipse_at_bottom,rgba(251,191,36,0.28)_0%,rgba(249,115,22,0.10)_45%,rgba(0,0,0,0)_80%)] px-6 pb-6 pt-5 ring-1 ring-amber-300/25">
+    <div className={"relative flex flex-col overflow-hidden rounded-3xl bg-[radial-gradient(ellipse_at_bottom,rgba(251,191,36,0.28)_0%,rgba(249,115,22,0.10)_45%,rgba(0,0,0,0)_80%)] px-6 pb-6 pt-5" + (frameless ? "" : " ring-1 ring-amber-300/25")}>
       <div className="text-center text-lg font-bold uppercase tracking-[0.3em] text-amber-200/70">🏆 Platzierungen</div>
       <div className="mt-auto flex items-end justify-center gap-3 pt-4">
         {step(2, "h-36", "from-slate-100 via-slate-300 to-slate-400", "shadow-[0_0_30px_rgba(203,213,225,0.35)]", "🥈")}

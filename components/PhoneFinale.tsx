@@ -380,8 +380,11 @@ export function PhoneKoTree({ data, podium = true }: { data: PublicFinalStage; p
       ) : (
         <div key={f.field} className="space-y-2">
           {multi ? <div className="text-xs font-bold text-neutral-500">{f.field}-Feld</div> : null}
-          <KoBracketDiagram rounds={f.ko.rounds} double={f.ko.double} matches={f.ko.matches} />
-          {podium ? <KoPodium size={f.size} placed={placed} from={start} /> : null}
+          {/* hell: gleiche Größe wie der 🌙 TV-Look am Handy */}
+          <div className="overflow-x-auto" style={{ zoom: 0.45 }}>
+            <KoBracketDiagram rounds={f.ko.rounds} double={f.ko.double} matches={f.ko.matches} />
+          </div>
+          {podium ? <KoPodium size={f.size} placed={placed} from={start} scale={0.62} /> : null}
         </div>
       )
     );

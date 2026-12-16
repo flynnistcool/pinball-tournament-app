@@ -1042,17 +1042,19 @@ function KoBlock({
       {/* 🌙 TV-Look: dunkler Baum + leuchtendes Podest (verkleinert) */}
       {tvLook ? (
         <div className="mb-3 overflow-hidden rounded-2xl bg-gradient-to-br from-slate-950 via-indigo-950 to-slate-900 p-4 text-white">
-          <div className="overflow-x-auto" style={{ zoom: 0.55 }}>
-            <div className="flex items-stretch gap-6">
-              <div className="flex min-w-0 flex-1 items-center rounded-3xl bg-[radial-gradient(ellipse_at_top_left,rgba(99,102,241,0.25)_0%,rgba(15,23,42,0.6)_55%,rgba(0,0,0,0)_100%)] p-8 ring-1 ring-white/10">
+          <div style={{ zoom: 0.55 }}>
+            {/* Baum oben, Platzierungen darunter (wie in der hellen Ansicht) */}
+            <div className="flex flex-col gap-6">
+              <div className="overflow-x-auto rounded-3xl bg-[radial-gradient(ellipse_at_top_left,rgba(99,102,241,0.25)_0%,rgba(15,23,42,0.6)_55%,rgba(0,0,0,0)_100%)] p-8 ring-1 ring-white/10">
                 <KoBracketDiagram rounds={ko.rounds} double={ko.double} matches={ko.matches} theme="tv" />
               </div>
-              <div className="w-[520px] shrink-0">
+              <div className="mx-auto w-full max-w-[640px]">
                 <TvPodium
                   size={f.size}
                   placed={(ko.placed?.length ? ko.placed : ko.ranks) as { id: string; name: string; qual_rank: number | null; rank: number }[]}
                   from={from}
                   eloOf={(id) => (elo[id] ? Math.round(elo[id].now) : null)}
+                  frameless
                 />
               </div>
             </div>
@@ -1061,14 +1063,16 @@ function KoBlock({
       ) : null}
 
       {/* Turnierbaum als Diagramm */}
-      <div className={"mb-3 rounded-xl border bg-neutral-50 p-2" + (tvLook ? " hidden" : "")}>
-        <KoBracketDiagram rounds={ko.rounds} double={ko.double} matches={ko.matches} />
-        {/* Platzierungen: Podest + weitere Plätze (was schon feststeht) */}
-        <div className="mt-3 border-t border-dashed pt-3">
-          <div className="mb-2 text-[11px] font-semibold text-neutral-500">
-            🏆 Platzierungen{f.finished ? "" : " – soweit schon entschieden"}
+      {/* hell: gleiche Größen + Anordnung wie der 🌙 TV-Look (Baum im Kasten, Platzierungen darunter, zoom 0.55) */}
+      <div className={"mb-3 overflow-hidden rounded-2xl border bg-gradient-to-br from-white via-indigo-50/40 to-neutral-50 p-4" + (tvLook ? " hidden" : "")}>
+        <div style={{ zoom: 0.55 }}>
+          <div className="flex flex-col gap-6">
+            <div className="overflow-x-auto rounded-3xl bg-[radial-gradient(ellipse_at_top_left,rgba(99,102,241,0.10)_0%,rgba(255,255,255,0.7)_55%,rgba(255,255,255,0)_100%)] p-8 ring-1 ring-neutral-200">
+              <KoBracketDiagram rounds={ko.rounds} double={ko.double} matches={ko.matches} />
+            </div>
+            {/* Platzierungen: Podest + weitere Plätze (was schon feststeht) */}
+            <KoPodium size={f.size} placed={ko.placed ?? ko.ranks} from={from} scale={1} frameless />
           </div>
-          <KoPodium size={f.size} placed={ko.placed ?? ko.ranks} from={from} />
         </div>
       </div>
 
