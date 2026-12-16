@@ -10,6 +10,7 @@ import KoBracketDiagram from "@/components/KoBracketDiagram";
 import { TvPodium } from "@/components/FinalStageTv"; // 🌙 TV-Look (Vorschau im Admin)
 import KoPodium from "@/components/KoPodium";
 import ScoreInput from "@/components/ScoreInput";
+import { SternFinaleCode, SternFinaleHint } from "@/components/stern/SternScoreHint"; // ⭐ Stern-Score je Finale-Spiel
 import { scoreCheckQuestion } from "@/lib/scoreCheck";
 import { FINAL_STAGE_EVENT } from "@/components/FinalLeaderboard";
 import { isKoKind } from "@/lib/finalStage";
@@ -434,6 +435,7 @@ export default function FinalStageCard({
     .map((id) => stage.fields.flatMap((f) => f.standings).find((s) => s.id === id)?.name ?? null)
     .filter(Boolean);
   return (
+    <SternFinaleCode.Provider value={code}>
     <PausedCtx.Provider value={new Set(stage.paused ?? [])}>
     <EloCtx.Provider value={elo}>
     <div className="space-y-4">
@@ -642,6 +644,7 @@ export default function FinalStageCard({
     </div>
     </EloCtx.Provider>
     </PausedCtx.Provider>
+    </SternFinaleCode.Provider>
   );
 }
 
@@ -776,15 +779,22 @@ function DuelBox({
 
       <div className="grid grid-cols-2 gap-2">
         {[L, R].map((x) => (
-          <input
-            key={x.p.id}
-            inputMode="numeric"
-            placeholder={`Score ${x.p.name}`}
-            value={x.val}
-            disabled={disabled}
-            onChange={(e) => x.set(e.target.value)}
-            className="rounded-lg border px-2 py-1 text-sm tabular-nums"
-          />
+          <div key={x.p.id} className="flex min-w-0 items-center gap-1">
+            <input
+              inputMode="numeric"
+              placeholder={`Score ${x.p.name}`}
+              value={x.val}
+              disabled={disabled}
+              onChange={(e) => x.set(e.target.value)}
+              className="min-w-0 flex-1 rounded-lg border px-2 py-1 text-sm tabular-nums"
+            />
+            <SternFinaleHint
+              slotKey={`final:duel:${d.id}`}
+              playerId={x.p.id}
+              current={Number(x.val.replace(/\D/g, "")) || null}
+              onUse={(v) => x.set(fmt(v))}
+            />
+          </div>
         ))}
       </div>
 
@@ -936,6 +946,7 @@ function RaceBlock({
             disabled={disabled}
             hasMachine={!!og?.machine_id}
             onSave={(scores) => onAct({ action: "win", scores })}
+            sternKey={`final:race:${f.field}`}
           />
         </div>
       ) : null}
@@ -1291,6 +1302,7 @@ function KoMatchBox({
             disabled={disabled}
             hasMachine={!!og?.machine_id}
             onSave={(scores) => onAct({ action: "win", scores })}
+            sternKey={m.series_id ? `final:ko:${m.series_id}` : undefined}
           />
         </div>
       ) : null}
@@ -1360,11 +1372,14 @@ function ScoreEntry({
   disabled,
   hasMachine,
   onSave,
+  sternKey,
 }: {
   players: readonly { id: string; name: string }[];
   disabled: boolean;
   hasMachine: boolean;
   onSave: (scores: Record<string, string>) => void;
+  /** ⭐ Platz dieses Spiels bei Stern ("final:race:<Block>" / "final:ko:<Serie>") */
+  sternKey?: string;
 }) {
   // nur Ziffern; ScoreInput zeigt Tausenderpunkte + große Vorschau-Blase (wie in der Vorrunde)
   const [vals, setVals] = useState<Record<string, string>>({});
@@ -1374,14 +1389,25 @@ function ScoreEntry({
     <div className="space-y-1.5">
       <div className={"grid gap-2 " + cols}>
         {players.map((p) => (
-          <ScoreInput
-            key={p.id}
-            digits={vals[p.id] ?? ""}
-            placeholder={`Score ${p.name}`}
-            disabled={disabled}
-            onDigitsChange={(d) => setVals((v) => ({ ...v, [p.id]: d }))}
-            className="w-full rounded-lg border px-2 py-1 text-sm tabular-nums"
-          />
+          <div key={p.id} className="flex min-w-0 items-center gap-1">
+            <div className="min-w-0 flex-1">
+              <ScoreInput
+                digits={vals[p.id] ?? ""}
+                placeholder={`Score ${p.name}`}
+                disabled={disabled}
+                onDigitsChange={(d) => setVals((v) => ({ ...v, [p.id]: d }))}
+                className="w-full rounded-lg border px-2 py-1 text-sm tabular-nums"
+              />
+            </div>
+            {sternKey ? (
+              <SternFinaleHint
+                slotKey={sternKey}
+                playerId={p.id}
+                current={vals[p.id] ? Number(vals[p.id]) : null}
+                onUse={(v) => setVals((x) => ({ ...x, [p.id]: String(v) }))}
+              />
+            ) : null}
+          </div>
         ))}
       </div>
       <button

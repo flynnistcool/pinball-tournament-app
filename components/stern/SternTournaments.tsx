@@ -26,6 +26,7 @@ const FORMATS: Record<string, string> = {
 const FETCH_EVERY_MS = 60 * 1000;
 
 function roundsLabel(b: BoardView): string {
+  if (String(b.rounds?.[0]?.id || "").startsWith("final:")) return "🏆 Finale-Spiel";
   const n = (b.rounds || []).map((r) => r.number).sort((x, y) => x - y);
   if (!n.length) return b.segment ? "" : "von Hand angelegt";
   return n.length === 1 ? `Runde ${n[0]}` : `Runden ${n[0]}–${n[n.length - 1]}`;

@@ -54,7 +54,8 @@ export default function SternTournamentBar({ code }: { code: string }) {
   }
 
   if (!st || st.finished || !st.linked) return null;
-  const nums = (st.board?.rounds || []).map((r) => r.number);
+  const nums = (st.board?.rounds || []).map((r) => r.number).filter((n) => n > 0);
+  const isFinal = String(st.board?.rounds?.[0]?.id || "").startsWith("final:"); // 🏆 Liste eines Finale-Spiels
   const state = !st.sternOn
     ? { text: "aus", cls: "bg-neutral-200 text-neutral-600" }
     : st.pause
@@ -79,7 +80,9 @@ export default function SternTournamentBar({ code }: { code: string }) {
               ? "12 Stunden ohne Aktivität"
               : "anderes Turnier ist das Stern-Turnier"
             : st.sternOn
-              ? "Liste entsteht mit der ersten Runde"
+              ? isFinal
+                ? "Finale: Liste entsteht, sobald für ein Spiel ein Flipper gewählt ist"
+                : "Liste entsteht mit der ersten Runde"
               : "keine Stern-Scores für dieses Turnier"}
         {` · ${st.linked}/${st.total} Flipper mit Stern`}
       </span>

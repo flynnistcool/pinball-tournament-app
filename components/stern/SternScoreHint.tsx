@@ -7,10 +7,17 @@
 //
 // Alle Hinweise eines Turniers teilen sich EINE Abfrage (/api/public/stern-scores, alle 30 s).
 
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 
 type Slot = { score: number; when: string };
-type Entry = { active: boolean; slots: Record<string, Slot>; listeners: Set<() => void>; timer: ReturnType<typeof setInterval> | null };
+type Entry = {
+  active: boolean;
+  slots: Record<string, Slot>;
+  /** 🏆 Finale-Plätze ("final:<kind>:<ref>") mit gerade laufender Stern-Liste */
+  finalOpen: string[];
+  listeners: Set<() => void>;
+  timer: ReturnType<typeof setInterval> | null;
+};
 
 const POLL_MS = 30 * 1000;
 const store = new Map<string, Entry>();
@@ -23,10 +30,12 @@ async function refresh(code: string) {
       ok?: boolean;
       active?: boolean;
       slots?: Record<string, Slot>;
+      finalOpen?: string[];
     };
     if (j?.ok && j.slots) {
       e.slots = j.slots;
       e.active = Boolean(j.active);
+      e.finalOpen = Array.isArray(j.finalOpen) ? j.finalOpen : [];
       e.listeners.forEach((l) => l());
     }
   } catch {
@@ -46,7 +55,7 @@ function useSternStore(code: string): void {
     if (!code) return;
     let e = store.get(code);
     if (!e) {
-      e = { active: false, slots: {}, listeners: new Set(), timer: null };
+      e = { active: false, slots: {}, finalOpen: [], listeners: new Set(), timer: null };
       store.set(code, e);
     }
     const l = () => force((x) => x + 1);
@@ -105,6 +114,16 @@ export function SternScoreHint({
   );
 }
 
+/** 🏆 Finale am iPad: Turnier-Code für SternFinaleHint (gesetzt in FinalStageCard) */
+export const SternFinaleCode = createContext("");
+
+/** 🏆 Finale am iPad: „⭐ 120.450.000“ neben dem Score-Feld eines Finale-Spiels (slotKey = "final:<kind>:<ref>") */
+export function SternFinaleHint({ slotKey, playerId, current, onUse }: { slotKey: string; playerId: string; current: number | null; onUse: (score: number) => void }) {
+  const code = useContext(SternFinaleCode);
+  if (!code) return null;
+  return <SternScoreHint code={code} matchId={slotKey} playerId={playerId} current={current} onUse={onUse} />;
+}
+
 /**
  * Handy: Zeile unter dem Score-Feld. autoFill = Durchgang vorbei und Feld leer → Stern-Wert einmal ins Feld
  * (nicht gespeichert); der Spieler speichert ihn oder tippt einen besseren Wert vom letzten Spiel ein.
@@ -125,7 +144,9 @@ export function SternPhoneHint({
   onUse: (score: number) => void;
 }) {
   const slot = useSternSlot(code, matchId, playerId);
-  const active = Boolean(store.get(code)?.active);
+  // im Finale nur, wenn für genau dieses Spiel gerade eine Stern-Liste läuft (sonst käme dort nie etwas)
+  const entry = store.get(code);
+  const active = matchId.startsWith("final:") ? Boolean(entry?.finalOpen.includes(matchId)) : Boolean(entry?.active);
   const filled = useRef<number | null>(null);
   const [check, setCheck] = useState<{ busy: boolean; note: string | null }>({ busy: false, note: null });
   useEffect(() => {

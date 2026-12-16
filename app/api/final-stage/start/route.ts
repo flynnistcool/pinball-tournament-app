@@ -15,6 +15,7 @@ import { computeFinalSeeding, type SeedRow } from "@/lib/finalSeeding";
 import { defaultAdvantage, normalizeAdvantage, planDuels, splitFields, type StageSplit } from "@/lib/finalStage";
 import { autoAssignMachines, finaleMachines, loadStage, refreshStage } from "@/lib/finalStageServer";
 import { postFinaleFeed } from "@/lib/finaleFeedServer";
+import { withSternSync } from "@/lib/stern/tournamentHook"; // ⭐ Stern-Liste je Finale-Spiel (Flipper gewählt / Ergebnis)
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -23,7 +24,7 @@ function fail(error: string, status: number, extra?: Record<string, unknown>) {
   return NextResponse.json({ ok: false, error, ...(extra ?? {}) }, { status });
 }
 
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   const body = await req.json().catch(() => ({}));
   const code = String(body.code ?? "").trim().toUpperCase();
   if (!code) return fail("Code fehlt", 400);
@@ -220,3 +221,6 @@ export async function POST(req: Request) {
 
   return NextResponse.json({ ok: true, stage_id: stageId, fields: fieldsFor(ordered), duel_count: plan.length, notes: seeding.notes });
 }
+
+// ⭐ nach jeder Finale-Aktion: Stern-Listen abgleichen (Flipper gewählt → Liste anlegen, Ergebnis → abschließen)
+export const POST = withSternSync(handlePost);

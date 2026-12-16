@@ -25,6 +25,7 @@ import {
   tournamentIdByCode,
   finaleMachines,
 } from "@/lib/finalStageServer";
+import { withSternSync } from "@/lib/stern/tournamentHook"; // ⭐ Stern-Liste je Finale-Spiel (Flipper gewählt / Ergebnis)
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -44,7 +45,7 @@ function parseScores(raw: unknown, ids: readonly string[]): Record<string, numbe
   return out;
 }
 
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   const body = await req.json().catch(() => ({}));
   const code = String(body.code ?? "").trim().toUpperCase();
   const seriesId = String(body.seriesId ?? "").trim();
@@ -199,3 +200,6 @@ export async function POST(req: Request) {
   if (wonGameId) await postFinaleFeed(sb, tid, { game: { gameId: wonGameId } }, fresh);
   return NextResponse.json({ ok: true, status: fresh?.stage.status ?? "open", ...(elo.status !== 200 ? { eloError: elo.body?.error ?? "Elo-Fehler" } : {}) });
 }
+
+// ⭐ nach jeder Finale-Aktion: Stern-Listen abgleichen (Flipper gewählt → Liste anlegen, Ergebnis → abschließen)
+export const POST = withSternSync(handlePost);

@@ -14,6 +14,6 @@ export async function GET(req: Request) {
     return NextResponse.json({ ok: true, ...(await loadSlotScores(code)) }, { headers: { "Cache-Control": "no-store" } });
   } catch {
     // Stern ist Zusatz: bei Fehlern (z. B. SQL noch nicht ausgeführt) einfach nichts anzeigen
-    return NextResponse.json({ ok: true, active: false, slots: {} }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ ok: true, active: false, slots: {}, finalOpen: [] }, { headers: { "Cache-Control": "no-store" } });
   }
 }

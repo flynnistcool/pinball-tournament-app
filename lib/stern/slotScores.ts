@@ -1,12 +1,15 @@
 // ⭐ Stern-Score je Turnier-Platz (Spieler + Flipper + Runde) – für „⭐ von Stern“ im Admin und am Handy (nur Server!)
 // Liefert nur Zahlen je match_id/player_id (keine Stern-Namen). Nichts wird gespeichert – das macht der Mensch.
+// 🏆 Finale: Plätze heißen "final:<kind>:<ref>|<Spieler>" (lib/stern/finalBoards.ts); finalOpen = Finale-Plätze
+// mit gerade laufender Stern-Liste (nur dort zeigt das Handy „⭐ bei Stern nachsehen“).
 
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { loadSuggestions } from "./tournamentApply";
 import type { BoardRow } from "./tournamentBoards";
+import { loadFinalSlots } from "./finalBoards";
 
 export type SlotScore = { score: number; when: string };
-export type SlotScores = { active: boolean; slots: Record<string, SlotScore> };
+export type SlotScores = { active: boolean; slots: Record<string, SlotScore>; finalOpen: string[] };
 const CACHE_MS = 15 * 1000;
 const cache = new Map<string, { at: number; data: SlotScores }>();
 
@@ -22,6 +25,7 @@ export async function loadSlotScores(code: string): Promise<SlotScores> {
   const sb = supabaseAdmin();
   const slots: Record<string, SlotScore> = {};
   let active = false;
+  let finalOpen: string[] = [];
   const t = await sb.from("tournaments").select("id, status, format").eq("code", c).maybeSingle();
   const tour = t.data as { id: string; status: string; format: string | null } | null;
   if (tour && tour.status !== "finished" && tour.format !== "best_score") {
@@ -33,9 +37,12 @@ export async function loadSlotScores(code: string): Promise<SlotScores> {
         const key = `${s.matchId}|${s.playerId}`;
         if (!slots[key] || slots[key].score < s.sternScore) slots[key] = { score: s.sternScore, when: s.when };
       }
+      const fin = await loadFinalSlots(tour.id, bs.data as BoardRow[]).catch(() => ({ slots: {}, open: [] as string[] }));
+      Object.assign(slots, fin.slots);
+      finalOpen = fin.open;
     }
   }
-  const data = { active, slots };
+  const data = { active, slots, finalOpen };
   cache.set(c, { at: Date.now(), data });
   return data;
 }

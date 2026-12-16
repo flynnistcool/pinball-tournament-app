@@ -9,6 +9,7 @@
 //   • früherer Abschnitt → abschließen: Spiele NACH closed_at zählen nicht mehr (Stern-Liste läuft noch kurz weiter,
 //     damit das letzte Spiel – ~1 Minute Verzögerung – noch ankommt)
 //   • Turnier beendet → alle Listen abschließen; cleanupBoards() löscht sie nach DELETE_AFTER_MS bei Stern
+//   • 🏆 Finale läuft → Runden-Listen abschließen; je Finale-Spiel eine eigene Liste (lib/stern/finalBoards.ts)
 // fetchTournamentBoards(): EINE Stern-Anfrage liefert alle Heim-Ranglisten samt Scores (höchstens ~1×/Minute).
 
 import { supabaseAdmin } from "@/lib/supabaseServer";
@@ -16,6 +17,7 @@ import { STERN_API, STERN_CMS, SternError, sternDelete, sternGet, sternPost } fr
 import { deleteState, readState, SternTablesMissing, writeState } from "./store";
 import { recordArrivals } from "./delayLog";
 import { loadSuggestions, type Suggestion } from "./tournamentApply";
+import { isFinalBoard, loadFinalGames, syncFinalBoards } from "./finalBoards";
 
 const FETCH_GAP_MS = 45 * 1000;
 const BOARD_HOURS = 48; // Laufzeit bei Stern (wird nach dem Turnier ohnehin gelöscht)
@@ -286,6 +288,24 @@ async function doSync(tournamentId: string): Promise<SyncResult> {
   const machines = await tournamentMachines(tournamentId, t.location_id);
   const linked = machines.filter((m) => m.stern_machine_id && m.title_code);
   if (!linked.length) return { changed };
+
+  // 🏆 Finale: Runden-Listen sind vorbei, jedes Finale-Spiel bekommt seine eigene Liste
+  const finals = await loadFinalGames(tournamentId);
+  if (finals) {
+    for (const b of boards.filter((x) => !x.closed_at && !isFinalBoard(x))) {
+      check((await sb.from("stern_tournament_boards").update({ closed_at: now }).eq("id", b.id)).error);
+      changed.push(`„${b.name}“ abgeschlossen (Finale läuft)`);
+    }
+    changed.push(...(await syncFinalBoards(t.code, tournamentId, finals, boards.filter(isFinalBoard), linked, createSternBoard, deleteSternBoard)));
+    return { changed };
+  }
+  // Finale gelöscht → seine noch offenen Listen abschließen
+  for (const b of boards.filter((x) => !x.closed_at && isFinalBoard(x))) {
+    check((await sb.from("stern_tournament_boards").update({ closed_at: now }).eq("id", b.id)).error);
+    b.closed_at = now;
+    changed.push(`„${b.name}“ abgeschlossen`);
+  }
+
   const { segments, active } = await computeSegments(tournamentId, new Set(linked.map((m) => m.machine_id)));
   if (!segments.length) return { changed };
 
@@ -370,16 +390,16 @@ export async function cleanupBoards(): Promise<number> {
   const before = new Date(Date.now() - DELETE_AFTER_MS).toISOString();
   const r = await sb
     .from("stern_tournament_boards")
-    .select("id, suite_id, tournament_id, closed_at, fetched_at, tournaments!inner(status)")
+    .select("id, suite_id, tournament_id, closed_at, fetched_at, rounds, tournaments!inner(status)")
     .is("stern_deleted_at", null)
     .not("closed_at", "is", null)
     .lt("closed_at", before);
   check(r.error);
-  type Raw = StatusJoin & { id: string; suite_id: string; tournament_id: string; closed_at: string; fetched_at: string | null };
+  type Raw = StatusJoin & { id: string; suite_id: string; tournament_id: string; closed_at: string; fetched_at: string | null; rounds: BoardRound[] };
   const off = await sternOffIds();
   const active = await activeTournament();
   const due = ((r.data || []) as unknown as Raw[]).filter(
-    (b) => statusOf(b) === "finished" || off.has(b.tournament_id) || pauseReason(b.tournament_id, active) !== null
+    (b) => isFinalBoard(b) || statusOf(b) === "finished" || off.has(b.tournament_id) || pauseReason(b.tournament_id, active) !== null
   );
   if (!due.length) return 0;
   if (due.some((b) => !b.fetched_at || Date.parse(b.fetched_at) < Date.parse(b.closed_at) + 90 * 1000)) {

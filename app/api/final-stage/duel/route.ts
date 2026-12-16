@@ -11,6 +11,7 @@ import { recalcTournamentEloSafe } from "@/lib/eloRecalcServer";
 import { postFinaleFeed } from "@/lib/finaleFeedServer";
 import { allowedMachineIds, currentRound, pairedDuel, winnerFromScores } from "@/lib/finalStage";
 import { autoAssignMachines, finaleMachines, loadStage, refreshStage, tournamentIdByCode } from "@/lib/finalStageServer";
+import { withSternSync } from "@/lib/stern/tournamentHook"; // ⭐ Stern-Liste je Finale-Spiel (Flipper gewählt / Ergebnis)
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -27,7 +28,7 @@ const toScore = (v: unknown): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   const body = await req.json().catch(() => ({}));
   const code = String(body.code ?? "").trim().toUpperCase();
   const duelId = String(body.duelId ?? "").trim();
@@ -124,3 +125,6 @@ export async function POST(req: Request) {
   if (action === "result") await postFinaleFeed(sb, tid, { game: { duelId: duel.id } });
   return NextResponse.json({ ok: true, status, ...(elo.status !== 200 ? { eloError: elo.body?.error ?? "Elo-Fehler" } : {}) });
 }
+
+// ⭐ nach jeder Finale-Aktion: Stern-Listen abgleichen (Flipper gewählt → Liste anlegen, Ergebnis → abschließen)
+export const POST = withSternSync(handlePost);

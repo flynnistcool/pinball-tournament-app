@@ -10,6 +10,7 @@ import { TvPodium } from "@/components/FinalStageTv";
 import KoBracketDiagram from "@/components/KoBracketDiagram";
 import KoPodium from "@/components/KoPodium";
 import { FINAL_STAGE_RELOAD, type PublicFinalStage } from "@/components/useFinalStageData";
+import { SternPhoneHint } from "@/components/stern/SternScoreHint"; // ⭐ Stern-Score vorausfüllen (nicht speichern)
 
 type P = { id: string; name: string; qual_rank: number | null };
 type Field = PublicFinalStage["stage"]["fields"][number];
@@ -549,6 +550,15 @@ function FinaleEntry({
               value={fmtDigits(scores[p.id] ?? "")}
               onChange={(e) => setScores((s) => ({ ...s, [p.id]: digitsOnly(e.target.value) }))}
               className="w-full rounded-xl border border-neutral-300 bg-white px-3 py-2.5 text-right text-lg tabular-nums"
+            />
+            {/* ⭐ Stern-Score dieses Finale-Spiels: füllt das leere Feld vor – gespeichert wird erst mit dem Knopf */}
+            <SternPhoneHint
+              code={code}
+              matchId={`final:${g.kind}:${g.ref}`}
+              playerId={p.id}
+              current={scores[p.id] ? Number(scores[p.id]) : null}
+              autoFill
+              onUse={(v) => setScores((s) => ({ ...s, [p.id]: String(v) }))}
             />
             {!allScores ? (
               <button
