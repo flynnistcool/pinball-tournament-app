@@ -25,6 +25,7 @@ import ScopeChip from "@/components/ScopeChip";
 import { fmtScore, posLabel, shortLines, type ShortMatchLine, type ShortWaveLine } from "@/lib/shortNews";
 import { useNotificationSettings } from "@/components/useNotificationSettings";
 import { playSoundById } from "@/lib/playSound";
+import { fetchFeedShared, saverDue, saverFactor } from "@/lib/pollSaver";
 import { orderTickerByMatch } from "@/lib/tickerOrder";
 import { parseUpsetBody } from "@/lib/upsetText";
 
@@ -324,9 +325,11 @@ export default function LiveTicker({
     }
     if (!code) return;
     let cancelled = false;
-    const load = () =>
-      fetch(`/api/public/feed?code=${encodeURIComponent(code)}&ts=${Date.now()}`, { cache: "no-store" })
-        .then((r) => r.json())
+    let lastRun = 0;
+    // 🌿 geteilt mit den anderen Feed-Teilen der Seite (Antwort jünger als ein Takt → kein neuer Abruf); fresh = sofort neu
+    const load = (fresh = false) => {
+      lastRun = Date.now();
+      return fetchFeedShared(code, fresh ? 0 : refreshMs * saverFactor() - 500)
         .then((j) => {
           if (cancelled || !j?.ok) return;
           const list: FeedItem[] = j.items ?? [];
@@ -344,15 +347,18 @@ export default function LiveTicker({
           setItems(list);
         })
         .catch(() => {});
-    load();
-    refreshListeners.add(load);
+    };
+    const loadFresh = () => void load(true);
+    void load();
+    refreshListeners.add(loadFresh);
     const t = window.setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
-      load();
+      if (!saverDue(lastRun, refreshMs)) return; // 🌿 Sparmodus: in ruhigen Phasen seltener
+      void load();
     }, refreshMs);
     return () => {
       cancelled = true;
-      refreshListeners.delete(load);
+      refreshListeners.delete(loadFresh);
       window.clearInterval(t);
     };
   }, [code, refreshMs, previewItems]);

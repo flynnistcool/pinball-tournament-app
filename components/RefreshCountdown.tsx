@@ -3,6 +3,7 @@
 // 🔄 Kleine Anzeige, wann die Admin-Seite das nächste Mal neue Daten holt (Polling),
 // mit ablaufendem Balken. Klick = sofort aktualisieren.
 // 🧩 Zusätzlich: Hinweis, wenn ein Match nur halb gespeichert ankam und kurz nachgeladen wird.
+// 🌿 Darunter: Sparmodus an/aus (Klick schaltet um) und gerade gültiger Takt.
 
 import { useEffect, useState } from "react";
 
@@ -29,6 +30,13 @@ function recheckText(r: RecheckInfo) {
   }
 }
 
+function saverText(s: { on: boolean; level: number; factor: number }, baseMs: number) {
+  const every = `alle ${Math.round((baseMs * s.factor) / 1000)} s`;
+  if (!s.on) return { icon: "⚡", text: `Sparmodus aus · immer ${every}`, cls: "border-neutral-200 bg-white text-neutral-500" };
+  if (s.level === 0) return { icon: "🌿", text: `Sparmodus an · gerade was los → ${every}`, cls: "border-emerald-200 bg-emerald-50 text-emerald-800" };
+  return { icon: "🌿", text: `Sparmodus an · ruhig → nur ${every}`, cls: "border-emerald-300 bg-emerald-100 text-emerald-900" };
+}
+
 const RECHECK_STYLE: Record<RecheckInfo["phase"], string> = {
   waiting: "border-amber-300 bg-amber-50 text-amber-900",
   loading: "border-amber-300 bg-amber-50 text-amber-900",
@@ -42,6 +50,8 @@ export default function RefreshCountdown({
   busy,
   onRefreshNow,
   recheck,
+  saver,
+  onToggleSaver,
 }: {
   /** Zeitpunkt des letzten Abrufs (ms) – null = noch keiner */
   lastAt: number | null;
@@ -49,6 +59,9 @@ export default function RefreshCountdown({
   busy: boolean;
   onRefreshNow?: () => void;
   recheck?: RecheckInfo | null;
+  /** 🌿 Sparmodus-Stand (intervalMs ist schon damit verrechnet) */
+  saver?: { on: boolean; level: number; factor: number };
+  onToggleSaver?: () => void;
 }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -61,7 +74,10 @@ export default function RefreshCountdown({
   const secs = Math.ceil(leftMs / 1000);
   const time = lastAt != null ? new Date(lastAt).toLocaleTimeString("de-DE") : null;
 
+  const sv = saver ? saverText(saver, intervalMs / saver.factor) : null;
+
   return (
+    <>
     <button
       type="button"
       onClick={onRefreshNow}
@@ -89,5 +105,22 @@ export default function RefreshCountdown({
         />
       </div>
     </button>
+    {sv ? (
+      <button
+        type="button"
+        onClick={onToggleSaver}
+        className={"mt-1 flex w-full items-center gap-1.5 rounded-xl border px-2.5 py-1 text-left text-[11px] transition-colors " + sv.cls}
+        title={
+          saver?.on
+            ? "Spart Daten bei Supabase: ist eine Minute nichts passiert, wird seltener nachgeladen (bis alle 60 s). Antippen der Seite oder neue Ergebnisse → sofort wieder alle 12 s. Klicken = ausschalten"
+            : "Klicken = Sparmodus einschalten (spart Daten bei Supabase)"
+        }
+      >
+        <span>{sv.icon}</span>
+        <span className="min-w-0 flex-1 truncate">{sv.text}</span>
+        <span className="shrink-0 text-[10px] opacity-60">{saver?.on ? "ausschalten" : "einschalten"}</span>
+      </button>
+    ) : null}
+    </>
   );
 }

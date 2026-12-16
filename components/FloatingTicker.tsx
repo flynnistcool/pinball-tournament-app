@@ -14,6 +14,7 @@ import { notifSetting } from "@/lib/notifications";
 /** 🧪 Admin-Ticker: Meldungen etwas größer (1 = wie vorher) */
 const TICKER_ZOOM = 1.12;
 import { useNotificationSettings } from "@/components/useNotificationSettings";
+import { fetchFeedShared, saverDue, saverFactor } from "@/lib/pollSaver";
 
 type Box = { x: number; y: number; w: number; h: number; open: boolean; shown: boolean };
 
@@ -78,9 +79,11 @@ function MobileTickerDock({ code, onWindow, canHide = false }: { code: string; o
   useEffect(() => {
     if (!code) return;
     let cancelled = false;
-    const load = () =>
-      fetch(`/api/public/feed?code=${encodeURIComponent(code)}&ts=${Date.now()}`, { cache: "no-store" })
-        .then((r) => r.json())
+    let lastRun = 0;
+    const load = () => {
+      lastRun = Date.now();
+      // 🌿 nimmt die Antwort der Einblendungen mit, wenn sie jünger als ein Takt ist (ein Abruf statt zwei)
+      return fetchFeedShared(code, 10_000 * saverFactor() - 500)
         .then((j) => {
           if (cancelled || !j?.ok) return;
           const first = (j.items ?? []).find((x: FeedItem) => notifSetting(ns, x.kind, "ticker").enabled) ?? null;
@@ -92,8 +95,10 @@ function MobileTickerDock({ code, onWindow, canHide = false }: { code: string; o
           setLatest(first);
         })
         .catch(() => {});
+    };
     load();
-    const t = window.setInterval(() => !document.hidden && load(), 10_000);
+    // 🌿 Sparmodus: in ruhigen Phasen seltener (bis alle 50 s)
+    const t = window.setInterval(() => !document.hidden && saverDue(lastRun, 10_000) && load(), 10_000);
     return () => {
       cancelled = true;
       window.clearInterval(t);

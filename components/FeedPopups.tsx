@@ -15,6 +15,7 @@ import { boldNameParts, namesFromData } from "@/lib/momentNames";
 import { splitFormLine } from "@/lib/scoreForm";
 import { playSoundById } from "@/lib/playSound";
 import { useNotificationSettings } from "@/components/useNotificationSettings";
+import { fetchFeedShared, saverDue } from "@/lib/pollSaver";
 import { fmtScore, posLabel, shortLines, type ShortMatchLine, type ShortWaveLine } from "@/lib/shortNews";
 
 /** Arten, die als Karte aus dem Ticker kommen */
@@ -146,9 +147,10 @@ export default function FeedPopups({
   useEffect(() => {
     if (!code) return;
     let cancelled = false;
-    const load = () =>
-      fetch(`/api/public/feed?code=${encodeURIComponent(code)}&ts=${Date.now()}`, { cache: "no-store" })
-        .then((r) => r.json())
+    let lastRun = 0;
+    const load = () => {
+      lastRun = Date.now();
+      return fetchFeedShared(code) // 🌿 mit dem Ticker geteilt (ein Abruf statt zwei)
         .then((j) => {
           if (cancelled || !j?.ok) return;
           // 🗺️ Abenteuer-Meldungen nur mit Einblendung (Rasten, Einkaufen … stehen nur im Ticker)
@@ -176,8 +178,10 @@ export default function FeedPopups({
           if (small.length) setSmallQueue((q) => [...q, ...small]);
         })
         .catch(() => {});
+    };
     load();
-    const t = window.setInterval(() => !document.hidden && load(), 6_000);
+    // 🌿 Sparmodus: in ruhigen Phasen seltener (bis alle 30 s)
+    const t = window.setInterval(() => !document.hidden && saverDue(lastRun, 6_000) && load(), 6_000);
     return () => {
       cancelled = true;
       window.clearInterval(t);

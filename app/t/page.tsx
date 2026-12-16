@@ -43,6 +43,7 @@ import RotationProgressBar, { useCollapsed as useCardCollapsed } from "@/compone
 import RotationTurnSplash from "@/components/RotationTurnSplash";
 import MusicPreviewButton from "@/components/MusicPreviewButton";
 import RefreshCountdown, { type RecheckInfo } from "@/components/RefreshCountdown";
+import { reportPoll, saverDue, saverIsOn, setSaverOn, useSaver, wakeSaver } from "@/lib/pollSaver";
 import SideFloatingWindow from "@/components/FloatingWindow"; // 📋 rechte Spalte als schwebendes Fenster
 import BodyPortal from "@/components/BodyPortal";
 import ExtraTimeAnnouncer from "@/components/ExtraTimeAnnouncer"; // 🔊 Nachspielzeit-Ansagen
@@ -4636,10 +4637,15 @@ function Stats({ code, tournamentName }: { code: string; tournamentName: string 
 }
 
   useEffect(() => {
+    let lastRun = Date.now();
     load();
     // 💤 Tab im Hintergrund → nicht abfragen; wieder sichtbar → sofort neu laden (spart Vercel-CPU)
+    // 🌿 Sparmodus: in ruhigen Phasen seltener (bis alle 40 s)
     const t = setInterval(() => {
-      if (!document.hidden) load();
+      if (!document.hidden && saverDue(lastRun, 8000)) {
+        lastRun = Date.now();
+        load();
+      }
     }, 8000);
     const onVisible = () => {
       if (!document.hidden) load();
@@ -13483,6 +13489,8 @@ const POLL_SLOW_MS = 60000;
 const [pollLastAt, setPollLastAt] = useState<number | null>(null);
 const [pollBusy, setPollBusy] = useState(false);
 const pollNowRef = useRef<(() => void) | null>(null);
+// 🌿 Sparmodus: in ruhigen Phasen seltener nachladen (12 s → 30 s → 60 s), Anzeige im Aktualisierungs-Block
+const saver = useSaver();
 // 🧩 Nachladen bei "halb gespeichertem" Match (Anzeige im Aktualisierungs-Block)
 const [pollRecheck, setPollRecheck] = useState<RecheckInfo | null>(null);
 
@@ -13492,6 +13500,10 @@ useEffect(() => {
   let cancelled = false;
   let t: number | undefined;
   let lastSlowAt = 0; // wann Highscores + Serien-Rangliste zuletzt geladen wurden
+  // 🌿 Sparmodus: letzter Abruf, letzter Stand (zum Vergleichen), Profile nach einer Änderung noch 2× mitladen
+  let lastTickAt = 0;
+  let lastSig = "";
+  let profilesDue = 0;
 
   // 🧩 Halb gespeicherte Matches: nach 2 s nur die Turnierdaten erneut laden, max. 3× hintereinander
   const RECHECK_DELAY_MS = 2000;
@@ -13561,6 +13573,9 @@ async function tick(force = false) {
   // 💤 Tablet gesperrt / Tab im Hintergrund: nichts laden (beim Zurückkommen wird sofort geladen)
   if (!force && typeof document !== "undefined" && document.hidden) return;
   if (inFlight) return; // Nachladen läuft gerade
+  // 🌿 Sparmodus: in ruhigen Phasen nur jeden 2.–5. Takt wirklich laden
+  if (!force && !saverDue(lastTickAt, POLL_MS)) return;
+  lastTickAt = Date.now();
   inFlight = true;
   const loadSlow = force || Date.now() - lastSlowAt >= POLL_SLOW_MS - 1000;
   if (loadSlow) lastSlowAt = Date.now();
@@ -13581,9 +13596,20 @@ async function tick(force = false) {
     const next = await reload();
     checkHalfSaved(next);
 
+    // 🌿 Sparmodus: hat sich am Turnier etwas geändert? (steuert den Takt)
+    // (Server-Uhrzeit wie rotation_repairs_server_now ändert sich bei jedem Abruf → nicht mitvergleichen)
+    const sig = next ? JSON.stringify(next, (k, v) => (k.endsWith("server_now") ? undefined : v)) : "";
+    const changed = !!sig && sig !== lastSig;
+    if (sig && lastSig) reportPoll(changed);
+    if (sig) lastSig = sig;
+    if (changed) profilesDue = 2; // Elo-Werte kommen evtl. einen Takt später
+    // Spielerprofile (Elo) nur bei Änderungen / jede Minute – ohne Sparmodus wie früher bei jedem Takt
+    const loadProfilesNow = force || loadSlow || profilesDue > 0 || !saverIsOn();
+    if (profilesDue > 0) profilesDue -= 1;
+
     // ⚠️ KEIN Elo-Delta-Tracking hier (das passiert über den Snapshot oben)
   await Promise.all([
-    loadProfiles(),
+    ...(loadProfilesNow ? [loadProfiles()] : []),
     reloadFinal(),
     ...(loadSlow
       ? [
@@ -13606,6 +13632,7 @@ async function tick(force = false) {
   // "jetzt aktualisieren": sofort laden und den 12-s-Takt neu starten
   pollNowRef.current = () => {
     if (cancelled) return;
+    wakeSaver();
     window.clearInterval(t);
     t = window.setInterval(() => void tick(), POLL_MS);
     void tick(true); // Knopf = alles laden (auch Highscores + Serie)
@@ -13622,8 +13649,14 @@ async function tick(force = false) {
     if (!document.hidden) pollNowRef.current?.();
   }
   document.addEventListener("visibilitychange", onVisible);
+  // 🌿 jemand tippt/klickt auf der Seite → Sparmodus sofort wieder auf schnell
+  const onUse = () => wakeSaver();
+  document.addEventListener("pointerdown", onUse);
+  document.addEventListener("keydown", onUse);
 
   return () => {
+    document.removeEventListener("pointerdown", onUse);
+    document.removeEventListener("keydown", onUse);
     cancelled = true;
     pollNowRef.current = null;
     clearInterval(t);
@@ -17702,10 +17735,12 @@ const tasksById = useMemo(() => {
 )}
     <RefreshCountdown
       lastAt={pollLastAt}
-      intervalMs={POLL_MS}
+      intervalMs={POLL_MS * saver.factor}
       busy={pollBusy}
       recheck={pollRecheck}
       onRefreshNow={() => pollNowRef.current?.()}
+      saver={saver}
+      onToggleSaver={() => setSaverOn(!saver.on)}
     />
   </>
   );

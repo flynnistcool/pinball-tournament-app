@@ -9,6 +9,7 @@ import { useEffect } from "react";
 import { serverFeedOn } from "@/lib/notifications";
 import { useNotificationSettings } from "@/components/useNotificationSettings";
 import { refreshTickers } from "@/components/LiveTicker";
+import { saverDue } from "@/lib/pollSaver";
 
 export function useFeedSync(code: string | null | undefined, opts: { rotation: boolean; active?: boolean; everyMs?: number }) {
   const ns = useNotificationSettings();
@@ -19,8 +20,11 @@ export function useFeedSync(code: string | null | undefined, opts: { rotation: b
   useEffect(() => {
     if (!on || !active || !code) return;
     let stopped = false;
+    let lastRun = 0;
     const run = async () => {
       if (typeof document !== "undefined" && document.hidden) return; // versteckter Tab: andere Geräte übernehmen
+      if (!saverDue(lastRun, everyMs)) return; // 🌿 Sparmodus: in ruhigen Phasen seltener
+      lastRun = Date.now();
       try {
         const res = await fetch("/api/public/feed/sync", {
           method: "POST",
