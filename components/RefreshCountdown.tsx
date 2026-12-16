@@ -3,7 +3,8 @@
 // 🔄 Kleine Anzeige, wann die Admin-Seite das nächste Mal neue Daten holt (Polling),
 // mit ablaufendem Balken. Klick = sofort aktualisieren.
 // 🧩 Zusätzlich: Hinweis, wenn ein Match nur halb gespeichert ankam und kurz nachgeladen wird.
-// 🌿 Darunter: Sparmodus an/aus (Klick schaltet um) und gerade gültiger Takt.
+// 🌿 Darunter: Sparmodus-Zeile mit gerade gültigem Takt. Klick = jetzt wieder schnell (aktiviert sich nach 1 Min.
+//    Ruhe von selbst wieder), kleiner Knopf rechts = dauerhaft aus / wieder ein.
 
 import { useEffect, useState } from "react";
 
@@ -38,7 +39,7 @@ function saverText(s: { on: boolean; level: number; factor: number; boostUntil?:
     return { icon: "⏱️", text: `Timer vorbei → Sparmodus Pause bis ${until} · ${every}`, cls: "border-sky-200 bg-sky-50 text-sky-800" };
   }
   if (s.level === 0) return { icon: "🌿", text: `Sparmodus an · gerade was los → ${every}`, cls: "border-emerald-200 bg-emerald-50 text-emerald-800" };
-  return { icon: "🌿", text: `Sparmodus an · ruhig → nur ${every}`, cls: "border-emerald-300 bg-emerald-100 text-emerald-900" };
+  return { icon: "🌿", text: `Sparmodus aktiv · nur ${every} – antippen = jetzt schnell`, cls: "border-emerald-300 bg-emerald-100 text-emerald-900" };
 }
 
 const RECHECK_STYLE: Record<RecheckInfo["phase"], string> = {
@@ -56,6 +57,7 @@ export default function RefreshCountdown({
   recheck,
   saver,
   onToggleSaver,
+  onWakeSaver,
 }: {
   /** Zeitpunkt des letzten Abrufs (ms) – null = noch keiner */
   lastAt: number | null;
@@ -66,6 +68,8 @@ export default function RefreshCountdown({
   /** 🌿 Sparmodus-Stand (intervalMs ist schon damit verrechnet) */
   saver?: { on: boolean; level: number; factor: number; boostUntil?: number };
   onToggleSaver?: () => void;
+  /** Klick auf die Zeile: Sparmodus kurz aus (sofort laden, alle 12 s) – greift nach 1 Min. Ruhe wieder */
+  onWakeSaver?: () => void;
 }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -110,20 +114,29 @@ export default function RefreshCountdown({
       </div>
     </button>
     {sv ? (
-      <button
-        type="button"
-        onClick={onToggleSaver}
-        className={"mt-1 flex w-full items-center gap-1.5 rounded-xl border px-2.5 py-1 text-left text-[11px] transition-colors " + sv.cls}
-        title={
-          saver?.on
-            ? "Spart Daten bei Supabase: ist eine Minute nichts passiert, wird seltener nachgeladen (bis alle 60 s). Antippen der Seite oder neue Ergebnisse → sofort wieder alle 12 s. Klicken = ausschalten"
-            : "Klicken = Sparmodus einschalten (spart Daten bei Supabase)"
-        }
-      >
-        <span>{sv.icon}</span>
-        <span className="min-w-0 flex-1 truncate">{sv.text}</span>
-        <span className="shrink-0 text-[10px] opacity-60">{saver?.on ? "ausschalten" : "einschalten"}</span>
-      </button>
+      <div className={"mt-1 flex w-full items-center gap-1 rounded-xl border text-[11px] transition-colors " + sv.cls}>
+        <button
+          type="button"
+          onClick={saver?.on ? onWakeSaver : onToggleSaver}
+          className="flex min-w-0 flex-1 items-center gap-1.5 py-1 pl-2.5 text-left"
+          title={
+            saver?.on
+              ? "Spart Daten bei Supabase: ist eine Minute nichts passiert, wird seltener nachgeladen (bis alle 60 s). Antippen = sofort laden und wieder alle 12 s – nach einer Minute Ruhe spart er von selbst wieder."
+              : "Klicken = Sparmodus wieder einschalten (spart Daten bei Supabase)"
+          }
+        >
+          <span>{sv.icon}</span>
+          <span className="min-w-0 flex-1 truncate">{sv.text}</span>
+        </button>
+        <button
+          type="button"
+          onClick={onToggleSaver}
+          className="shrink-0 rounded-lg px-2 py-1 text-[10px] opacity-60 hover:bg-black/5 hover:opacity-100"
+          title={saver?.on ? "Sparmodus auf diesem Gerät ausschalten, bis du ihn wieder einschaltest" : "Sparmodus wieder einschalten"}
+        >
+          {saver?.on ? "dauerhaft aus" : "einschalten"}
+        </button>
+      </div>
     ) : null}
     </>
   );

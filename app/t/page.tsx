@@ -17757,6 +17757,7 @@ const tasksById = useMemo(() => {
       onRefreshNow={() => pollNowRef.current?.()}
       saver={saver}
       onToggleSaver={() => setSaverOn(!saver.on)}
+      onWakeSaver={() => pollNowRef.current?.()}
     />
   </>
   );
