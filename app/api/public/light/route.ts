@@ -5,7 +5,7 @@
 // Logik: lib/lightScene.ts (Entscheidung) + lib/lightServer.ts (Lage)
 
 import { NextResponse } from "next/server";
-import { supabaseAdmin } from "@/lib/supabaseServer";
+import { supabaseDeviceRead } from "@/lib/supabaseDeviceCache";
 import { currentLight, findLocation } from "@/lib/lightServer";
 import { lightPresetName } from "@/lib/lightScene";
 
@@ -21,7 +21,7 @@ export async function GET(req: Request) {
   try {
     const location = String(new URL(req.url).searchParams.get("location") ?? "").trim();
     if (!location) return NextResponse.json({ ok: false, error: "location fehlt" }, { status: 400, headers: NO_STORE });
-    const sb = supabaseAdmin();
+    const sb = supabaseDeviceRead(); // 💡 kurz gemeinsamer Zwischenspeicher (lib/supabaseDeviceCache.ts)
     const loc = await findLocation(sb, location);
     if (!loc) return NextResponse.json({ ok: false, error: "Location nicht gefunden" }, { status: 404, headers: NO_STORE });
     const { settings, decision } = await currentLight(sb, loc);

@@ -23,6 +23,7 @@
 import { FX_KEY, ORDER_KEY, fxForDevice, type DisplayFxState } from "@/lib/displayFx";
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
+import { supabaseDeviceRead } from "@/lib/supabaseDeviceCache";
 import { fetchAllIn } from "@/lib/supabaseChunks";
 import { loadMachineRecords } from "@/lib/feedContextServer";
 import { machineKey } from "@/lib/machineStats";
@@ -125,7 +126,7 @@ export async function GET(req: Request) {
     const locationName = String(url.searchParams.get("location") ?? "").trim();
     if (!flipper || !locationName || res.status !== 200) return res;
     const body = await res.json();
-    const sb = supabaseAdmin();
+    const sb = supabaseDeviceRead(); // 2 s gemeinsam – Effekte werden 35 s im Voraus geplant
     const { data } = await sb.from("app_settings").select("key, value").in("key", [FX_KEY(locationName), ORDER_KEY(locationName)]);
     const rows = (data ?? []) as { key: string; value: unknown }[];
     const fxState = (rows.find((r) => r.key === FX_KEY(locationName))?.value as DisplayFxState | undefined) ?? null;
@@ -145,7 +146,7 @@ async function displayGet(req: Request) {
     const locationName = String(url.searchParams.get("location") ?? "").trim();
     if (!flipper) return fail("flipper fehlt", 400);
     const key = machineKey(flipper);
-    const sb = supabaseAdmin();
+    const sb = supabaseDeviceRead(); // 📟 gleiche Abfragen der 14 Displays kurz gemeinsam (lib/supabaseDeviceCache.ts)
 
     // 📍 Location (optional)
     let locationId: string | null = null;
