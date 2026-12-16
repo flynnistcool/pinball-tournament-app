@@ -7,6 +7,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useBalanceRefs } from "@/components/useBalanceRefs";
+import { useFinaleBalanceData } from "@/components/useFinaleBalanceData";
 import { computeAllBalances, type BalanceRow, type PlayerBalance } from "@/lib/scoreBalance";
 
 const PAGE_SIZE = 4;
@@ -21,6 +22,7 @@ type TvData = {
   rounds?: readonly { id: string; number: number | null }[];
   matches?: readonly { id: string; round_id: string; machine_id: string | null }[];
   match_players?: readonly { match_id: string; player_id: string; score: number | string | null }[];
+  final_stage?: { id: string; kind: string; status: string } | null;
 };
 
 type Entry = PlayerBalance;
@@ -54,6 +56,9 @@ function MatchBlock({ r }: { r: BalanceRow }) {
         <div className="min-w-0 truncate font-semibold text-white">
           {r.icon ? <span className="mr-1">{r.icon}</span> : null}
           {r.machineName}
+          {r.roundLabel ? (
+            <span className="ml-2 rounded-md bg-amber-400/20 px-1.5 text-sm font-semibold text-amber-200">🏆 {r.roundLabel}</span>
+          ) : null}
         </div>
         <div className="shrink-0 text-sm font-bold">
           {r.newBest ? (
@@ -137,8 +142,9 @@ function PlayerBalanceCard({ e, onManual }: { e: Entry; onManual?: () => void })
   );
 }
 
-export default function ScoreBalanceTv({ code, data }: { code: string; data: TvData | null }) {
+export default function ScoreBalanceTv({ code, data: dataIn }: { code: string; data: TvData | null }) {
   const { ref, error } = useBalanceRefs(code);
+  const data = useFinaleBalanceData(code, dataIn); // 🏆 Finale-Scores mitrechnen (oben, mit 🏆 Finale)
   const [page, setPage] = useState(0);
   // ✋ Sobald jemand selbst blättert (Punkte, Wischen, Matches-Knopf), automatisches Wechseln aus
   const [manual, setManual] = useState(false);

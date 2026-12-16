@@ -6,6 +6,7 @@
 
 import { useMemo } from "react";
 import { useBalanceRefs } from "@/components/useBalanceRefs";
+import { useFinaleBalanceData } from "@/components/useFinaleBalanceData";
 import { computeScoreBalance, type BalanceRow } from "@/lib/scoreBalance";
 import type { MmData } from "@/lib/myMatch";
 
@@ -36,7 +37,11 @@ function RowCard({ r }: { r: BalanceRow }) {
         <div className="min-w-0 truncate font-bold">
           {r.icon ? <span className="mr-1">{r.icon}</span> : null}
           {r.machineName}
-          {r.roundNumber != null ? <span className="ml-1.5 text-xs font-normal text-neutral-400">Runde {r.roundNumber}</span> : null}
+          {r.roundLabel ? (
+            <span className="ml-1.5 rounded bg-amber-100 px-1 text-[11px] font-semibold text-amber-800">🏆 {r.roundLabel}</span>
+          ) : r.roundNumber != null ? (
+            <span className="ml-1.5 text-xs font-normal text-neutral-400">Runde {r.roundNumber}</span>
+          ) : null}
         </div>
         <div className="shrink-0 text-xs font-semibold">
           {r.newBest ? (
@@ -77,22 +82,24 @@ function RowCard({ r }: { r: BalanceRow }) {
 
 export default function PhoneScoreBalance({ code, data, meId }: { code: string; data: MmData; meId: string }) {
   const { ref, error } = useBalanceRefs(code);
+  // 🏆 Finale-Scores mitrechnen (stehen als „Finale“ oben)
+  const d = useFinaleBalanceData(code, data as MmData & { final_stage?: { id: string; kind: string; status: string } | null }) ?? data;
   const bal = useMemo(
     () =>
       ref
         ? computeScoreBalance({
             playerId: meId,
-            players: data.players,
-            machines: data.machines,
-            rounds: data.rounds,
-            matches: data.matches,
-            match_players: data.match_players,
+            players: d.players,
+            machines: d.machines,
+            rounds: d.rounds,
+            matches: d.matches,
+            match_players: d.match_players,
             personal: ref.personal,
             personalAvg: ref.personalAvg,
             personalBest: ref.personalBest, // ⏱️ Bestwert nach Spielzeit (≈ = umgerechnet)
           })
         : null,
-    [ref, data, meId]
+    [ref, d, meId]
   );
 
   if (!ref) {

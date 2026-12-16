@@ -5,14 +5,16 @@
 
 import { useMemo } from "react";
 import { useBalanceRefs } from "@/components/useBalanceRefs";
+import { useFinaleBalanceData } from "@/components/useFinaleBalanceData";
 import { computeAllBalances } from "@/lib/scoreBalance";
 
 type TvData = Partial<
   Pick<Parameters<typeof computeAllBalances>[0], "players" | "profiles" | "machines" | "rounds" | "matches" | "match_players">
->;
+> & { final_stage?: { id: string; kind: string; status: string } | null };
 
-export default function BalanceBadgesTv({ code, data }: { code: string; data: TvData | null }) {
+export default function BalanceBadgesTv({ code, data: dataIn }: { code: string; data: TvData | null }) {
   const { ref } = useBalanceRefs(code);
+  const data = useFinaleBalanceData(code, dataIn); // 🏆 Finale-Scores mitrechnen
   const items = useMemo(() => {
     if (!ref?.enabled || !data) return [];
     return computeAllBalances({

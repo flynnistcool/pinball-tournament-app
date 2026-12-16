@@ -8,15 +8,16 @@
 
 import { useMemo, useState, type ReactNode } from "react";
 import { useBalanceRefs } from "@/components/useBalanceRefs";
+import { useFinaleBalanceData } from "@/components/useFinaleBalanceData";
 import { computeAllBalances } from "@/lib/scoreBalance";
 
 type BalanceData = Partial<
   Pick<Parameters<typeof computeAllBalances>[0], "players" | "profiles" | "machines" | "rounds" | "matches" | "match_players">
->;
+> & { final_stage?: { id: string; kind: string; status: string } | null };
 
 export default function BalanceTable({
   code,
-  data,
+  data: dataIn,
   profiles,
   frame,
   compact = false,
@@ -31,6 +32,7 @@ export default function BalanceTable({
   compact?: boolean;
 }) {
   const { ref } = useBalanceRefs(code);
+  const data = useFinaleBalanceData(code, dataIn); // 🏆 Finale-Scores mitrechnen
   const entries = useMemo(() => {
     if (!ref?.enabled || !data) return [];
     return computeAllBalances({
@@ -125,7 +127,10 @@ export default function BalanceTable({
                 {e.rows.map((r) => (
                   <div key={r.matchId} className="flex items-center gap-2 text-xs">
                     <span className="w-5 shrink-0 text-center">{r.icon ?? "🎰"}</span>
-                    <span className="min-w-0 flex-1 truncate text-neutral-700">{r.machineName}</span>
+                    <span className="min-w-0 flex-1 truncate text-neutral-700">
+                      {r.machineName}
+                      {r.roundLabel ? <span className="ml-1 text-[10px] font-semibold text-amber-700">🏆 {r.roundLabel}</span> : null}
+                    </span>
                     <span className="shrink-0 tabular-nums text-neutral-400">{r.score.toLocaleString("de-DE")}</span>
                     <span
                       className={`w-20 shrink-0 text-right font-bold tabular-nums ${
