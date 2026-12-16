@@ -150,12 +150,20 @@ export default function SternHistory({ reloadKey }: { reloadKey: number }) {
         days.map(([day, list]) => (
           <section key={day} className="rounded-2xl border bg-white shadow-sm">
             <h3 className="border-b px-4 py-2 font-semibold">{day}</h3>
-            <table className="w-full text-sm">
+            {/* Feste Spaltenbreiten, damit alle Tageskästen gleich ausgerichtet sind */}
+            <table className="w-full table-fixed text-sm">
+              <colgroup>
+                <col className="w-16 sm:w-20" />
+                <col />
+                <col className="w-36 sm:w-44" />
+                <col className="w-24 sm:w-32" />
+                <col className="hidden w-40 md:table-column" />
+              </colgroup>
               <tbody>
                 {list.map((e) => (
                   <tr key={e.id} className={"border-b last:border-0 " + (e.imported ? "text-neutral-400" : "")}>
                     <td className="px-4 py-2 tabular-nums">{fmtTime(e.played_at)}</td>
-                    <td className="py-2 pr-2 font-medium">{e.game}</td>
+                    <td className="break-words py-2 pr-2 font-medium">{e.game}</td>
                     <td className="py-2 pr-2 text-right tabular-nums">
                       {fmtNum(Number(e.score))}
                       {e.record ? <span className="ml-1 rounded bg-amber-400 px-1 text-[11px] font-bold text-amber-950">Rekord!</span> : null}
