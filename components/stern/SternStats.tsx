@@ -1,7 +1,7 @@
 "use client";
 
 // ⭐ Stern → Unter-Reiter „Meine Statistiken“ (nur Admins)
-// Profil, XP, Serien, Abzeichen, seltenste Erfolge, nächste Ziele und je Spiel: Bestwert, Durchschnitt,
+// Profil, XP, Serien, Abzeichen, seltenste Erfolge, nächste Ziele und je Spiel: Bestwert (ohne Durchschnitt – Nutzerwunsch),
 // letzter Score, Rang weltweit, Achievements und Bestwerte je Ausführung. Daten aus Supabase;
 // „Aktualisieren“ gleicht in Etappen mit Stern ab (Übersicht höchstens stündlich).
 
@@ -103,17 +103,13 @@ function GameCard({ game, onOpen }: { game: StatsGame; onOpen: (g: StatsGame) =>
               <dd className="text-xl font-bold tabular-nums">{fmtNum(stats.max_score)}</dd>
             </div>
             <div>
-              <dt className="text-xs text-neutral-500">Durchschnitt</dt>
-              <dd className="tabular-nums">{fmtNum(stats.avg_score)}</dd>
-            </div>
-            <div>
               <dt className="text-xs text-neutral-500">Letzter Score</dt>
               <dd className="tabular-nums">
                 {fmtNum(stats.most_recent_score)}
                 {isRecord ? <span className="ml-1 rounded bg-amber-400 px-1 text-[11px] font-bold text-amber-950">Rekord!</span> : null}
               </dd>
             </div>
-            <div className="col-span-2">
+            <div>
               <dt className="text-xs text-neutral-500">Zuletzt gespielt</dt>
               <dd>{fmtDate(stats.most_recent_date)}</dd>
             </div>

@@ -25,7 +25,6 @@ type DailyTitle = {
   name: string;
   logo: string | null;
   max_score: number | null;
-  avg_score: number | null;
   most_recent_score: number | null;
   most_recent_date: string | null;
   score_percentile: number | null;
@@ -106,7 +105,6 @@ function DailyList({ daily }: { daily: { fetchedAt: string; titles: DailyTitle[]
           <col className="w-24 sm:w-28" />
           <col className="w-28" />
           <col className="hidden w-32 md:table-column" />
-          <col className="hidden w-28 lg:table-column" />
           <col className="w-16 sm:w-20" />
         </colgroup>
         <thead className="border-b text-left text-xs text-neutral-500">
@@ -115,7 +113,6 @@ function DailyList({ daily }: { daily: { fetchedAt: string; titles: DailyTitle[]
             <th className="py-2 pr-2 font-normal">zuletzt gespielt</th>
             <th className="py-2 pr-2 text-right font-normal">letzter Score</th>
             <th className="hidden py-2 pr-2 text-right font-normal md:table-cell">Bestwert</th>
-            <th className="hidden py-2 pr-2 text-right font-normal lg:table-cell">Ø</th>
             <th className="py-2 pr-4 text-right font-normal">Rang</th>
           </tr>
         </thead>
@@ -133,7 +130,6 @@ function DailyList({ daily }: { daily: { fetchedAt: string; titles: DailyTitle[]
                 ) : null}
               </td>
               <td className="hidden py-2 pr-2 text-right tabular-nums md:table-cell">{fmtNum(t.max_score)}</td>
-              <td className="hidden py-2 pr-2 text-right tabular-nums text-neutral-600 lg:table-cell">{fmtNum(t.avg_score)}</td>
               <td className="py-2 pr-4 text-right text-xs font-semibold">
                 {t.score_percentile !== null ? `Top ${Math.max(1, 100 - t.score_percentile)} %` : "–"}
               </td>
@@ -306,7 +302,7 @@ export default function SternHistory({ reloadKey }: { reloadKey: number }) {
       <div className="pt-4">
         <h3 className="text-base font-semibold">📋 Tagesstand von Stern</h3>
         <p className="text-sm text-neutral-500">
-          Was Stern gerade über dich weiß: je Spiel dein letztes Spiel, Bestwert, Durchschnitt und Rang. Wird mindestens einmal am Tag frisch geholt.{" "}
+          Was Stern gerade über dich weiß: je Spiel dein letztes Spiel, Bestwert und Rang. Wird mindestens einmal am Tag frisch geholt.{" "}
           {dailyBusy ? "Hole gerade den neuen Stand von Stern …" : data.daily ? `Stand: ${fmtDateTime(data.daily.fetchedAt)}` : null}
         </p>
       </div>

@@ -58,15 +58,14 @@ function ProfileSlide({ d }: { d: SternTvStats }) {
 function TitlesSlide({ rows }: { rows: SternTvStats["titles"] }) {
   return (
     <div className="flex h-full flex-col gap-4">
-      <div className="grid grid-cols-[440px_1fr_1fr_1fr_220px] gap-6 px-6 text-3xl text-slate-400">
+      <div className="grid grid-cols-[440px_1fr_1fr_220px] gap-6 px-6 text-3xl text-slate-400">
         <span>Spiel</span>
         <span className="text-right">Bestwert</span>
-        <span className="text-right">Ø</span>
         <span className="text-right">Zuletzt</span>
         <span className="text-right">Rang</span>
       </div>
       {rows.map((t) => (
-        <div key={t.name} className="grid flex-1 grid-cols-[440px_1fr_1fr_1fr_220px] items-center gap-6 rounded-3xl bg-slate-900/80 px-6 ring-1 ring-white/10">
+        <div key={t.name} className="grid flex-1 grid-cols-[440px_1fr_1fr_220px] items-center gap-6 rounded-3xl bg-slate-900/80 px-6 ring-1 ring-white/10">
           <div
             className="flex h-full max-h-28 items-center justify-center rounded-2xl bg-cover bg-center px-4 py-2"
             style={
@@ -78,7 +77,6 @@ function TitlesSlide({ rows }: { rows: SternTvStats["titles"] }) {
             {t.logo ? <img src={t.logo} alt={t.name} className="max-h-20 max-w-full object-contain drop-shadow-[0_0_6px_rgba(0,0,0,.95)] drop-shadow-[0_3px_10px_rgba(0,0,0,.8)]" /> : <span className="truncate text-3xl font-black">{t.name}</span>}
           </div>
           <span className="text-right text-5xl font-black tabular-nums text-amber-200">{num(t.best)}</span>
-          <span className="text-right text-4xl tabular-nums text-slate-300">{num(t.avg)}</span>
           <span className="text-right text-4xl tabular-nums text-slate-300">
             {num(t.last)}
             <span className="block text-2xl text-slate-500">{ago(t.lastDate)}</span>

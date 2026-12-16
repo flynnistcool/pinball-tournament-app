@@ -108,7 +108,7 @@ export type SternTvStats = {
   user: { username: string | null; initials: string | null; avatarUrl: string | null; color: string | null } | null;
   profile: { xp: number | null; achievements: number | null; gamesPlayed: number | null; daysPlayed: number | null; dayStreak: number | null; bestDayStreak: number | null; weekStreak: number | null } | null;
   badges: { name: string; url: string; count: number }[];
-  titles: { name: string; logo: string | null; background: string | null; from: string | null; to: string | null; best: number | null; avg: number | null; last: number | null; lastDate: string | null; percentile: number | null }[];
+  titles: { name: string; logo: string | null; background: string | null; from: string | null; to: string | null; best: number | null; last: number | null; lastDate: string | null; percentile: number | null }[];
   trophies: { name: string; logo: string | null; background: string | null; earned: number | null; total: number | null }[];
   rarest: { name: string; game: string; rarity: number; icon: string | null }[];
   recent: { name: string; game: string; date: string | null; icon: string | null }[];
@@ -141,7 +141,6 @@ export async function loadSternTvStats(): Promise<SternTvStats> {
         from: t.gradientStart,
         to: t.gradientStop,
         best: t.stats?.max_score ?? null,
-        avg: t.stats?.avg_score ?? null,
         last: t.stats?.most_recent_score ?? null,
         lastDate: t.stats?.most_recent_date ?? null,
         percentile: t.stats?.score_percentile ?? null,
