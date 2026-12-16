@@ -4,7 +4,8 @@
 -- nur Buchstaben und Zahlen) und neu deployen.
 --
 -- Dann hier im Supabase SQL-Editor:
---   1. Unten bei HIER_DEIN_KENNWORT dasselbe Kennwort eintragen (nur im Editor – diese Datei NICHT damit speichern!)
+--   1. In der Zeile  pw text := ...  den Platzhalter (zwischen den Hochkommas) durch dasselbe Kennwort ersetzen
+--      (nur im Editor – diese Datei NICHT damit speichern!)
 --   2. Alles ausführen („Run“). Mehrmals ausführen schadet nicht (Kennwort/Zeitplan werden einfach erneuert).
 --
 -- Die App fragt Stern nur, wenn „▶ Spielen“ an ist oder eine Turnier-Liste läuft; sonst tut ein Weckruf nichts.
@@ -19,8 +20,8 @@ declare
   pw text := 'HIER_DEIN_KENNWORT';
   sid uuid;
 begin
-  if pw = 'HIER_DEIN_KENNWORT' or length(pw) < 12 then
-    raise exception 'Bitte zuerst HIER_DEIN_KENNWORT durch dein Kennwort ersetzen (mind. 12 Zeichen, wie CRON_SECRET in Vercel)';
+  if pw like 'HIER%' or length(pw) < 12 then
+    raise exception 'Bitte zuerst in der Zeile "pw text := ..." den Platzhalter durch dein Kennwort ersetzen (mind. 12 Zeichen, wie CRON_SECRET in Vercel)';
   end if;
   select id into sid from vault.secrets where name = 'stern_cron_secret';
   if sid is null then
