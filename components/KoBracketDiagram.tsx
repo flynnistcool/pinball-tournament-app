@@ -55,34 +55,36 @@ type Theme = {
   wins: string;
 };
 const THEMES: Record<"light" | "tv", Theme> = {
+  // hell, aber gleiche Größen/Anordnung wie "tv" (wird – wie der dunkle Look – per zoom verkleinert)
   light: {
-    rowH: 64,
-    col: "w-48",
-    colWin: "w-36",
-    head: "text-[11px] font-semibold text-neutral-500",
-    headGrand: "text-[11px] font-semibold text-amber-700",
-    line: "border-neutral-400",
-    wait: "text-xs text-neutral-400",
-    champ: "w-full rounded-md border px-2 py-1.5 text-sm border-amber-400 bg-amber-50 font-black text-amber-900",
-    champEmpty: "w-full rounded-md border px-2 py-1.5 text-sm border-dashed text-neutral-400",
-    lbHead: "mt-3 border-t border-dashed pt-2",
-    lbNote: "mb-1 text-[11px] font-semibold text-rose-700",
-    lbTo: "text-[11px] text-neutral-400",
-    thirdHead: "text-[11px] font-semibold text-neutral-500",
-    thirdBox: "w-44",
-    box: "w-full overflow-hidden rounded-md border bg-white py-0.5 text-xs ",
-    boxLive: "border-sky-400 ring-1 ring-sky-200",
-    boxDone: "border-neutral-300",
-    boxOpen: "border-neutral-200",
-    row: "flex items-center gap-1 px-2 ",
-    won: "font-black",
+    rowH: 132,
+    col: "w-[22rem]",
+    colWin: "w-72",
+    head: "text-lg font-bold uppercase tracking-widest text-neutral-500",
+    headGrand: "text-lg font-bold uppercase tracking-widest text-amber-600",
+    line: "border-neutral-300",
+    wait: "text-xl text-neutral-400",
+    champ:
+      "w-full rounded-2xl bg-gradient-to-br from-yellow-100 via-amber-300 to-orange-400 px-4 py-4 text-3xl font-black text-slate-900 shadow-[0_0_30px_rgba(251,191,36,0.45)] ring-2 ring-amber-200",
+    champEmpty: "w-full rounded-2xl border-2 border-dashed border-neutral-300 px-4 py-4 text-3xl font-bold text-neutral-400",
+    lbHead: "mt-8 border-t border-dashed border-neutral-300 pt-4",
+    lbNote: "mb-3 text-lg font-bold uppercase tracking-widest text-rose-600/80",
+    lbTo: "text-xl text-neutral-400",
+    thirdHead: "text-lg font-bold uppercase tracking-widest text-orange-700/70",
+    thirdBox: "w-[22rem]",
+    box: "w-full overflow-hidden rounded-2xl py-1.5 text-2xl text-neutral-900 ",
+    boxLive: "bg-sky-50 ring-2 ring-sky-400 shadow-[0_0_24px_rgba(56,189,248,0.35)]",
+    boxDone: "bg-white ring-1 ring-neutral-300",
+    boxOpen: "bg-white/60 ring-1 ring-neutral-200",
+    row: "flex items-center gap-2 px-4 py-1 ",
+    won: "font-black text-amber-700",
     lost: "text-neutral-400",
     open: "font-semibold",
-    seed: "ml-1 text-[10px] font-normal text-neutral-400",
-    sep: "mx-2 border-t border-neutral-100",
+    seed: "ml-2 text-base font-normal text-neutral-400",
+    sep: "mx-4 border-t border-neutral-200",
     muted: "italic text-neutral-400",
     waitTxt: "text-neutral-300",
-    wins: "tabular-nums",
+    wins: "text-3xl font-black tabular-nums",
   },
   tv: {
     rowH: 132,
@@ -143,7 +145,7 @@ export default function KoBracketDiagram({
 
   return (
     <div className="overflow-x-auto pb-1">
-      <div className="min-w-max">
+      <div className="min-w-max p-4">{/* Luft rundherum: sonst schneidet der Scroll-Rahmen den leuchtenden Rand (laufendes Spiel) ab */}
         {/* Rundennamen */}
         <div className="flex">
           {roundNos.map((r) => (
