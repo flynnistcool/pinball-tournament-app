@@ -10,7 +10,7 @@ import KoBracketDiagram from "@/components/KoBracketDiagram";
 import { TvPodium } from "@/components/FinalStageTv"; // 🌙 TV-Look (Vorschau im Admin)
 import KoPodium from "@/components/KoPodium";
 import ScoreInput from "@/components/ScoreInput";
-import { SternFinaleCode, SternFinaleHint } from "@/components/stern/SternScoreHint"; // ⭐ Stern-Score je Finale-Spiel
+import { SternFinaleCheck, SternFinaleCode, SternFinaleHint } from "@/components/stern/SternScoreHint"; // ⭐ Stern-Score je Finale-Spiel
 import { scoreCheckQuestion } from "@/lib/scoreCheck";
 import { FINAL_STAGE_EVENT } from "@/components/FinalLeaderboard";
 import { isKoKind } from "@/lib/finalStage";
@@ -775,6 +775,7 @@ function DuelBox({
             </option>
           ))}
         </select>
+        <SternFinaleCheck slotKey={`final:duel:${d.id}`} />
       </div>
 
       <div className="grid grid-cols-2 gap-2">
@@ -1410,6 +1411,7 @@ function ScoreEntry({
           </div>
         ))}
       </div>
+      <div className="flex items-center gap-2">
       <button
         type="button"
         disabled={disabled || filled < players.length}
@@ -1420,11 +1422,13 @@ function ScoreEntry({
           }
           onSave(vals);
         }}
-        className="w-full rounded-lg border px-3 py-1.5 text-sm font-semibold text-neutral-700 hover:bg-neutral-50 disabled:opacity-40"
+        className="min-w-0 flex-1 rounded-lg border px-3 py-1.5 text-sm font-semibold text-neutral-700 hover:bg-neutral-50 disabled:opacity-40"
         title={filled < players.length ? "Erst alle Scores eintragen – oder oben direkt den Sieger antippen" : ""}
       >
         🔢 Scores speichern (höchster Score gewinnt)
       </button>
+      {sternKey ? <SternFinaleCheck slotKey={sternKey} /> : null}
+      </div>
     </div>
   );
 }

@@ -124,6 +124,13 @@ export function SternFinaleHint({ slotKey, playerId, current, onUse }: { slotKey
   return <SternScoreHint code={code} matchId={slotKey} playerId={playerId} current={current} onUse={onUse} />;
 }
 
+/** 🏆 Finale am iPad: „⭐ prüfen“ für ein offenes Finale-Spiel (Code aus SternFinaleCode) */
+export function SternFinaleCheck({ slotKey }: { slotKey: string }) {
+  const code = useContext(SternFinaleCode);
+  if (!code) return null;
+  return <SternCheckButton code={code} slotKey={slotKey} />;
+}
+
 /**
  * Handy: Zeile unter dem Score-Feld. autoFill = Durchgang vorbei und Feld leer → Stern-Wert einmal ins Feld
  * (nicht gespeichert); der Spieler speichert ihn oder tippt einen besseren Wert vom letzten Spiel ein.
@@ -214,10 +221,11 @@ export function SternPhoneHint({
  * Admin: Knopf „⭐ prüfen“ im Match-Kopf – holt sofort die Stern-Scores (statt bis zu 1 Min. zu warten).
  * Nur sichtbar, solange eine Stern-Liste dieses Turniers läuft. Speichert nichts.
  */
-export function SternCheckButton({ code }: { code: string }) {
+export function SternCheckButton({ code, slotKey }: { code: string; /** 🏆 Finale: nur zeigen, solange für dieses Spiel eine Liste läuft */ slotKey?: string }) {
   useSternStore(code);
   const [state, setState] = useState<"idle" | "busy" | "done" | "error">("idle");
-  if (!code || !store.get(code)?.active) return null;
+  const e = store.get(code);
+  if (!code || !(slotKey ? e?.finalOpen.includes(slotKey) : e?.active)) return null;
   async function check() {
     setState("busy");
     try {
