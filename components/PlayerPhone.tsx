@@ -47,6 +47,7 @@ import { botEloOf, botInfoOf } from "@/lib/myMatch";
 import { rtpRefreshKey, useRivalryData } from "@/components/RivalryBadge";
 import { liveMachineSigFromData } from "@/lib/titleDefender";
 import { useFeedSync } from "@/components/useFeedSync";
+import { setTournamentFinished } from "@/lib/pollSaver"; // 🏁 nach Turnierende ruhen Ticker + Nachrechnen (2 Min. Nachlauf)
 import { RivalryEventPhone, useRivalryEvents } from "@/components/RivalryEvents";
 import LiveTicker from "@/components/LiveTicker";
 import PhoneFeedCards from "@/components/PhoneFeedCards";
@@ -128,6 +129,7 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
       }
       // 🏁 Turnier beendet → nichts ändert sich mehr, regelmäßige Abfragen stoppen (spart Server-Rechenzeit)
       finishedRef.current = String(j.tournament?.status ?? "") === "finished";
+      setTournamentFinished(finishedRef.current);
     } catch {
       setLoadError("Keine Verbindung – versuche es gleich wieder");
     }

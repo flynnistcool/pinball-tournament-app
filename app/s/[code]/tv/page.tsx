@@ -77,6 +77,7 @@ import BestScoreTvStrip, { useBestScoreLive } from "@/components/BestScoreTvStri
 import { playingAt as bsPlayingAt } from "@/lib/bestScore"; // 🏆 Best-Score
 import { rankChanges } from "@/lib/rankChange"; // ▲▼ Platz-Änderung
 import RankChangeBadge from "@/components/RankChangeBadge";
+import { setTournamentFinished } from "@/lib/pollSaver"; // 🏁 nach Turnierende ruhen Feed/Ticker (2 Min. Nachlauf)
 
 /** Highscore + 30-Tage-Highscore eines Flippers (null = nicht anzeigen, z. B. Timeplay/DYP) */
 type RecLookup = (machineName: string) => { best: ShownRecord | null; month: ShownRecord | null } | null;
@@ -422,6 +423,8 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
         applyFinalMarkStyle((j as { final_mark_style?: unknown }).final_mark_style); // 🏆 Admin-Schalter sofort übernehmen
         setUpdatedAt(new Date());
         // 🏁 Turnier beendet → nichts ändert sich mehr: Abfragen stoppen (spart Server-Rechenzeit)
+        //    Feed, Ticker und Ticker-Nachrechnen hören nach 2 Min. Nachlauf ebenfalls auf (lib/pollSaver)
+        setTournamentFinished(j?.tournament?.status === "finished");
         if (j?.tournament?.status === "finished") {
           done = true;
           clearInterval(t);

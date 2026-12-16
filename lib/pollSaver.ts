@@ -85,8 +85,25 @@ export function setSaverOn(on: boolean) {
   set({ on, level: 0 });
 }
 
-/** Ist ein Takt mit Grundabstand baseMs seit lastAt wieder fällig (unter Berücksichtigung des Sparmodus)? */
+// ---------- 🏁 Turnier beendet (TV + Handy): nach kurzem Nachlauf gar nicht mehr nachladen ----------
+
+const FINISHED_GRACE_MS = 2 * 60 * 1000; // Sieger-Einblendung & letzte Ticker-Meldungen kommen noch an
+let finishedAt: number | null = null;
+
+/** TV/Handy melden bei jedem Laden, ob das Turnier beendet ist (Admin-Seite meldet nichts → läuft normal weiter) */
+export function setTournamentFinished(finished: boolean) {
+  if (!finished) finishedAt = null;
+  else if (finishedAt == null) finishedAt = Date.now();
+}
+
+/** Beendet und Nachlauf vorbei → regelmäßige Abfragen (Feed, Ticker, Nachrechnen) ruhen lassen */
+export function pollsFrozen(): boolean {
+  return finishedAt != null && Date.now() - finishedAt > FINISHED_GRACE_MS;
+}
+
+/** Ist ein Takt mit Grundabstand baseMs seit lastAt wieder fällig (Sparmodus + Turnierende berücksichtigt)? */
 export function saverDue(lastAt: number, baseMs: number): boolean {
+  if (pollsFrozen()) return false;
   return Date.now() - lastAt >= baseMs * saverFactor() - 500;
 }
 
