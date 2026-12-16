@@ -3,8 +3,10 @@
 // ⭐ Stern → Unter-Reiter „Spielverlauf“ (nur Admins)
 // Stern merkt sich je Spiel nur deinen letzten Score. Solange „▶ Spielen“ an ist, schreibt die App jede
 // Änderung mit. Daten aus Supabase (keine Stern-Anfrage beim Anschauen).
+// Drei Blöcke: ① mit „▶ Spielen“ aufgezeichnet (echter Verlauf), ② ohne „Spielen“ von der stündlichen
+// Prüfung zufällig entdeckt, ③ Tagesstand: Sterns aktuelle Liste je Spiel (mind. einmal am Tag frisch).
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { HistoryEntry } from "@/lib/stern/history";
 import { fmtDate, fmtDateTime, fmtNum, fmtTime, Segmented } from "./format";
 
@@ -14,15 +16,134 @@ type HistoryResponse =
       entries: HistoryEntry[];
       play: { until: string; active: boolean; away: { titleIds: string[]; location: string } | null } | null;
       status: { lastFastCheck: string | null; lastFullCheck: string | null; lastError: string | null; fastMinutes: number; homeMachines: number };
+      daily: { fetchedAt: string; titles: DailyTitle[] } | null;
     }
   | { ok: false; error: string; tablesMissing?: boolean };
+
+type DailyTitle = {
+  id: string;
+  name: string;
+  logo: string | null;
+  max_score: number | null;
+  avg_score: number | null;
+  most_recent_score: number | null;
+  most_recent_date: string | null;
+  score_percentile: number | null;
+};
 
 const SOURCES: Record<string, string> = {
   "home-trigger": "erkannt über Heim-Gerät",
   "away-mode": "Unterwegs-Modus",
+  "play-hourly": "stündliche Prüfung",
   hourly: "stündliche Prüfung",
   start: "Stand beim ersten Start",
 };
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Ort-Schild: zu Hause (grün), unterwegs (blau) oder unbekannt (grau) */
+function Place({ e }: { e: HistoryEntry }) {
+  if (e.where_played === "home") return <span className="rounded bg-emerald-50 px-1.5 text-xs text-emerald-700">Zu Hause</span>;
+  if (e.where_played === "unknown" || e.source === "hourly") return <span className="rounded bg-neutral-100 px-1.5 text-xs text-neutral-500">Ort unbekannt</span>;
+  return <span className="rounded bg-sky-50 px-1.5 text-xs text-sky-700">{e.location || "Unterwegs"}</span>;
+}
+
+/** Einträge nach Tag gruppiert, mit festen Spaltenbreiten (alle Tageskästen gleich ausgerichtet) */
+function DayTables({ entries }: { entries: HistoryEntry[] }) {
+  const days = useMemo(() => {
+    const groups = new Map<string, HistoryEntry[]>();
+    for (const e of entries) {
+      const k = fmtDate(e.played_at);
+      groups.set(k, [...(groups.get(k) || []), e]);
+    }
+    return [...groups.entries()];
+  }, [entries]);
+  return (
+    <div className="space-y-3">
+      {days.map(([day, list]) => (
+        <section key={day} className="rounded-2xl border bg-white shadow-sm">
+          <h4 className="border-b px-4 py-2 font-semibold">{day}</h4>
+          <table className="w-full table-fixed text-sm">
+            <colgroup>
+              <col className="w-16 sm:w-20" />
+              <col />
+              <col className="w-36 sm:w-44" />
+              <col className="w-28 sm:w-36" />
+              <col className="hidden w-40 md:table-column" />
+            </colgroup>
+            <tbody>
+              {list.map((e) => (
+                <tr key={e.id} className="border-b last:border-0">
+                  <td className="px-4 py-2 tabular-nums">{fmtTime(e.played_at)}</td>
+                  <td className="break-words py-2 pr-2 font-medium">{e.game}</td>
+                  <td className="py-2 pr-2 text-right tabular-nums">
+                    {fmtNum(Number(e.score))}
+                    {e.record ? <span className="ml-1 rounded bg-amber-400 px-1 text-[11px] font-bold text-amber-950">Rekord!</span> : null}
+                  </td>
+                  <td className="py-2 pr-2">
+                    <Place e={e} />
+                    {e.edition ? <span className="ml-1 text-xs text-neutral-500">{e.edition}</span> : null}
+                  </td>
+                  <td className="hidden py-2 pr-4 text-xs text-neutral-500 md:table-cell">{SOURCES[e.source] || e.source}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+/** ③ Tagesstand: Sterns aktuelle Liste je Spiel */
+function DailyList({ daily }: { daily: { fetchedAt: string; titles: DailyTitle[] } | null }) {
+  if (!daily || !daily.titles.length) return <p className="text-sm text-neutral-500">Noch kein Stand von Stern geladen.</p>;
+  return (
+    <section className="rounded-2xl border bg-white shadow-sm">
+      <table className="w-full table-fixed text-sm">
+        <colgroup>
+          <col />
+          <col className="w-24 sm:w-28" />
+          <col className="w-28" />
+          <col className="hidden w-32 md:table-column" />
+          <col className="hidden w-28 lg:table-column" />
+          <col className="w-16 sm:w-20" />
+        </colgroup>
+        <thead className="border-b text-left text-xs text-neutral-500">
+          <tr>
+            <th className="px-4 py-2 font-normal">Spiel</th>
+            <th className="py-2 pr-2 font-normal">zuletzt gespielt</th>
+            <th className="py-2 pr-2 text-right font-normal">letzter Score</th>
+            <th className="hidden py-2 pr-2 text-right font-normal md:table-cell">Bestwert</th>
+            <th className="hidden py-2 pr-2 text-right font-normal lg:table-cell">Ø</th>
+            <th className="py-2 pr-4 text-right font-normal">Rang</th>
+          </tr>
+        </thead>
+        <tbody>
+          {daily.titles.map((t) => (
+            <tr key={t.id} className="border-b last:border-0">
+              <td className="break-words px-4 py-2 font-medium">{t.name}</td>
+              <td className="py-2 pr-2 tabular-nums text-neutral-600">
+                {fmtDate(t.most_recent_date)} <span className="block text-xs text-neutral-400">{fmtTime(t.most_recent_date)} Uhr</span>
+              </td>
+              <td className="py-2 pr-2 text-right tabular-nums">
+                {fmtNum(t.most_recent_score)}
+                {t.max_score !== null && t.most_recent_score !== null && t.most_recent_score >= t.max_score ? (
+                  <span className="ml-1 rounded bg-amber-400 px-1 text-[11px] font-bold text-amber-950">Rekord!</span>
+                ) : null}
+              </td>
+              <td className="hidden py-2 pr-2 text-right tabular-nums md:table-cell">{fmtNum(t.max_score)}</td>
+              <td className="hidden py-2 pr-2 text-right tabular-nums text-neutral-600 lg:table-cell">{fmtNum(t.avg_score)}</td>
+              <td className="py-2 pr-4 text-right text-xs font-semibold">
+                {t.score_percentile !== null ? `Top ${Math.max(1, 100 - t.score_percentile)} %` : "–"}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
 
 /** Kleine Score-Kurve für ein Spiel */
 function ScoreChart({ entries }: { entries: HistoryEntry[] }) {
@@ -49,6 +170,9 @@ export default function SternHistory({ reloadKey }: { reloadKey: number }) {
   const [data, setData] = useState<HistoryResponse | null>(null);
   const [game, setGame] = useState("");
   const [where, setWhere] = useState<"all" | "home" | "away">("all");
+  const [dailyBusy, setDailyBusy] = useState(false);
+  const [reloadDaily, setReloadDaily] = useState(0);
+  const dailyTried = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -63,21 +187,38 @@ export default function SternHistory({ reloadKey }: { reloadKey: number }) {
       active = false;
       clearInterval(t);
     };
-  }, [reloadKey]);
+  }, [reloadKey, reloadDaily]);
+
+  // 📋 Tagesstand mindestens einmal am Tag frisch: ist er älter als 24 Std., einmal „Meine Statistiken“ abgleichen
+  const dailyAt = data?.ok ? data.daily?.fetchedAt || null : undefined;
+  useEffect(() => {
+    if (dailyAt === undefined || dailyTried.current) return;
+    if (dailyAt && Date.now() - Date.parse(dailyAt) < DAY_MS) return;
+    dailyTried.current = true;
+    setDailyBusy(true);
+    void (async () => {
+      try {
+        for (let step = 0; step < 15; step++) {
+          const res = await fetch("/api/stern/stats/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+          const j = (await res.json()) as { ok: boolean; sync?: { remaining: number } };
+          if (!j.ok || !j.sync?.remaining) break;
+        }
+      } catch {
+        /* nächster Versuch beim nächsten Öffnen */
+      }
+      setDailyBusy(false);
+      setReloadDaily((n) => n + 1);
+    })();
+  }, [dailyAt]);
 
   const all = useMemo(() => (data?.ok ? data.entries : []), [data]);
+  // ① echter Verlauf: nur Funde während „Spielen“; ② zufällig entdeckt: stündliche Prüfung ohne „Spielen“
+  const tracked = useMemo(() => all.filter((e) => !e.imported && e.source !== "hourly"), [all]);
+  const found = useMemo(() => all.filter((e) => !e.imported && e.source === "hourly"), [all]);
   const entries = useMemo(
-    () => all.filter((e) => (!game || e.title_id === game) && (where === "all" || (!e.imported && e.where_played === where))),
-    [all, game, where]
+    () => tracked.filter((e) => (!game || e.title_id === game) && (where === "all" || e.where_played === where)),
+    [tracked, game, where]
   );
-  const days = useMemo(() => {
-    const groups = new Map<string, HistoryEntry[]>();
-    for (const e of entries) {
-      const k = fmtDate(e.played_at);
-      groups.set(k, [...(groups.get(k) || []), e]);
-    }
-    return [...groups.entries()];
-  }, [entries]);
 
   if (!data) return <div className="text-neutral-500">Lade Spielverlauf …</div>;
   if (!data.ok) {
@@ -85,8 +226,8 @@ export default function SternHistory({ reloadKey }: { reloadKey: number }) {
   }
 
   const status = data.status;
-  const real = all.filter((e) => !e.imported);
-  const gamesInHistory = [...new Map(all.map((e) => [e.title_id, e.game])).entries()].sort((a, b) => a[1].localeCompare(b[1], "de"));
+  const real = tracked;
+  const gamesInHistory = [...new Map(tracked.map((e) => [e.title_id, e.game])).entries()].sort((a, b) => a[1].localeCompare(b[1], "de"));
   const play = data.play?.active ? data.play : null;
 
   return (
@@ -108,6 +249,8 @@ export default function SternHistory({ reloadKey }: { reloadKey: number }) {
           Die App fragt gerade nicht von selbst bei Stern nach. Drück oben auf „▶ Spielen“, bevor du loslegst – dann landen deine Spiele hier.
         </div>
       )}
+
+      <h3 className="pt-2 text-base font-semibold">▶ Mit Start-Knopf aufgezeichnet</h3>
 
       <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {[
@@ -141,57 +284,33 @@ export default function SternHistory({ reloadKey }: { reloadKey: number }) {
 
       {game ? <ScoreChart entries={entries} /> : null}
 
-      {!days.length ? (
+      {!entries.length ? (
         <p className="text-sm text-neutral-500">
-          Noch keine Einträge. Schalte oben „▶ Spielen“ ein und spiel angemeldet – deine Spiele erscheinen dann hier (zu Hause nach spätestens{" "}
-          {status.fastMinutes} Minuten).
+          {tracked.length
+            ? "Keine Einträge für diese Auswahl."
+            : `Noch keine Einträge. Schalte oben „▶ Spielen“ ein und spiel angemeldet – deine Spiele erscheinen dann hier (zu Hause nach spätestens ${status.fastMinutes} Minuten).`}
         </p>
       ) : (
-        days.map(([day, list]) => (
-          <section key={day} className="rounded-2xl border bg-white shadow-sm">
-            <h3 className="border-b px-4 py-2 font-semibold">{day}</h3>
-            {/* Feste Spaltenbreiten, damit alle Tageskästen gleich ausgerichtet sind */}
-            <table className="w-full table-fixed text-sm">
-              <colgroup>
-                <col className="w-16 sm:w-20" />
-                <col />
-                <col className="w-36 sm:w-44" />
-                <col className="w-24 sm:w-32" />
-                <col className="hidden w-40 md:table-column" />
-              </colgroup>
-              <tbody>
-                {list.map((e) => (
-                  <tr key={e.id} className={"border-b last:border-0 " + (e.imported ? "text-neutral-400" : "")}>
-                    <td className="px-4 py-2 tabular-nums">{fmtTime(e.played_at)}</td>
-                    <td className="break-words py-2 pr-2 font-medium">{e.game}</td>
-                    <td className="py-2 pr-2 text-right tabular-nums">
-                      {fmtNum(Number(e.score))}
-                      {e.record ? <span className="ml-1 rounded bg-amber-400 px-1 text-[11px] font-bold text-amber-950">Rekord!</span> : null}
-                    </td>
-                    <td className="py-2 pr-2">
-                      {e.imported ? (
-                        <span className="rounded bg-neutral-100 px-1.5 text-xs">Ort unbekannt</span>
-                      ) : (
-                        <span className={"rounded px-1.5 text-xs " + (e.where_played === "home" ? "bg-emerald-50 text-emerald-700" : "bg-sky-50 text-sky-700")}>
-                          {e.where_played === "home" ? "Zu Hause" : e.location || "Unterwegs"}
-                        </span>
-                      )}
-                      {e.edition ? <span className="ml-1 text-xs text-neutral-500">{e.edition}</span> : null}
-                    </td>
-                    <td className="hidden py-2 pr-4 text-xs text-neutral-500 md:table-cell">{SOURCES[e.source] || e.source}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
-        ))
+        <DayTables entries={entries} />
       )}
-      {all.some((e) => e.imported) ? (
-        <p className="text-xs text-neutral-500">
-          Grau: Stand beim ersten Start der Aufzeichnung (letzter Score je Spiel). Ob diese Spiele zu Hause oder unterwegs waren, lässt sich nachträglich
-          nicht sicher sagen.
+
+      <div className="pt-4">
+        <h3 className="text-base font-semibold">🕐 Zufällig entdeckt</h3>
+        <p className="text-sm text-neutral-500">
+          Ohne „▶ Spielen“ gefunden – von der stündlichen Aktualisierung (z. B. wenn „Meine Statistiken“ oder die TV-Statistik offen ist). Wo gespielt
+          wurde, weiß die App hier nicht. Zählt nicht zum Spielverlauf oben.
         </p>
-      ) : null}
+      </div>
+      {found.length ? <DayTables entries={found} /> : <p className="text-sm text-neutral-500">Bisher nichts.</p>}
+
+      <div className="pt-4">
+        <h3 className="text-base font-semibold">📋 Tagesstand von Stern</h3>
+        <p className="text-sm text-neutral-500">
+          Was Stern gerade über dich weiß: je Spiel dein letztes Spiel, Bestwert, Durchschnitt und Rang. Wird mindestens einmal am Tag frisch geholt.{" "}
+          {dailyBusy ? "Hole gerade den neuen Stand von Stern …" : data.daily ? `Stand: ${fmtDateTime(data.daily.fetchedAt)}` : null}
+        </p>
+      </div>
+      <DailyList daily={data.daily} />
     </div>
   );
 }

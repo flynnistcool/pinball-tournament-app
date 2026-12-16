@@ -9,6 +9,9 @@
 //  - Unterwegs: die gewählten Spiele werden bei jeder Prüfung abgefragt.
 //  - Stündlich: alle Spiele einmal (über „Meine Statistiken“) – erwischt auch Spiele unterwegs.
 //  „Spielen“ schaltet sich nach der gewählten Zeit selbst ab; beim Beenden wird ein letztes Mal geprüft.
+// Die stündliche Aktualisierung von „Meine Statistiken“ läuft auch ohne „Spielen“ (Statistik-/TV-Seite).
+// Was sie dann findet, wird als source "hourly" + Ort "unknown" gespeichert und getrennt angezeigt
+// („zufällig entdeckt“) – der echte Verlauf zeigt nur Funde während „Spielen“ (Wunsch des Nutzers).
 //
 // Anders als in der alten App gibt es keinen Server-Timer (geht auf Vercel nicht): Die geöffnete
 // Stern-Seite ruft alle 5 Min. tickHistory() auf. Später kann das ein Zeitplan (Cron) übernehmen.
@@ -42,7 +45,7 @@ export type HistoryEntry = {
   score: number;
   played_at: string;
   record: boolean;
-  where_played: "home" | "away";
+  where_played: "home" | "away" | "unknown"; // "unknown": ohne „Spielen“ entdeckt, Ort nicht beobachtet
   location: string | null;
   edition: string | null;
   source: string;
@@ -79,6 +82,7 @@ function classify(st: HistoryState, titleId: string, playedAt: string): Pick<His
       return { where_played: "home", location: "Zu Hause", edition: m.edition };
     }
   }
+  if (!isPlaying(st)) return { where_played: "unknown", location: null, edition: null }; // ohne „Spielen“ nicht beobachtet
   const away = st.play?.away;
   if (away && away.titleIds.includes(titleId)) return { where_played: "away", location: away.location || null, edition: null };
   return { where_played: "away", location: null, edition: null };
@@ -116,7 +120,9 @@ async function saveEntries(entries: HistoryEntry[]): Promise<void> {
 export async function ingestFullStats(titles: { id: string; name: string; stats: TitleScoreStats | null }[]): Promise<number> {
   try {
     const st = await loadState();
-    const entries = titles.map((t) => ingest(st, t.id, t.name, t.stats, "hourly")).filter((e): e is HistoryEntry => Boolean(e));
+    // Während „Spielen“ zählt ein Fund zum echten Verlauf ("play-hourly"), sonst „zufällig entdeckt“ ("hourly")
+    const source = isPlaying(st) ? "play-hourly" : "hourly";
+    const entries = titles.map((t) => ingest(st, t.id, t.name, t.stats, source)).filter((e): e is HistoryEntry => Boolean(e));
     await saveEntries(entries);
     st.baselineDone = true;
     st.status.lastFullCheck = new Date().toISOString();
@@ -243,5 +249,15 @@ export async function loadHistory() {
     play: st.play ? { ...st.play, active: isPlaying(st) } : null,
     status: { ...st.status, fastMinutes: FAST_MINUTES, homeMachines: Object.keys(st.machines).length, baselineDone: st.baselineDone },
     titles: [...titles].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, "de")),
+    // 📋 Tagesstand: Sterns aktuelle Liste je Spiel (aus „Meine Statistiken“, keine eigene Stern-Anfrage)
+    daily: stats
+      ? {
+          fetchedAt: stats.fetchedAt,
+          titles: stats.titles
+            .filter((t) => t.stats?.most_recent_date)
+            .map((t) => ({ id: t.id, name: t.name, logo: t.squareLogo, ...t.stats! }))
+            .sort((a, b) => Date.parse(b.most_recent_date || "") - Date.parse(a.most_recent_date || "")),
+        }
+      : null,
   };
 }
