@@ -10,6 +10,7 @@ type PlayInfo = {
   play: { until: string; active: boolean; away: { titleIds: string[]; location: string } | null } | null;
   titles: { id: string; name: string }[];
   status?: { fastMinutes: number; lastFastCheck?: string | null; lastError?: string | null };
+  cron?: string | null; // ⏰ Supabase-Wecker läuft (Zeit des letzten Weckrufs)
 };
 
 const TICK_MS = 5 * 60 * 1000;
@@ -29,7 +30,7 @@ export default function SternPlay({ onChange }: { onChange?: () => void }) {
     try {
       const j = (await (await fetch("/api/stern/history", { cache: "no-store" })).json()) as { ok: boolean; error?: string } & PlayInfo;
       if (!j.ok) return null;
-      const next = { play: j.play, titles: j.titles, status: j.status };
+      const next = { play: j.play, titles: j.titles, status: j.status, cron: j.cron };
       setInfo(next);
       return next;
     } catch {
@@ -43,10 +44,12 @@ export default function SternPlay({ onChange }: { onChange?: () => void }) {
     return () => clearInterval(t);
   }, [load]);
 
-  // Solange „Spielen“ eingeschaltet ist: alle 5 Min. eine Prüfung anstoßen (der Server bremst selbst)
+  // Solange „Spielen“ eingeschaltet ist: alle 5 Min. eine Prüfung anstoßen (der Server bremst selbst).
+  // Läuft der Supabase-Wecker, macht der das – die Seite muss dann nichts tun.
   const hasPlay = Boolean(info.play);
+  const cronOn = Boolean(info.cron);
   useEffect(() => {
-    if (!hasPlay) return;
+    if (!hasPlay || cronOn) return;
     const tick = async () => {
       await fetch("/api/stern/history/tick", { method: "POST" }).catch(() => undefined);
       await load();
@@ -56,7 +59,7 @@ export default function SternPlay({ onChange }: { onChange?: () => void }) {
     return () => {
       if (tickTimer.current) clearInterval(tickTimer.current);
     };
-  }, [hasPlay, load, onChange]);
+  }, [hasPlay, cronOn, load, onChange]);
 
   async function run(url: string, body?: unknown, expectRunning?: boolean) {
     setBusy(true);
@@ -102,6 +105,7 @@ export default function SternPlay({ onChange }: { onChange?: () => void }) {
         </div>
         <span className="text-xs text-neutral-500">
           Fragt alle 5 Min. bei Stern nach{last ? ` · zuletzt ${fmtTime(last)}` : ""}
+          {cronOn ? " · ⏰ Wecker an – Seite darf zu" : " · Seite offen lassen"}
         </span>
         {error ? <p className="rounded-lg bg-red-50 px-2 py-1 text-xs text-red-800">{error}</p> : null}
       </div>
@@ -117,7 +121,8 @@ export default function SternPlay({ onChange }: { onChange?: () => void }) {
         <div className="absolute right-0 z-30 mt-2 w-80 space-y-3 rounded-2xl border bg-white p-4 text-sm shadow-xl">
           <p className="text-neutral-600">
             Solange „Spielen“ an ist, schaut die App alle 5 Minuten bei Stern nach und schreibt deine Spiele in den Spielverlauf. Danach schaltet sie sich
-            von selbst ab. <b>Diese Seite muss dafür in einem Browser offen bleiben.</b>
+            von selbst ab.{" "}
+            {cronOn ? <b>⏰ Der Wecker läuft – du kannst die Seite danach zumachen.</b> : <b>Diese Seite muss dafür in einem Browser offen bleiben.</b>}
           </p>
           <div className="flex rounded-full border p-0.5">
             {(["home", "away"] as const).map((w) => (

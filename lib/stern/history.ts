@@ -14,16 +14,18 @@
 // („zufällig entdeckt“) – der echte Verlauf zeigt nur Funde während „Spielen“ (Wunsch des Nutzers).
 //
 // Anders als in der alten App gibt es keinen Server-Timer (geht auf Vercel nicht): Die geöffnete
-// Stern-Seite ruft alle 5 Min. tickHistory() auf. Später kann das ein Zeitplan (Cron) übernehmen.
+// Stern-Seite ruft alle 5 Min. tickHistory() auf – und/oder der Supabase-Wecker (/api/public/stern-cron).
+// Die feste Sperre claimGate("gate:history_fast") sorgt dafür, dass trotzdem höchstens alle ~5 Min. geprüft wird.
 // Ort: „Zu Hause“, wenn ein Heimgerät dieses Titels höchstens 10 Min. vor/nach dem Score gespielt wurde.
 
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { STERN_CMS, sleep, sternGet, sternRequestCount } from "./client";
-import { readState, SternTablesMissing, writeState } from "./store";
+import { claimGate, readState, SternTablesMissing, writeState } from "./store";
 import { fetchTitleStats, knownUserId, syncStats, type MyStats, type TitleScoreStats, type TrophySummary } from "./stats";
 
 export const FAST_MINUTES = 5;
-const FAST_GAP_MS = 4 * 60 * 1000; // mehrere offene Fenster → trotzdem höchstens alle ~5 Min.
+const FAST_GAP_MS = 4 * 60 * 1000; // mehrere offene Fenster + Wecker → trotzdem höchstens alle ~5 Min.
+const HISTORY_GATE = "gate:history_fast";
 const FULL_MS = 60 * 60 * 1000;
 const HOME_MATCH_MS = 10 * 60 * 1000;
 const MAX_PLAY_TIMES = 30;
@@ -148,7 +150,8 @@ async function runTick(force: boolean): Promise<TickResult> {
   await supabaseAdmin().from("stern_history").select("id").limit(1).then((r) => check(r.error)); // Tabelle da?
   const st = await loadState();
   if (!st.play) return { checked: false, newEntries: 0, requests: 0, play: null, skipped: "Spielen ist aus" };
-  if (!force && Date.now() - Date.parse(st.status.lastFastCheck || "1970-01-01") < FAST_GAP_MS) {
+  if (force) await writeState(HISTORY_GATE, { at: new Date().toISOString() });
+  else if (!(await claimGate(HISTORY_GATE, FAST_GAP_MS))) {
     return { checked: false, newEntries: 0, requests: 0, play: st.play, skipped: "gerade erst geprüft" };
   }
   const finalCheck = !isPlaying(st);

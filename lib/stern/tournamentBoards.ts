@@ -14,12 +14,13 @@
 
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { STERN_API, STERN_CMS, SternError, sternDelete, sternGet, sternPost } from "./client";
-import { deleteState, readState, SternTablesMissing, writeState } from "./store";
+import { claimGate, deleteState, readState, SternTablesMissing, writeState } from "./store";
 import { recordArrivals } from "./delayLog";
 import { loadSuggestions, type Suggestion } from "./tournamentApply";
 import { isFinalBoard, loadFinalGames, syncFinalBoards } from "./finalBoards";
 
 const FETCH_GAP_MS = 45 * 1000;
+const FETCH_GATE = "tournament_boards_fetch"; // { at } – Zeit des letzten Abholens bei Stern
 const BOARD_HOURS = 48; // Laufzeit bei Stern (wird nach dem Turnier ohnehin gelöscht)
 const GRACE_MS = 10 * 60 * 1000; // abgeschlossene Listen noch 10 Minuten abholen (verspätete Scores)
 const DELETE_AFTER_MS = GRACE_MS; // so lange nach Turnierende bei Stern löschen
@@ -468,8 +469,7 @@ function mergeClosed(old: BoardTitleScores[], fresh: BoardTitleScores[], closedA
 
 /** „⭐ prüfen“ im Match: sofort bei Stern nachsehen – aber höchstens alle 15 s (schont das Stern-Konto) */
 export async function fetchTournamentBoardsNow(): Promise<{ fetched: boolean; boards: number; skipped?: string }> {
-  const last = await readState<{ at: string }>("tournament_boards_fetch");
-  if (last && Date.now() - Date.parse(last.at) < 15 * 1000) return { fetched: false, boards: 0, skipped: "gerade erst geholt" };
+  if (!(await claimGate(FETCH_GATE, 15 * 1000))) return { fetched: false, boards: 0, skipped: "gerade erst geholt" };
   return fetchTournamentBoards(true);
 }
 
@@ -486,13 +486,12 @@ export async function fetchTournamentBoards(force = false, onlyIds?: string[]): 
   check(open.error);
   const boards = (open.data || []) as Pick<BoardRow, "id" | "suite_id" | "end_at" | "machines" | "scores" | "closed_at" | "fetched_at">[];
   if (!boards.length) return { fetched: false, boards: 0, skipped: "keine laufende Turnier-Rangliste" };
-  const last = await readState<{ at: string }>("tournament_boards_fetch");
-  if (!force && last && Date.now() - Date.parse(last.at) < FETCH_GAP_MS) return { fetched: false, boards: boards.length, skipped: "gerade erst geholt" };
-
   const anyMachine = boards.flatMap((b) => b.machines || []).find((m) => m.stern_machine_id)?.stern_machine_id;
   if (!anyMachine) return { fetched: false, boards: boards.length, skipped: "keine Stern-Geräte" };
+  // 🔒 feste Sperre: alle Handys, Admin-Seiten und der Wecker zusammen höchstens alle 45 s (erzwungen: Zeit nur eintragen)
+  if (force) await writeState(FETCH_GATE, { at: new Date().toISOString() });
+  else if (!(await claimGate(FETCH_GATE, FETCH_GAP_MS))) return { fetched: false, boards: boards.length, skipped: "gerade erst geholt" };
   const loc = await homeLocation(anyMachine);
-  await writeState("tournament_boards_fetch", { at: new Date().toISOString() });
   const list = await sternGet<{ data?: RawBoard[] }>(`${STERN_API}/v2/portal/home-leaderboards/?event_state=all&location=${encodeURIComponent(loc.id)}`);
   const at = new Date().toISOString();
   const carryRows = await sb.from("stern_state").select("key, value").like("key", "board_carry:%");

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { SternTablesMissing } from "@/lib/stern/store";
 import { loadHistory } from "@/lib/stern/history";
+import { cronAliveAt } from "@/lib/stern/cron";
 
 // 🕒 GET /api/stern/history – Spielverlauf + Spielen-Status aus Supabase (keine Stern-Anfrage). Nur Admins (ADMIN_ONLY_GET).
 
@@ -14,7 +15,8 @@ function fail(err: unknown, status = 500) {
 
 export async function GET() {
   try {
-    return NextResponse.json({ ok: true, ...(await loadHistory()) });
+    const [history, cron] = await Promise.all([loadHistory(), cronAliveAt()]);
+    return NextResponse.json({ ok: true, ...history, cron }); // cron = letzter Weckruf des Supabase-Weckers (oder null)
   } catch (err) {
     return fail(err);
   }

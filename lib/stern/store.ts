@@ -41,6 +41,31 @@ export async function writeState(key: string, value: unknown): Promise<void> {
   check(error);
 }
 
+/**
+ * 🔒 Feste Sperre: „Darf ich jetzt (wieder) bei Stern nachfragen?“ – für alle Browser, Server-Instanzen und den
+ * Supabase-Wecker zusammen. Gibt genau EINEM Aufrufer true, wenn der letzte erfolgreiche Zugriff (value.at) älter als
+ * gapMs ist, und trägt dabei gleich die neue Zeit ein. Die Datenbank prüft und schreibt in einem Schritt, deshalb
+ * können zwei gleichzeitige Aufrufer nie beide durchrutschen.
+ */
+export async function claimGate(key: string, gapMs: number): Promise<boolean> {
+  const sb = supabaseAdmin();
+  const now = new Date();
+  const value = { at: now.toISOString() };
+  const cutoff = new Date(now.getTime() - gapMs).toISOString(); // gleiches ISO-Format → Textvergleich passt
+  const upd = await sb
+    .from("stern_state")
+    .update({ value, updated_at: value.at })
+    .eq("key", key)
+    .lt("value->>at", cutoff)
+    .select("key");
+  check(upd.error);
+  if (upd.data?.length) return true;
+  // Noch keine Zeile? Dann anlegen – gibt es sie schon (Sperre gerade belegt), passiert nichts.
+  const ins = await sb.from("stern_state").upsert({ key, value, updated_at: value.at }, { onConflict: "key", ignoreDuplicates: true }).select("key");
+  check(ins.error);
+  return Boolean(ins.data?.length);
+}
+
 /** Token aus der DB (oder null, wenn Tabelle fehlt / nichts gespeichert) */
 export async function loadToken(): Promise<SternToken | null> {
   try {
