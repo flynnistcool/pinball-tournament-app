@@ -9,7 +9,7 @@ import { fmtTime } from "./format";
 type PlayInfo = {
   play: { until: string; active: boolean; away: { titleIds: string[]; location: string } | null } | null;
   titles: { id: string; name: string }[];
-  status?: { fastMinutes: number };
+  status?: { fastMinutes: number; lastFastCheck?: string | null; lastError?: string | null };
 };
 
 const TICK_MS = 5 * 60 * 1000;
@@ -25,12 +25,15 @@ export default function SternPlay({ onChange }: { onChange?: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const tickTimer = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<PlayInfo | null> => {
     try {
       const j = (await (await fetch("/api/stern/history", { cache: "no-store" })).json()) as { ok: boolean; error?: string } & PlayInfo;
-      if (j.ok) setInfo({ play: j.play, titles: j.titles, status: j.status });
+      if (!j.ok) return null;
+      const next = { play: j.play, titles: j.titles, status: j.status };
+      setInfo(next);
+      return next;
     } catch {
-      // nächster Versuch beim nächsten Mal
+      return null; // nächster Versuch beim nächsten Mal
     }
   }, []);
 
@@ -55,15 +58,17 @@ export default function SternPlay({ onChange }: { onChange?: () => void }) {
     };
   }, [hasPlay, load, onChange]);
 
-  async function run(url: string, body?: unknown) {
+  async function run(url: string, body?: unknown, expectRunning?: boolean) {
     setBusy(true);
     setError(null);
     try {
       const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
-      const j = (await res.json()) as { ok: boolean; error?: string };
+      const j = (await res.json().catch(() => ({ ok: false, error: `Server antwortet nicht richtig (${res.status})` }))) as { ok: boolean; error?: string };
       if (!j.ok) throw new Error(j.error || "Hat nicht geklappt");
+      const now = await load();
+      // Rückmeldung: wirklich eingeschaltet? Sonst nicht still auf „Spielen“ zurückfallen.
+      if (expectRunning && !now?.play?.active) throw new Error("Spielen ließ sich nicht einschalten – bitte die Seite neu laden und noch einmal probieren.");
       setOpen(false);
-      await load();
       onChange?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -76,14 +81,29 @@ export default function SternPlay({ onChange }: { onChange?: () => void }) {
   if (play) {
     const names = (play.away?.titleIds || []).map((id) => info.titles.find((t) => t.id === id)?.name || id);
     const label = play.away ? `unterwegs${names.length ? `: ${names.join(", ")}` : ""}${play.away.location ? ` (${play.away.location})` : ""}` : "zu Hause";
+    const last = info.status?.lastFastCheck;
     return (
-      <div className="flex items-center gap-2">
-        <span className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1.5 text-sm text-emerald-800" title="Die App fragt alle 5 Min. bei Stern nach, solange diese Seite offen ist">
-          <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" /> Spielt {label} · bis {fmtTime(play.until)}
+      <div className="flex flex-col items-end gap-1">
+        <div className="flex items-center gap-2">
+          <span
+            className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1.5 text-sm text-emerald-800"
+            title="Die App fragt alle 5 Min. bei Stern nach, solange diese Seite offen ist"
+          >
+            <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" /> Läuft – {label} · bis {fmtTime(play.until)}
+          </span>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => run("/api/stern/play/stop")}
+            className="rounded-full bg-red-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+          >
+            {busy ? "Stoppt …" : "⏹ Stoppen"}
+          </button>
+        </div>
+        <span className="text-xs text-neutral-500">
+          Fragt alle 5 Min. bei Stern nach{last ? ` · zuletzt ${fmtTime(last)}` : ""}
         </span>
-        <button type="button" disabled={busy} onClick={() => run("/api/stern/play/stop")} className="rounded-full border px-3 py-1.5 text-sm hover:bg-neutral-100 disabled:opacity-50">
-          {busy ? "…" : "Beenden"}
-        </button>
+        {error ? <p className="rounded-lg bg-red-50 px-2 py-1 text-xs text-red-800">{error}</p> : null}
       </div>
     );
   }
@@ -153,7 +173,7 @@ export default function SternPlay({ onChange }: { onChange?: () => void }) {
             <button
               type="button"
               disabled={busy || (where === "away" && !titleId)}
-              onClick={() => run("/api/stern/play", { hours, away: where === "away" ? { titleIds: [titleId], location } : null })}
+              onClick={() => run("/api/stern/play", { hours, away: where === "away" ? { titleIds: [titleId], location } : null }, true)}
               className="rounded-full bg-emerald-600 px-4 py-1.5 font-semibold text-white disabled:opacity-50"
             >
               {busy ? "Startet …" : "Los geht’s"}
