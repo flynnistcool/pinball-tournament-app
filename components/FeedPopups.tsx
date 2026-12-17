@@ -19,9 +19,9 @@ import { fetchFeedShared, saverDue } from "@/lib/pollSaver";
 import { fmtScore, posLabel, shortLines, type ShortMatchLine, type ShortWaveLine } from "@/lib/shortNews";
 
 /** Arten, die als Karte aus dem Ticker kommen */
-const FROM_FEED = new Set(["adventure", "superfinalStart", "superfinalGame", "superfinalChampion", "tournamentEnd", "matchShort", "waveShort", "scoreForm", "closeMatch", "scoreHelper", "titleDefender"]);
+const FROM_FEED = new Set(["adventure", "superfinalStart", "superfinalGame", "superfinalChampion", "tournamentEnd", "matchShort", "waveShort", "scoreForm", "closeMatch", "scoreHelper", "titleDefender", "tipHit", "tipsOracle"]);
 /** 📰 Shortnews: kleine Karte unten links, eigene Warteschlange (hält die großen Karten nicht auf) */
-const SMALL_KINDS = new Set(["matchShort", "waveShort", "scoreForm", "closeMatch", "scoreHelper", "titleDefender"]);
+const SMALL_KINDS = new Set(["matchShort", "waveShort", "scoreForm", "closeMatch", "scoreHelper", "titleDefender", "tipHit"]);
 /** 📊 Score-Form im Admin rechts unten (stört dort nicht), sonst links unten */
 const RIGHT_IN_ADMIN = new Set(["scoreForm"]);
 /** 🗺️ Abenteuer: Einblendung steht in der Meldung (data.popup: "big" | "small" | null – lib/adventureFeed.ts) */
@@ -37,7 +37,7 @@ const ADV_FRESH_MS = 20_000;
 const advShown = new Set<string>();
 
 /** große Karte in der Mitte mit Effekten */
-const BIG_KINDS = new Set(["superfinalChampion", "tournamentEnd"]);
+const BIG_KINDS = new Set(["superfinalChampion", "tournamentEnd", "tipsOracle"]);
 
 /** 👑 Effekte hinter/über der Champion-Karte: Lichtstrahlen, Konfetti-Regen, Funkel-Sterne */
 const CONFETTI_COLORS = ["#fbbf24", "#f59e0b", "#fde68a", "#fb923c", "#f43f5e", "#38bdf8", "#a3e635", "#ffffff"];
@@ -251,6 +251,8 @@ export default function FeedPopups({
   if (BIG_KINDS.has(current.kind)) {
     // 👑 Super Grand Champion (gold) / 🏁 Turnier beendet (blau): große Karte in der Mitte
     const isEnd = current.kind === "tournamentEnd";
+    // 🔮 Orakel des Abends (Tippspiel): violette Karte
+    const isOracle = current.kind === "tipsOracle";
     return (
       <>
       {smallEl}
@@ -269,7 +271,11 @@ export default function FeedPopups({
         <div
           className={
             "relative isolate max-w-[min(92vw,900px)] overflow-hidden rounded-[2rem] bg-gradient-to-br px-[max(24px,4vw)] py-[max(20px,3vw)] text-center text-white ring-4 " +
-            (isEnd ? "from-sky-400 via-blue-600 to-indigo-800 ring-sky-100/70" : "from-amber-300 via-amber-500 to-orange-700 ring-amber-100/70")
+            (isEnd
+              ? "from-sky-400 via-blue-600 to-indigo-800 ring-sky-100/70"
+              : isOracle
+              ? "from-violet-400 via-purple-600 to-indigo-800 ring-violet-100/70"
+              : "from-amber-300 via-amber-500 to-orange-700 ring-amber-100/70")
           }
           style={{ animation: "feedChampIn 0.7s ease-out both, feedGlow 1.6s ease-in-out 0.7s infinite" }}
         >
@@ -283,7 +289,7 @@ export default function FeedPopups({
             {current.icon}
           </div>
           <div className={"mt-2 text-[max(14px,1.4vw)] font-bold uppercase tracking-[0.3em] " + (isEnd ? "text-sky-100" : "text-amber-50")}>
-            {isEnd ? "🏆 Siegerehrung" : "🔥 Superfinale entschieden"}
+            {isEnd ? "🏆 Siegerehrung" : isOracle ? "🔮 Tippspiel" : "🔥 Superfinale entschieden"}
           </div>
           <div className="mt-2 text-[max(30px,4.2vw)] font-black leading-tight drop-shadow">{current.title}</div>
           {isEnd && current.body ? (

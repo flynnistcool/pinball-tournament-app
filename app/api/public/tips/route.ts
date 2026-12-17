@@ -14,6 +14,7 @@ import { supabaseAdmin } from "@/lib/supabaseServer";
 import { readPlayerToken } from "@/lib/playerLink";
 import { isFinalKind, isTipKind, tipNeedsMatch, tipNeedsRef } from "@/lib/tips";
 import { loadTipState, tipQuestionOpen } from "@/lib/tipsServer";
+import { postTipsFeed } from "@/lib/tipsFeedServer";
 
 export const dynamic = "force-dynamic";
 // Datenbank-Antworten NIE zwischenspeichern (sonst liefert Next.js alte Stände aus)
@@ -71,6 +72,9 @@ export async function GET(req: Request) {
   if (error && /ref/i.test(error.message)) ({ data: rows, error } = await sel(`${COLS}, chance`));
   if (error && /chance/i.test(error.message)) ({ data: rows, error } = await sel(COLS));
   if (error) return fail(error.message, 500);
+
+  // 📣 Tippspiel-Meldungen (🎯 Volltreffer, 🔮 Orakel des Abends) – nur wenn etwas Neues entschieden ist
+  await postTipsFeed(sb, t, state, (rows ?? []) as unknown as TipDbRow[]);
 
   // fremde Tipps erst zeigen, wenn die Frage geschlossen ist (sonst könnte man abschreiben)
   const tips = ((rows ?? []) as unknown as TipDbRow[]).filter(

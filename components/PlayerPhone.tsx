@@ -66,6 +66,7 @@ import { rankChanges } from "@/lib/rankChange"; // ▲▼ Platz-Änderung
 import RankChangeBadge from "@/components/RankChangeBadge";
 import EloChangePopup from "@/components/EloChangePopup"; // 📈 eigene Elo-Änderung nach Runde / Finale-Spiel
 import PhoneTips from "@/components/PhoneTips"; // 🔮 Tippspiel
+import PhoneTipNotices from "@/components/PhoneTipNotices"; // 🔮 Tippspiel-Einblendungen (Ergebnis, Erinnerung, Bilanz)
 import PhoneFinale, { PhoneFinaleBoard, PhoneKoTree } from "@/components/PhoneFinale"; // 🏆 neues Finale (nur anzeigen)
 import { useFinalStageData } from "@/components/useFinalStageData";
 import { OddsChip, OddsModeBar, oddsExplain, placeDistText, shownPct, useOddsMode, useTournamentOdds } from "@/components/TournamentOdds"; // 🎯 Chancen
@@ -226,6 +227,18 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
       {finished ? null : (
         <PhoneFeedCards code={code} meId={String(me.playerId)} paused={phRivEvents.events.length > 0} />
       )}
+      {/* 🔮 Tippspiel: eigener Tipp entschieden, Erinnerung, Bilanz am Ende (auch nach Turnierende) */}
+      {tipsOn ? (
+        <PhoneTipNotices
+          code={code}
+          token={token}
+          data={data}
+          meId={String(me.playerId)}
+          tipsTabActive={tab === "tips"}
+          onOpenTips={() => setTab("tips")}
+          paused={phRivEvents.events.length > 0}
+        />
+      ) : null}
       <header className="mb-3">
         <div className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
           {data.tournament?.name ?? "Turnier"}

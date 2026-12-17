@@ -47,6 +47,15 @@ export function tickerPreviewSamples(): Sample[] {
     { key: "p|superfinalGame", kind: "superfinalGame", icon: "🕹️", title: "Finalspiel 2: Marco gewinnt", body: "Stand: Janos 3 · Marco 3 · Andre 1 · Christian 0 (Ziel 4)" },
     { key: "p|superfinalChampion", kind: "superfinalChampion", icon: "👑", title: "Super Grand Champion!", body: "Janos gewinnt das Superfinale – Endstand: Janos 4 · Marco 3 · Andre 1 · Christian 0" },
     { key: "p|tournamentEnd", kind: "tournamentEnd", icon: "🏁", title: "Turnier beendet", body: "🏆 Janos · 🥈 Marco · 🥉 Andre" },
+    {
+      key: "p|tipHit",
+      kind: "tipHit",
+      icon: "🔮",
+      title: "Außenseiter-Tipp!",
+      body: "Gerald lag richtig: Mario holt den Höchstscore an Godzilla → +120 Pkt (nur 8 % Chance)",
+      data: { player: "Gerald" },
+    },
+    { key: "p|tipsOracle", kind: "tipsOracle", icon: "🔮", title: "Orakel des Abends", body: "Andre – 312 Pkt, 5 richtig · 🥈 Marco 204 · 🥉 Janos 150" },
     moment("photo", { gapPct: 1.2, winnerScore: 25_300_000, loserScore: 25_000_000 }),
     moment("blowout", { factor: 12.4, winnerScore: 124_000_000, loserScore: 10_000_000 }),
 
