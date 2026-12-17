@@ -209,11 +209,9 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
   }
 
   const finished = String(data.tournament?.status ?? "") === "finished";
-  // 🔮 Tippspiel-Reiter: nur Round the Pinball + Admin-Schalter an (null = SQL fehlt → aus)
-  //    + 🏆 Finale in allen Formaten (Stufe 2), sobald ein Finale angelegt ist
-  const tipsOn =
-    (phFormat === "rotation" || !!(data as { final_stage?: unknown }).final_stage) &&
-    (data as { tips_enabled?: boolean | null }).tips_enabled === true;
+  // 🔮 Tippspiel-Reiter: Admin-Schalter an (null = SQL fehlt → aus) – alle Formate (Stufe 2b),
+  //    Best-Score nur mit Endzeit oder Finale (prüft schon /api/public/tournament)
+  const tipsOn = (data as { tips_enabled?: boolean | null }).tips_enabled === true;
 
   return (
     <Shell>

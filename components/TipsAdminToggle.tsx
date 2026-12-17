@@ -1,6 +1,6 @@
 "use client";
 
-// 🔮 Admin-Schalter "Tippspiel" pro Turnier (tournaments.tips_enabled, Standard an) – Round the Pinball + 🏆 Finale (alle Formate).
+// 🔮 Admin-Schalter "Tippspiel" pro Turnier (tournaments.tips_enabled, Standard an) – alle Formate (Best-Score mit Endzeit bzw. im 🏆 Finale).
 // value null = Spalte fehlt noch (supabase_tournament_tips.sql nicht ausgeführt).
 
 import { useEffect, useState } from "react";

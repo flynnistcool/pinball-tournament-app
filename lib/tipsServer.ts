@@ -1,10 +1,14 @@
 // 🔮 Tippspiel – Server-Seite: Turnier-Stand laden und daraus ableiten, was gerade getippt werden darf.
-// Rechnung + Regeln: lib/tips.ts. Stufe 1 = Round the Pinball, Stufe 2 = 🏆 Finale (alle Formate, lib/tipsFinaleServer.ts).
+// Rechnung + Regeln: lib/tips.ts. Stufe 1 = Round the Pinball, Stufe 2 = 🏆 Finale (alle Formate, lib/tipsFinaleServer.ts),
+// Stufe 2b = ⚔️ Match-Sieger + Plätze 1–3 bei Matchplay, Swiss, Jeder gegen jeden, Elimination, Timeplay, DYP (lib/tipsMatchServer.ts),
+// ⏳ Best-Score = Rundensieger + Plätze 1–3 nach Endzeit (lib/tipsBestScoreServer.ts).
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { rotationBlocksFrom, rotationProgress, rotationWaveMap, type TurnPlayer } from "@/lib/rotationTurn";
 import { isFinalKind, tipIsOpen, tipNeedsRef, tipTimerWindow, type TipKind, type TipTimer } from "@/lib/tips";
 import { loadFinaleTipState, type FinaleTipState } from "@/lib/tipsFinaleServer";
+import { loadMatchTipState, type MatchTipState } from "@/lib/tipsMatchServer";
+import { loadBestScoreTipState, type BestScoreTipState } from "@/lib/tipsBestScoreServer";
 
 export type TipRoundState = {
   match_id: string;
@@ -38,6 +42,10 @@ export type TipState = {
   humans: string[];
   /** 🏆 Finale-Tipps (null = kein Finale angelegt) */
   finale: FinaleTipState | null;
+  /** ⚔️ Matchplay & Co.: Match-Tipps + Stand der Plätze-Tipps (null = Round the Pinball / Best-Score) */
+  matchTips: MatchTipState | null;
+  /** ⏳ Best-Score: Start/Endzeit + Tipp-Schluss (null = anderes Format bzw. ohne Endzeit) */
+  bestScore: BestScoreTipState | null;
 };
 
 const hasScore = (v: unknown) => v != null && v !== "" && Number.isFinite(Number(v));
@@ -61,6 +69,8 @@ export async function loadTipState(
     rounds: [],
     humans: [],
     finale: null,
+    matchTips: null,
+    bestScore: null,
   };
 
   const { data: sw, error: swErr } = await sb.from("tournaments").select("tips_enabled, rotation_timer").eq("id", t.id).maybeSingle();
@@ -71,31 +81,58 @@ export async function loadTipState(
   const row = sw as { tips_enabled?: boolean | null; rotation_timer?: TipTimer } | null;
   if (row?.tips_enabled === false) return { ...base, reason: "Tippspiel ist für dieses Turnier ausgeschaltet" };
 
-  // 🏆 Finale (alle Formate) – ohne Round the Pinball nur das
+  // 🏆 Finale (alle Formate)
   const finale = await loadFinaleTipState(sb, String(t.id)).catch(() => null);
-  if (t.format !== "rotation") {
-    if (!finale) return { ...base, reason: "Tippspiel gibt es bei Round the Pinball und im Finale – das Finale hat noch nicht begonnen" };
-    return { ...base, enabled: true, finale, humans: [...finale.players] };
+  if (t.format === "best_score") {
+    // 🏆 Best-Score: Rundensieger je Flipper + Plätze 1–3 nach der Endzeit (ohne Endzeit nur das Finale)
+    const humans = await loadHumans(sb, String(t.id));
+    const bs = await loadBestScoreTipState(sb, t, new Set(humans), now).catch(() => null);
+    if (!bs) {
+      if (!finale) return { ...base, reason: "Beim Best-Score gibt es das Tippspiel nur mit Endzeit (oder im Finale)" };
+      return { ...base, enabled: true, finale, humans: [...finale.players] };
+    }
+    const windowOpen = !bs.done && now < bs.endAt;
+    return {
+      ...base,
+      enabled: true,
+      finished: bs.done,
+      current: bs.current,
+      total: bs.total,
+      windowOpen,
+      closesAt: null,
+      placesOpen: bs.placesOpen,
+      rounds: bs.rounds,
+      humans,
+      finale,
+      bestScore: bs,
+    };
   }
 
-  const [turn, { data: players }, lockTurn] = await Promise.all([
-    loadRotationTurn(sb, String(t.id)),
-    sb.from("players").select("id, profile_id").eq("tournament_id", t.id),
-    readTipTurnLock(sb, String(t.id)),
+  const [humans, turn, lockTurn] = await Promise.all([
+    loadHumans(sb, String(t.id)),
+    t.format === "rotation" ? loadRotationTurn(sb, String(t.id)) : Promise.resolve(null),
+    t.format === "rotation" ? readTipTurnLock(sb, String(t.id)) : Promise.resolve(null),
   ]);
-  const { matchIds, all, prog, waves } = turn;
-
-  // Bots herausfinden (profiles.is_bot)
-  const profIds = Array.from(new Set((players ?? []).map((p: { profile_id?: string | null }) => p.profile_id).filter(Boolean))) as string[];
-  const botProfiles = new Set<string>();
-  if (profIds.length) {
-    const { data: pr } = await sb.from("profiles").select("id, is_bot").in("id", profIds);
-    for (const p of (pr ?? []) as { id: string; is_bot?: boolean | null }[]) if (p.is_bot) botProfiles.add(String(p.id));
-  }
-  const humans = (players ?? [])
-    .filter((p: { profile_id?: string | null }) => !(p.profile_id && botProfiles.has(String(p.profile_id))))
-    .map((p: { id: string }) => String(p.id));
   const humanSet = new Set(humans);
+
+  // ⚔️ Matchplay, Swiss, Jeder gegen jeden, Elimination, Timeplay, DYP
+  if (!turn) {
+    const mt = await loadMatchTipState(sb, t, humanSet, !!finale, now);
+    return {
+      ...base,
+      enabled: true,
+      finished: mt.finished,
+      // Plätze 1–3: gleiche Felder wie bei RtP (Route + Rechnung wiederverwenden)
+      current: mt.placesBefore,
+      total: mt.placesTotal,
+      windowOpen: true,
+      placesOpen: mt.placesOpen,
+      humans,
+      finale,
+      matchTips: mt,
+    };
+  }
+  const { matchIds, all, prog, waves } = turn;
 
   const currentStarted = all.some((x) => waves.get(`${x.match_id}|${x.player_id}`) === prog.current && isDone(x));
   const win = tipTimerWindow(row?.rotation_timer ?? null, now, currentStarted, { lockTurn, current: prog.current });
@@ -136,6 +173,20 @@ export async function loadTipState(
     humans,
     finale,
   };
+}
+
+/** Menschen des Turniers (ohne Bots) – nur sie sind antippbar */
+async function loadHumans(sb: SupabaseClient, tournamentId: string): Promise<string[]> {
+  const { data: players } = await sb.from("players").select("id, profile_id").eq("tournament_id", tournamentId);
+  const profIds = Array.from(new Set((players ?? []).map((p: { profile_id?: string | null }) => p.profile_id).filter(Boolean))) as string[];
+  const botProfiles = new Set<string>();
+  if (profIds.length) {
+    const { data: pr } = await sb.from("profiles").select("id, is_bot").in("id", profIds);
+    for (const p of (pr ?? []) as { id: string; is_bot?: boolean | null }[]) if (p.is_bot) botProfiles.add(String(p.id));
+  }
+  return (players ?? [])
+    .filter((p: { profile_id?: string | null }) => !(p.profile_id && botProfiles.has(String(p.profile_id))))
+    .map((p: { id: string }) => String(p.id));
 }
 
 /** Runden, Matches, Scores + aktueller Durchgang eines Round-the-Pinball-Turniers */
@@ -208,6 +259,9 @@ export function tipQuestionOpen(st: TipState, kind: TipKind, matchId?: string | 
     if (!st.finale) return false;
     if (tipNeedsRef(kind)) return !(st.finale.questions.find((q) => q.ref === String(ref ?? ""))?.closed ?? true);
     return !(st.finale.places.find((p) => p.kind === kind)?.closed ?? true);
+  }
+  if (kind === "match_winner") {
+    return !!st.matchTips?.questions.find((q) => q.match_id === String(matchId ?? ""))?.open;
   }
   if (kind === "round_winner") {
     const r = st.rounds.find((x) => x.match_id === String(matchId ?? ""));

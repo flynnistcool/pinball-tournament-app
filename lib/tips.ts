@@ -38,7 +38,10 @@ export type TipKind =
   | "final_place2"
   | "final_place3"
   | "final_duel"
-  | "final_block";
+  | "final_block"
+  // ⚔️ Stufe 2b (Nutzer 2026-12-17): Matchplay, Swiss, Jeder gegen jeden, Elimination, Timeplay, DYP –
+  //    wer gewinnt dieses Match (match_id; DYP: Tipp auf einen Spieler = sein Team). Uhr ab Rundenanlage.
+  | "match_winner";
 export const TIP_KINDS: readonly TipKind[] = [
   "round_winner",
   "place1",
@@ -49,11 +52,20 @@ export const TIP_KINDS: readonly TipKind[] = [
   "final_place3",
   "final_duel",
   "final_block",
+  "match_winner",
 ];
 
 /** Finale-Tipp? (Chance + Tippschluss bestimmt der Server, Früh-Bonus nach Finale-Fortschritt) */
 export function isFinalKind(kind: string): boolean {
   return kind.startsWith("final_");
+}
+/** Tipp mit ⏱️ Tipp-Uhr (Früh-Bonus nach Zeit bzw. Finale-Fortschritt, Schluss bestimmt der Server) */
+export function isClockKind(kind: string): boolean {
+  return isFinalKind(kind) || kind === "match_winner";
+}
+/** Tipp-Art je Match (Spalte match_id): Rundensieger RtP, Match-Sieger Matchplay & Co. */
+export function tipNeedsMatch(kind: string): boolean {
+  return kind === "round_winner" || kind === "match_winner";
 }
 /** Tipp-Art mit eigener Kennung (Spalte ref): Finale-Duell/-Match oder Super-Finale-Block */
 export function tipNeedsRef(kind: string): boolean {
@@ -63,6 +75,14 @@ export function tipNeedsRef(kind: string): boolean {
 export function isTipKind(v: unknown): v is TipKind {
   return typeof v === "string" && (TIP_KINDS as readonly string[]).includes(v);
 }
+
+/**
+ * ⚔️ Plätze 1–3 bei Matchplay, Swiss, Jeder gegen jeden, Elimination, Timeplay, DYP (Nutzer 2026-12-17: fester
+ * Schluss, die Rundenzahl steht vorher nicht fest): tippbar, bis 2 Runden fertig sind (= vor Runde 3).
+ * Gespeichert: before_turn = fertige Runden + 1, total_turns = 4 → gleiche Rechnung wie RtP (Schluss 35 % vor Ende):
+ * 100 % in Runde 1, 41 % in Runde 2, danach zu.
+ */
+export const TIP_ROUNDS_PLACES_TOTAL = 4;
 
 /** Basis-Punkte: 10 ÷ Chance (50 % → 20 Punkte, 10 % → 100 Punkte) */
 export const TIP_BASE = 10;
@@ -89,6 +109,7 @@ const CLOSE_SHARE: Record<TipKind, number> = {
   final_place3: 0,
   final_duel: 0,
   final_block: 0,
+  match_winner: 0,
 };
 
 /** Leaderboard-Platz: 0 = Platz 1, 1 = Platz 2, 2 = Platz 3 */
@@ -134,11 +155,33 @@ export function finaleClockTurn(
   };
 }
 
+/**
+ * ⏳ Best-Score (Nutzer 2026-12-17): gleiche Fragen + Rechnung wie Round the Pinball (round_winner je Flipper,
+ * place1–3), aber statt Durchgängen zählen MINUTEN von der Turnier-Start (Anlegen der Flipper) bis zur Endzeit:
+ * before_turn = gespielte Minuten + 1, total_turns = Minuten insgesamt → Schluss Rundensieger 25 %, Plätze 35 %
+ * vor der Endzeit, Früh-Bonus 100 % am Start, 10 % am Schluss. Umentscheiden in derselben Minute ist frei.
+ * Wird die Endzeit verlängert, behalten alte Tipps ihren Wert (gespeichertes total_turns).
+ * Ohne Endzeit gibt es keine Best-Score-Tipps.
+ */
+export function bestScoreTipClock(startMs: number, endMs: number, now: number) {
+  const total = Math.max(1, Math.round((endMs - startMs) / 60000));
+  const elapsed = Math.max(0, Math.floor((now - startMs) / 60000));
+  const beforeTurn = Math.min(total + 1, elapsed + 1);
+  // offen, solange beforeTurn ≤ letzter erlaubter → bis zum Beginn der Minute "last"
+  const closeAt = (kind: TipKind) => startMs + tipLastTurn(kind, total) * 60000;
+  return {
+    total,
+    beforeTurn,
+    roundCloseAt: closeAt("round_winner"),
+    placesCloseAt: closeAt("place1"),
+  };
+}
+
 /** Früh-Bonus 0–1: exponentiell nach gespieltem Anteil – 100 % vor Durchgang 1, 10 % am Tippschluss; geschlossen = 0 */
 export function tipBonus(kind: TipKind, beforeTurn: number, totalTurns: number): number {
-  // 🏆 Finale: total_turns = Fortschritt bis zum Tippschluss (Duelle/Matches/Spiele), Server prüft ob offen;
-  //    100 % ganz am Anfang, 10 % genau am Schluss – nie darunter
-  if (isFinalKind(kind)) {
+  // 🏆 Finale / ⚔️ Match-Sieger: total_turns = Fortschritt bis zum Tippschluss (Tipp-Uhr in Sekunden bzw.
+  //    Finale-Spiele), Server prüft ob offen; 100 % ganz am Anfang, 10 % genau am Schluss – nie darunter
+  if (isClockKind(kind)) {
     const total = Math.max(1, Number(totalTurns) || 1);
     const done = Math.max(0, (Number(beforeTurn) || 1) - 1);
     return Math.pow(TIP_MIN_BONUS, Math.min(1, done / total));
@@ -157,6 +200,8 @@ export type TipChances = {
   round: Record<string, Record<string, number>>;
   /** 🏆 Finale (vom Server, Anteil an den Vorrunden-Punkten): "place" bzw. Duell/Block-Kennung → playerId → Anteil */
   final?: Record<string, Record<string, number>>;
+  /** ⚔️ Match-Sieger (Matchplay & Co.): matchId → playerId → Anteil (DYP: beide Team-Spieler mit dem Team-Anteil) */
+  match?: Record<string, Record<string, number>>;
 };
 
 export type TipTarget = { kind: TipKind; target_player_id: string; match_id?: string | null; ref?: string | null };
@@ -188,6 +233,8 @@ export function tipChance(chances: TipChances, t: TipTarget & { chance?: number 
     ? Number(chances.final?.[finalChanceKey(t)]?.[target])
     : t.kind === "round_winner"
     ? Number(chances.round[String(t.match_id ?? "")]?.[target])
+    : t.kind === "match_winner"
+    ? Number(chances.match?.[String(t.match_id ?? "")]?.[target])
     : Number(chances.place[target]?.[tipPlaceIndex(t.kind)]);
   if (Number.isFinite(v) && v > 0) return v;
   return humans > 0 ? 1 / humans : 1;
@@ -222,7 +269,7 @@ export type TipRow = {
 
 /** Schlüssel einer Frage je Tipper (Tipp-Art, beim Rundensieger + Runde) */
 export function tipQuestionKey(r: { player_id: string; kind: string; match_id?: string | null; ref?: string | null }): string {
-  const sub = r.kind === "round_winner" ? String(r.match_id ?? "") : tipNeedsRef(r.kind) ? String(r.ref ?? "") : "";
+  const sub = tipNeedsMatch(r.kind) ? String(r.match_id ?? "") : tipNeedsRef(r.kind) ? String(r.ref ?? "") : "";
   return `${r.player_id}|${r.kind}|${sub}`;
 }
 
@@ -234,7 +281,7 @@ export function effectiveTips<T extends TipRow>(rows: readonly T[]): (T & { kind
   const byKey = new Map<string, { row: T; at: string; i: number }[]>();
   rows.forEach((r, i) => {
     if (!isTipKind(r.kind)) return;
-    if (r.kind === "round_winner" && !r.match_id) return;
+    if (tipNeedsMatch(r.kind) && !r.match_id) return;
     if (tipNeedsRef(r.kind) && !r.ref) return;
     const key = tipQuestionKey(r);
     const list = byKey.get(key) ?? [];
@@ -269,6 +316,10 @@ export type TipOutcome = {
   finalOrder?: readonly string[] | null;
   /** 🏆 entschiedene Finale-Duelle/-Matches/-Blöcke: Kennung → Sieger (kampflos → fehlt, Tipp bleibt ohne Wertung) */
   finalWinner?: Record<string, string>;
+  /** ⚔️ fertige Matches (Matchplay & Co.): matchId → Sieger (Platz 1; DYP: beide Team-Spieler) */
+  matchWinners?: Record<string, readonly string[]>;
+  /** ⚔️ Anzahl Parteien je Match (Spieler bzw. Teams) – für „Außenseiter-Treffer“ */
+  matchSides?: Record<string, number>;
 };
 
 export type TipResult = TipTarget & {
@@ -308,6 +359,9 @@ export function tipStandings(rows: readonly TipRow[], chances: TipChances, outco
     } else if (t.kind === "round_winner") {
       const w = outcome.roundWinner[String(t.match_id)];
       if (w != null) hit = w === target;
+    } else if (t.kind === "match_winner") {
+      const w = outcome.matchWinners?.[String(t.match_id)];
+      if (w && w.length) hit = w.includes(target);
     } else if (outcome.finished) {
       hit = outcome.humanOrder[tipPlaceIndex(t.kind)] === target;
     }
@@ -330,7 +384,11 @@ export function tipStandings(rows: readonly TipRow[], chances: TipChances, outco
       s.points += points;
       s.hits += 1;
       // Außenseiter = Chance unter dem Durchschnitt (1 ÷ Anzahl Menschen; Finale: 1 ÷ Anzahl in dieser Frage)
-      const n = isFinalKind(t.kind) ? Object.keys(chances.final?.[finalChanceKey(t)] ?? {}).length || humans : humans;
+      const n = isFinalKind(t.kind)
+        ? Object.keys(chances.final?.[finalChanceKey(t)] ?? {}).length || humans
+        : t.kind === "match_winner"
+        ? outcome.matchSides?.[String(t.match_id)] || humans
+        : humans;
       if (n > 0 && chance < 1 / n) s.underdogHits += 1;
     }
     byTipper.set(s.player_id, s);

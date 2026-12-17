@@ -4,6 +4,9 @@
 //   Stufe 1 (Round the Pinball): 🎰 Rundensieger je Flipper · 🏆 Leaderboard Plätze 1–3
 //   Stufe 2 (🏆 Finale, alle Formate): Plätze 1–3 im Finale · Finale-Duelle/-Matches · Super-Finale-Blöcke
 //     → components/PhoneFinaleTips.tsx (Chancen + Tippschluss vom Server)
+//   Stufe 2b (⚔️ Matchplay, Swiss, Jeder gegen jeden, Elimination, Timeplay, DYP): Match-Sieger je Match
+//     → components/PhoneMatchTips.tsx · Plätze 1–3 bis 2 Runden fertig sind (Chance: lib/tipsRoundOdds)
+//   ⏳ Best-Score: wie RtP (Rundensieger je Flipper + Plätze 1–3), Schluss nach der Endzeit (Minuten statt Durchgänge)
 // Der Spieler sieht "jetzt X Punkte" je Name – Quote, Früh-Bonus und Änderungs-Abzug stecken schon drin.
 // Regeln + Rechnung: lib/tips.ts · Server (Stand, Tippschluss, Speichern): /api/public/tips.
 // RtP-Chancen rechnet das Gerät JETZT (wie Admin: Siegchance je Flipper, 🎲 Platz-Verteilung mit Scores).
@@ -19,8 +22,13 @@ import { favScoreFields, todayFormByPlayer } from "@/lib/scoreWeight";
 import { formatLabel } from "@/lib/formatLabel";
 import { rotationBlocksFrom, rotationWaveMap } from "@/lib/rotationTurn";
 import PhoneFinaleTips from "@/components/PhoneFinaleTips";
+import PhoneMatchTips from "@/components/PhoneMatchTips";
 import type { FinaleTipState } from "@/lib/tipsFinaleServer";
+import type { MatchTipState } from "@/lib/tipsMatchServer";
+import type { BestScoreTipState } from "@/lib/tipsBestScoreServer";
+import { roundPlaceChances } from "@/lib/tipsRoundOdds";
 import {
+  bestScoreTipClock,
   effectiveTips,
   finalChanceKey,
   isFinalKind,
@@ -56,6 +64,8 @@ type TipsResp = {
     rounds: RoundState[];
     humans: string[];
     finale?: FinaleTipState | null;
+    matchTips?: MatchTipState | null;
+    bestScore?: BestScoreTipState | null;
   };
   tips?: (TipRow & { id: string; match_id: string | null; ref?: string | null; created_at: string })[];
   server_now?: number;
@@ -129,9 +139,10 @@ export default function PhoneTips({ code, token, data, meId }: { code: string; t
   //   Rundensieger = Admin-Siegchance an diesem Flipper (lib/favorite, gleiche Bausteine wie Admin/Handy-Match),
   //                  auf 100 % umgerechnet · Plätze 1–3 = aktuelle 🎲 Platz-Verteilung
   const fmt = String(data.tournament?.format ?? "");
-  // nur Round the Pinball braucht Bilanz + Duell-Daten (Finale-Chancen kommen vom Server)
-  const { ref, error: refErr } = useBalanceRefs(code, !finishedT && fmt === "rotation");
-  const riv = useRivalryDataShared(code, !finishedT && fmt === "rotation");
+  // Bilanz + Duell-Daten für die Siegchancen (RtP-Runden, ⚔️ Matches, ⏳ Best-Score mit Endzeit) – Finale-Chancen kommen vom Server
+  const needRefs = !finishedT && (fmt !== "best_score" || !!resp?.state?.bestScore);
+  const { ref, error: refErr } = useBalanceRefs(code, needRefs);
+  const riv = useRivalryDataShared(code, needRefs);
   // 🏆 Plätze 1–3: GENAU dieselbe Rechnung wie die %-Zahl im Leaderboard ("Sieg"), dort die 🎲 Platz-Verteilung
   const lbOdds = useTournamentOdds({
     code,
@@ -186,7 +197,24 @@ export default function PhoneTips({ code, token, data, meId }: { code: string; t
 
     // 🏆 Plätze 1–3: aus dem Leaderboard-Hook; nur wenn der nicht rechnet (z. B. mit Bots) eigene Rechnung ohne Bots
     let place: Record<string, number[]> = {};
-    if (lbOdds.applicable && Object.keys(lbOdds.info).length) {
+    if (fmt !== "rotation" && fmt !== "best_score") {
+      // ⚔️ Matchplay & Co.: Rest der Vorrunde auswürfeln (Elo + bisherige Punkte)
+      const sizeRaw = Number((data.tournament as { match_size?: number | null }).match_size);
+      const perMatch = Math.max(2, ...data.matches.map((m) => data.match_players.filter((mp) => String(mp.match_id) === String(m.id)).length));
+      place = roundPlaceChances({
+        format: fmt,
+        matchSize: Number.isFinite(sizeRaw) && sizeRaw >= 2 ? sizeRaw : perMatch,
+        players: rows.map((r) => ({ id: r.id, placeholder: !!r.placeholder, isBot: !!r.isBot, elo: r.eloStart ?? r.eloNow })),
+        rounds: data.rounds.map((r) => ({ id: String(r.id), number: Number(r.number) || 0 })),
+        matches: data.matches.map((m) => ({ id: String(m.id), round_id: String(m.round_id) })),
+        match_players: data.match_players.map((mp) => ({
+          match_id: String(mp.match_id),
+          player_id: String(mp.player_id),
+          position: mp.position == null ? null : Number(mp.position),
+        })),
+        points: Object.fromEntries(rows.map((r) => [r.id, r.total])),
+      });
+    } else if (lbOdds.applicable && Object.keys(lbOdds.info).length) {
       for (const [id, x] of Object.entries(lbOdds.info)) place[id] = x.placeDist;
     } else {
       const avgScore: Record<string, number> = {};
@@ -203,14 +231,17 @@ export default function PhoneTips({ code, token, data, meId }: { code: string; t
           }
         }
       }
-      const waves = rotationWaveMap(
-        data.matches.map((m) => String(m.id)),
-        data.match_players as never,
-        undefined,
-        rotationBlocksFrom(data.rounds as never, data.matches as never)
-      );
+      // Best-Score: keine Durchgänge (jeder spielt, wann er will) → ohne Reihenfolge
       const order: Record<string, number> = {};
-      waves.forEach((w: number, k: string) => (order[k] = w));
+      if (fmt === "rotation") {
+        const waves = rotationWaveMap(
+          data.matches.map((m) => String(m.id)),
+          data.match_players as never,
+          undefined,
+          rotationBlocksFrom(data.rounds as never, data.matches as never)
+        );
+        waves.forEach((w: number, k: string) => (order[k] = w));
+      }
       place = tipPlaceChances({
         players: rows.map((r) => ({ id: r.id, placeholder: !!r.placeholder, isBot: !!r.isBot, elo: r.eloStart ?? r.eloNow })),
         matches: data.matches.map((m) => ({ id: String(m.id) })),
@@ -223,6 +254,51 @@ export default function PhoneTips({ code, token, data, meId }: { code: string; t
     return { place, round };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, ref, refErr, riv.pairMachine, humanOrder.join(","), lbOdds.info, lbOdds.applicable]);
+
+  // ⚔️ Match-Sieger (Matchplay & Co.): wie der Rundensieger (Siegchance je Match, Anteil unter den Menschen);
+  //    DYP: je Team eine Chance (Elo-Schnitt der beiden, ohne Ø/Bilanz – DYP zählt in keiner Statistik)
+  const st0 = resp?.state;
+  const matchChances = useMemo(() => {
+    const out: Record<string, Record<string, number>> = {};
+    const mt = st0?.matchTips;
+    if (!mt) return out;
+    const profOf = new Map(data.players.map((pl) => [String(pl.id), pl.profile_id ? String(pl.profile_id) : null]));
+    const eloOf = (pid: string) => {
+      const pr = (data.profiles ?? []).find((x) => String(x.id) === profOf.get(pid));
+      return pr?.rating != null && Number.isFinite(Number(pr.rating)) ? Number(pr.rating) : null;
+    };
+    for (const q of mt.questions) {
+      const teams = q.sides.some((sd) => sd.length > 1);
+      if (!teams) {
+        out[q.match_id] = chances.round[q.match_id] ?? {};
+        continue;
+      }
+      const cands = q.sides.map((side, i) => {
+        const elos = side.map(eloOf).filter((x): x is number => x != null);
+        return {
+          key: q.pick[i] ?? side[0],
+          pid: q.pick[i] ?? side[0],
+          name: side.map(nameOf).join(" & "),
+          t: null,
+          m: null,
+          elo: elos.length ? elos.reduce((a, b) => a + b, 0) / elos.length : null,
+          placeholder: false,
+          isBot: false,
+        };
+      });
+      const bd = favoriteBreakdown(cands);
+      const sum = bd.rows.reduce((a, r) => a + r.chance, 0);
+      const m: Record<string, number> = {};
+      q.sides.forEach((side, i) => {
+        const r = bd.rows.find((x) => String(x.cand.key) === String(q.pick[i] ?? side[0]));
+        const share = r && sum > 0 ? r.chance / sum : 1 / q.sides.length;
+        for (const id of side) m[id] = share;
+      });
+      out[q.match_id] = m;
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [st0?.matchTips, chances.round, data]);
 
   // ⏳ Tippen erst, wenn Bilanz (Ø am Flipper) + Duell-Bilanz geladen sind – sonst würde nur mit Elo gerechnet
   //    und eine andere Chance gespeichert als die, die der Admin sieht (Nutzer 2026-12-17)
@@ -240,12 +316,13 @@ export default function PhoneTips({ code, token, data, meId }: { code: string; t
   // 🏆 Finale-Chancen kommen vom Server (Anteil an den Vorrunden-Punkten)
   const allChances: TipChances = useMemo(() => {
     const fin = st?.finale;
-    if (!fin) return chances;
+    const withMatch = { ...chances, match: matchChances };
+    if (!fin) return withMatch;
     const final: Record<string, Record<string, number>> = {};
     for (const p of fin.places) final[finalChanceKey(p)] = p.chances;
     for (const q of fin.questions) final[q.ref] = q.chances;
-    return { ...chances, final };
-  }, [chances, st]);
+    return { ...withMatch, final };
+  }, [chances, matchChances, st]);
 
   const standings = useMemo(() => {
     if (!st) return [];
@@ -253,12 +330,20 @@ export default function PhoneTips({ code, token, data, meId }: { code: string; t
     for (const r of st.rounds) if (r.winner) roundWinner[r.match_id] = r.winner;
     const finalWinner: Record<string, string> = {};
     for (const q of st.finale?.questions ?? []) if (q.winner && !q.void) finalWinner[q.ref] = q.winner;
+    const matchWinners: Record<string, string[]> = {};
+    const matchSides: Record<string, number> = {};
+    for (const q of st.matchTips?.questions ?? []) {
+      if (q.winners?.length) matchWinners[q.match_id] = q.winners;
+      matchSides[q.match_id] = q.sides.length;
+    }
     return tipStandings(tips, allChances, {
       humanOrder,
       finished: st.finished,
       roundWinner,
       finalOrder: st.finale?.order ?? null,
       finalWinner,
+      matchWinners,
+      matchSides,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tips, allChances, st, humanOrder.join(",")]);
@@ -269,7 +354,7 @@ export default function PhoneTips({ code, token, data, meId }: { code: string; t
     if (!fin && !chancesReady) return;
     setBusy(true);
     // Finale: Chance bestimmt der Server – nichts mitschicken
-    const chance = fin ? null : tipChance(chances, { kind, target_player_id: target, match_id: matchId ?? null }, humanOrder.length);
+    const chance = fin ? null : tipChance(allChances, { kind, target_player_id: target, match_id: matchId ?? null }, humanOrder.length);
     try {
       const r = await fetch("/api/public/tips", {
         method: "POST",
@@ -302,6 +387,35 @@ export default function PhoneTips({ code, token, data, meId }: { code: string; t
     return String(data.machines.find((x) => String(x.id) === String(m?.machine_id ?? ""))?.name ?? "Flipper");
   };
   const secsLeft = st.closesAt ? Math.max(0, Math.round((st.closesAt - (now + clockSkew)) / 1000)) : null;
+
+  // ⏳ Best-Score: Tipp-Wert läuft sekündlich mit (Minute seit Start, Server-Zeit), Schluss 25 % / 35 % vor der Endzeit
+  const bs = st.bestScore ?? null;
+  const nowSrv = now + clockSkew;
+  const bsClock = bs ? bestScoreTipClock(bs.startAt, bs.endAt, nowSrv) : null;
+  const bsRunning = !!bs && !st.finished && nowSrv < bs.endAt;
+  const bsRoundOpen = !!bs && bsRunning && nowSrv < bs.roundCloseAt;
+  const bsPlacesOpen = !!bs && bsRunning && nowSrv < bs.placesCloseAt;
+  const restText = (ms: number) => {
+    const sec = Math.max(0, Math.ceil(ms / 1000));
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const ss = String(sec % 60).padStart(2, "0");
+    return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+  };
+  const clockOf = (ms: number) => new Date(ms).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" });
+  const bsStatus = (closeAt: number): { text: string; cls: string } => {
+    if (st.finished) return { text: "ausgewertet", cls: "text-neutral-400" };
+    if (nowSrv >= closeAt) return { text: "🔒 Tipps geschlossen – Wertung nach der Endzeit", cls: "font-semibold text-neutral-500" };
+    const left = closeAt - nowSrv;
+    return left <= 2 * 60000
+      ? { text: `⚠️ Letzte Gelegenheit – noch ${restText(left)}`, cls: "font-bold text-amber-600" }
+      : { text: `Tippen möglich bis ${clockOf(closeAt)} Uhr (noch ${restText(left)})`, cls: "text-neutral-500" };
+  };
+  // gilt jetzt: Rundensieger/Plätze offen? + "in Minute X von Y" (RtP: Server-Stand je Durchgang)
+  const roundOpenNow = (r: RoundState) => r.open && (!bs || bsRoundOpen);
+  const roundTurn = (r: RoundState) => (bsClock ? { before: bsClock.beforeTurn, total: bsClock.total } : { before: r.beforeTurn, total: r.total });
+  const placesOpenNow = st.placesOpen && (!bs || bsPlacesOpen);
+  const placesTurn = bsClock ? { before: bsClock.beforeTurn, total: bsClock.total } : { before: st.current, total: st.total };
 
   // ── Auswahl-Liste: alle Menschen mit "jetzt X Punkte" ──
   const pickList = (kind: TipKind, beforeTurn: number, totalTurns: number, matchId?: string) => {
@@ -393,6 +507,7 @@ export default function PhoneTips({ code, token, data, meId }: { code: string; t
   };
   // Kopf der Rundensieger: Hinweis der noch nicht fertigen Runden (bei RtP meist überall gleich)
   const roundHead = (() => {
+    if (bs) return st.rounds.length ? bsStatus(bs.roundCloseAt) : null;
     const open = st.rounds.filter((r) => r.done < r.total);
     if (!open.length) return null;
     const texts = open.map((r) => tipStatus("round_winner", r.beforeTurn, r.total));
@@ -403,9 +518,23 @@ export default function PhoneTips({ code, token, data, meId }: { code: string; t
   })();
 
   const isRtp = fmt === "rotation";
+  // 🎰 Rundensieger + Plätze nach RtP-Art: Round the Pinball und ⏳ Best-Score mit Endzeit
+  const isRound = isRtp || !!bs;
   const fin = st.finale ?? null;
+  const mt = st.matchTips ?? null;
+  // ⚔️ Matchplay & Co.: fester Schluss (2 Runden fertig = vor Runde 3) · RtP: nach Durchgängen
+  const placesStatus = (): { text: string; cls: string } => {
+    if (bs) return bsStatus(bs.placesCloseAt);
+    if (!mt) return tipStatus("place1", st.current, st.total);
+    if (st.finished) return { text: "wird gewertet – Vorrunde vorbei", cls: "text-neutral-400" };
+    if (!st.placesOpen) return { text: "🔒 Tipps geschlossen – Wertung am Ende der Vorrunde", cls: "font-semibold text-neutral-500" };
+    return mt.roundsDone === 0
+      ? { text: "Tippen möglich, bis Runde 2 fertig ist", cls: "text-neutral-500" }
+      : { text: "⚠️ Letzte Gelegenheit – zu, sobald Runde 2 fertig ist", cls: "font-bold text-amber-600" };
+  };
   // 🏆 Kopf fürs Finale, sobald es läuft (bzw. immer, wenn es keine RtP-Vorrunde gibt)
-  const finaleHead = !!fin && (!isRtp || st.finished);
+  const finaleHead = !!fin && (!isRound || st.finished);
+  const bannerOpen = bs ? bsRoundOpen || bsPlacesOpen : st.windowOpen;
 
   return (
     <div className="space-y-3">
@@ -419,7 +548,7 @@ export default function PhoneTips({ code, token, data, meId }: { code: string; t
               : "bg-violet-600 text-white"
             : st.finished
             ? "bg-neutral-800 text-white"
-            : st.windowOpen
+            : bannerOpen
             ? "bg-violet-600 text-white"
             : "bg-neutral-200 text-neutral-700")
         }
@@ -431,7 +560,17 @@ export default function PhoneTips({ code, token, data, meId }: { code: string; t
                 ? "🏁 Finale vorbei – Tipps ausgewertet"
                 : "🏆 Finale läuft – tippe auf Plätze und Spiele"
               : st.finished
-              ? "🏁 Turnier vorbei – Tipps ausgewertet"
+              ? mt
+                ? "🏁 Vorrunde vorbei – Tipps ausgewertet"
+                : bs
+                ? "🏁 Best-Score vorbei – Tipps ausgewertet"
+                : "🏁 Turnier vorbei – Tipps ausgewertet"
+              : mt
+              ? "⚔️ Tippe, wer die Matches gewinnt und wer aufs Podest kommt"
+              : bs
+              ? bannerOpen
+                ? "⏳ Jetzt tippen – je früher, desto mehr Punkte"
+                : "🔒 Tipps geschlossen – Wertung nach der Endzeit"
               : st.windowOpen
               ? secsLeft != null
                 ? `🔓 Jetzt tippen – noch ${Math.floor(secsLeft / 60)}:${String(secsLeft % 60).padStart(2, "0")} (bis Halbzeit)`
@@ -446,7 +585,22 @@ export default function PhoneTips({ code, token, data, meId }: { code: string; t
       {help ? (
         <Card>
           <div className="space-y-1.5 text-sm text-neutral-700">
-            <div>🔮 Tippe, wer eine Runde (einen Flipper) gewinnt, wer im Leaderboard aufs Podest kommt und wie das Finale ausgeht.</div>
+            <div>
+              🔮 Tippe, wer {mt ? "ein Match" : bs ? "an einem Flipper den höchsten Score holt" : "eine Runde (einen Flipper)"} gewinnt, wer im Leaderboard aufs Podest kommt und wie das Finale
+              ausgeht.
+            </div>
+            {bs ? (
+              <div>
+                ⏳ Best-Score: Rundensieger tippbar bis 25 % vor der Endzeit, Plätze 1–3 bis 35 % vor der Endzeit. Gewertet wird
+                nach der Endzeit mit den Bestwerten.
+              </div>
+            ) : null}
+            {mt ? (
+              <div>
+                ⏱️ Matches: ab dem Anlegen der Runde 3 Minuten volle Punkte, dann weniger, nach 13 Minuten zu – und sofort zu,
+                sobald ein Ergebnis eingetragen ist. Plätze 1–3: tippbar, bis Runde 2 fertig ist.
+              </div>
+            ) : null}
             <div>💡 Neben jedem Namen steht, wie viele Punkte du bekommst, wenn es stimmt: Außenseiter bringen mehr, früh tippen bringt mehr. Auf dich selbst tippen ist erlaubt.</div>
             <div>✏️ Ändern geht, solange offen – dann gilt der spätere (meist kleinere) Wert, und jede Änderung in einem späteren Durchgang kostet 5 Punkte (nie unter 0). Im selben Durchgang umentscheiden ist frei.</div>
           </div>
@@ -469,7 +623,7 @@ export default function PhoneTips({ code, token, data, meId }: { code: string; t
       ) : null}
 
       {/* 🎰 Vorrunde – mit Finale als eigener Abschnitt, nach der Vorrunde zugeklappt */}
-      {isRtp && fin ? (
+      {(isRound || mt) && fin ? (
         <SectionHead onClick={() => setVorOpen(!(vorOpen ?? !st.finished))}>
           🎰 Vorrunde{st.finished ? " · ausgewertet" : ""} {(vorOpen ?? !st.finished) ? "▲" : "▼ anzeigen"}
         </SectionHead>
@@ -477,19 +631,23 @@ export default function PhoneTips({ code, token, data, meId }: { code: string; t
       {!fin || (vorOpen ?? !st.finished) ? (
         <>
       {/* 📊 Fortschritt + 💎 Tipp-Wert jetzt (Früh-Bonus) */}
-      {isRtp && st.total > 0 ? (
+      {isRound && st.total > 0 ? (
         (() => {
-          const played = st.finished ? st.total : Math.max(0, st.current - 1);
-          const pct = Math.round((played / st.total) * 100);
+          const total = bsClock ? bsClock.total : st.total;
+          const played = st.finished ? total : Math.min(total, Math.max(0, (bsClock ? bsClock.beforeTurn : st.current) - 1));
+          const pct = Math.round((played / total) * 100);
           // Rundensieger: bester Wert unter den offenen Runden (laufen bei RtP im Gleichschritt)
           const roundVal = st.finished
             ? 0
-            : Math.max(0, ...st.rounds.filter((r) => r.open).map((r) => tipBonus("round_winner", r.beforeTurn, r.total)));
-          const placeVal = st.placesOpen ? tipBonus("place1", st.current, st.total) : 0;
-          const bar = (label: string, v: number, open: boolean) => (
+            : Math.max(0, ...st.rounds.filter(roundOpenNow).map((r) => tipBonus("round_winner", roundTurn(r).before, roundTurn(r).total)));
+          const placeVal = placesOpenNow ? tipBonus("place1", placesTurn.before, placesTurn.total) : 0;
+          const bar = (label: string, v: number, open: boolean, closeAt?: number) => (
             <div className="mt-1.5">
               <div className="flex justify-between text-[11px] font-semibold text-neutral-600">
-                <span>{label}</span>
+                <span>
+                  {label}
+                  {open && closeAt ? <span className="ml-1 font-normal text-neutral-400">· noch {restText(closeAt - nowSrv)}</span> : null}
+                </span>
                 <span className="tabular-nums">{open ? `${Math.round(v * 100)} %` : "🔒"}</span>
               </div>
               <div className="mt-0.5 h-2 overflow-hidden rounded-full bg-neutral-100">
@@ -501,7 +659,9 @@ export default function PhoneTips({ code, token, data, meId }: { code: string; t
             <Card>
               <div className="flex justify-between text-[11px] font-semibold text-neutral-500">
                 <span>
-                  {played} von {st.total} Durchgängen gespielt
+                  {bs
+                    ? `${played} von ${total} Minuten gespielt · Ende ${clockOf(bs.endAt)} Uhr`
+                    : `${played} von ${st.total} Durchgängen gespielt`}
                 </span>
                 <span className="tabular-nums">{pct} %</span>
               </div>
@@ -511,8 +671,8 @@ export default function PhoneTips({ code, token, data, meId }: { code: string; t
               {!st.finished ? (
                 <>
                   <div className="mt-3 text-xs font-black text-violet-700">💎 Tipp-Wert jetzt</div>
-                  {bar("🎰 Rundensieger", roundVal, roundVal > 0)}
-                  {bar("🏆 Plätze 1–3", placeVal, st.placesOpen)}
+                  {bar("🎰 Rundensieger", roundVal, roundVal > 0, bs?.roundCloseAt)}
+                  {bar("🏆 Plätze 1–3", placeVal, placesOpenNow, bs?.placesCloseAt)}
                   <div className="mt-1.5 text-[11px] text-violet-700">⏳ Je früher du tippst, umso mehr Punkte gibt's.</div>
                 </>
               ) : null}
@@ -521,7 +681,7 @@ export default function PhoneTips({ code, token, data, meId }: { code: string; t
         })()
       ) : null}
 
-      {isRtp ? (
+      {isRound ? (
         <>
       {/* 🎰 Rundensieger je Flipper */}
       <Card>
@@ -531,7 +691,8 @@ export default function PhoneTips({ code, token, data, meId }: { code: string; t
         {st.rounds.map((r) => {
           const mine = myTipFor("round_winner", r.match_id);
           const res = myStanding?.tips.find((x) => x.kind === "round_winner" && String(x.match_id) === r.match_id);
-          const roundDone = r.done >= r.total;
+          const roundDone = bs ? st.finished : r.done >= r.total;
+          const rOpen = roundOpenNow(r);
           return (
             <div key={r.match_id} className="border-t border-neutral-100 py-2 first:border-t-0">
               <div className="flex items-center justify-between gap-2">
@@ -542,7 +703,7 @@ export default function PhoneTips({ code, token, data, meId }: { code: string; t
                       `Sieger: ${r.winner ? nameOf(r.winner) : "–"}`
                     ) : (
                       (() => {
-                        const rs = tipStatus("round_winner", r.beforeTurn, r.total);
+                        const rs = bs ? bsStatus(bs.roundCloseAt) : tipStatus("round_winner", r.beforeTurn, r.total);
                         // steht schon oben im Kopf → hier nur, wenn es an diesem Flipper anders ist
                         return roundHead && rs.text === roundHead.text ? null : <div className={rs.cls}>{rs.text}</div>;
                       })()
@@ -556,7 +717,7 @@ export default function PhoneTips({ code, token, data, meId }: { code: string; t
                     ) : null}
                   </div>
                 </div>
-                {r.open ? (
+                {rOpen ? (
                   <button
                     type="button"
                     onClick={() => setPick(pick?.matchId === r.match_id ? null : { kind: "round_winner", matchId: r.match_id })}
@@ -567,19 +728,42 @@ export default function PhoneTips({ code, token, data, meId }: { code: string; t
                   </button>
                 ) : null}
               </div>
-              {pick?.matchId === r.match_id && r.open && chancesReady ? pickList("round_winner", r.beforeTurn, r.total, r.match_id) : null}
+              {pick?.matchId === r.match_id && rOpen && chancesReady
+                ? pickList("round_winner", roundTurn(r).before, roundTurn(r).total, r.match_id)
+                : null}
             </div>
           );
         })}
       </Card>
 
+        </>
+      ) : null}
+
+      {/* ⚔️ Matchplay & Co.: Match-Sieger je Match */}
+      {mt ? (
+        <PhoneMatchTips
+          mt={mt}
+          chances={matchChances}
+          myTips={myTips}
+          myResults={myStanding?.tips ?? []}
+          meId={String(meId)}
+          busy={busy}
+          ready={chancesReady}
+          skew={clockSkew}
+          nameOf={nameOf}
+          machineNameOf={(id) => (id ? String(data.machines.find((m) => String(m.id) === String(id))?.name ?? "") || null : null)}
+          onSend={(target, matchId) => send("match_winner", target, matchId)}
+        />
+      ) : null}
+
       {/* 🏆 Leaderboard Plätze 1–3 */}
+      {isRound || mt ? (
       <Card>
         <div className="mb-1 flex items-baseline justify-between">
-          <div className="text-sm font-black">🏆 Vorrunden-Leaderboard – Plätze 1–3</div>
+          <div className="text-sm font-black">🏆 {bs ? "Leaderboard" : "Vorrunden-Leaderboard"} – Plätze 1–3</div>
           {st.total
             ? (() => {
-                const ps = tipStatus("place1", st.current, st.total);
+                const ps = placesStatus();
                 return <div className={"text-right text-[11px] " + ps.cls}>{ps.text}</div>;
               })()
             : null}
@@ -587,7 +771,7 @@ export default function PhoneTips({ code, token, data, meId }: { code: string; t
         {PLACE_KINDS.map((p) => {
           const mine = myTipFor(p.kind);
           const res = myStanding?.tips.find((x) => x.kind === p.kind);
-          const canTip = st.placesOpen;
+          const canTip = placesOpenNow;
           return (
             <div key={p.kind} className="border-t border-neutral-100 py-2 first:border-t-0">
               <div className="flex items-center justify-between gap-2">
@@ -613,13 +797,25 @@ export default function PhoneTips({ code, token, data, meId }: { code: string; t
                   </button>
                 ) : null}
               </div>
-              {pick?.kind === p.kind && canTip && chancesReady ? pickList(p.kind, st.current, st.total) : null}
+              {pick?.kind === p.kind && canTip && chancesReady ? pickList(p.kind, placesTurn.before, placesTurn.total) : null}
             </div>
           );
         })}
+        {mt && st.placesOpen ? (
+          <div className="mt-1 border-t border-neutral-100 pt-1">
+            <div className="flex justify-between text-[11px] font-semibold text-neutral-600">
+              <span>💎 Tipp-Wert jetzt</span>
+              <span className="tabular-nums">{Math.round(tipBonus("place1", st.current, st.total) * 100)} %</span>
+            </div>
+            <div className="mt-0.5 h-2 overflow-hidden rounded-full bg-neutral-100">
+              <div
+                className="h-full rounded-full bg-violet-500 transition-all"
+                style={{ width: `${Math.round(tipBonus("place1", st.current, st.total) * 100)}%` }}
+              />
+            </div>
+          </div>
+        ) : null}
       </Card>
-
-        </>
       ) : null}
         </>
       ) : null}
@@ -648,9 +844,11 @@ export default function PhoneTips({ code, token, data, meId }: { code: string; t
             </div>
           ))
         )}
-        {(isRtp && !st.finished) || (fin && !fin.finished) ? (
+        {((isRound || mt) && !st.finished) || (fin && !fin.finished) ? (
           <div className="mt-1 text-[11px] text-neutral-400">
-            Punkte gibt es, sobald eine Runde bzw. ein Spiel entschieden ist (Plätze 1–3 erst am Ende).
+            {bs
+              ? "Punkte gibt es nach der Endzeit, sobald der Best-Score abgeschlossen ist (bzw. im Finale, sobald ein Spiel entschieden ist)."
+              : `Punkte gibt es, sobald ${mt ? "ein Match" : "eine Runde"} bzw. ein Spiel entschieden ist (Plätze 1–3 erst am Ende der Vorrunde).`}
           </div>
         ) : null}
       </Card>

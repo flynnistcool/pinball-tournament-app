@@ -1,8 +1,10 @@
-// 🔮 Tippspiel (Stufe 1 Round the Pinball, Stufe 2 🏆 Finale) – öffentlich, aber nur mit gültigem QR-Token des Spielers.
+// 🔮 Tippspiel (Stufe 1 Round the Pinball, Stufe 2 🏆 Finale, Stufe 2b ⚔️ Matchplay & Co., ⏳ Best-Score) – öffentlich, aber nur mit
+// gültigem QR-Token des Spielers.
 //
 // GET  ?code=…&t=…  → Stand (was ist gerade offen?), eigene Tipps, fremde Tipps nur für schon geschlossene Fragen
 // POST { code, t, kind, target, matchId?, ref? } → Tipp abgeben / ändern (neue Zeile; es zählt die neueste)
 //   Finale-Tipps (kind final_*): Chance + Zeitpunkt bestimmt allein der Server (Anteil an den Vorrunden-Punkten)
+//   Match-Sieger (kind match_winner, matchId): Zeitpunkt (Tipp-Uhr) vom Server, Chance vom Handy (wie „Mein Match“)
 //
 // Der Server bestimmt selbst, VOR welchem Durchgang getippt wurde – das Handy schickt nur die Wahl.
 // Punkte werden nicht gespeichert, sondern auf dem Gerät aus Tipps + Chancen berechnet (lib/tips.ts).
@@ -10,7 +12,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { readPlayerToken } from "@/lib/playerLink";
-import { isFinalKind, isTipKind, tipNeedsRef } from "@/lib/tips";
+import { isFinalKind, isTipKind, tipNeedsMatch, tipNeedsRef } from "@/lib/tips";
 import { loadTipState, tipQuestionOpen } from "@/lib/tipsServer";
 
 export const dynamic = "force-dynamic";
@@ -87,12 +89,12 @@ export async function POST(req: Request) {
   const kind = body.kind;
   if (!isTipKind(kind)) return fail("Unbekannte Tipp-Art", 400);
   const target = String(body.target ?? "");
-  const matchId = kind === "round_winner" ? String(body.matchId ?? "") : null;
+  const matchId = tipNeedsMatch(kind) ? String(body.matchId ?? "") : null;
   const ref = tipNeedsRef(kind) ? String(body.ref ?? "") : null;
   // Chance im Moment des Tippens (vom Handy gerechnet, wie die Siegchance im Admin) – auf 1–100 % begrenzt
   const chanceRaw = Number(body.chance);
   let chance = Number.isFinite(chanceRaw) && chanceRaw > 0 ? Math.min(1, Math.max(0.01, chanceRaw)) : null;
-  if (kind === "round_winner" && !matchId) return fail("Runde fehlt", 400);
+  if (tipNeedsMatch(kind) && !matchId) return fail(kind === "round_winner" ? "Runde fehlt" : "Match fehlt", 400);
 
   const state = await loadTipState(sb, t);
   if (!state.enabled) return fail(state.reason ?? "Tippspiel nicht möglich", 409);
@@ -133,17 +135,46 @@ export async function POST(req: Request) {
     }
   } else if (!state.humans.includes(target)) {
     return fail("Auf diesen Spieler kann man nicht tippen", 400);
+  } else if (kind === "match_winner") {
+    // ⚔️ Matchplay & Co.: Tipp-Uhr ab Rundenanlage, zu beim ersten Score/Platz
+    const q = state.matchTips?.questions.find((x) => x.match_id === matchId);
+    if (!q) return fail("Match nicht gefunden", 404);
+    if (!q.open)
+      return fail(
+        q.closed
+          ? "Dieses Match ist schon fertig"
+          : q.scored
+          ? "✍️ In diesem Match ist schon ein Ergebnis eingetragen – Tipp geschlossen"
+          : q.timeUp
+          ? "⏱️ Die Tippzeit für dieses Match ist abgelaufen"
+          : "🔒 Für dieses Match kann gerade nicht getippt werden",
+        409
+      );
+    if (!q.pick.includes(target)) return fail("Dieser Spieler spielt in diesem Match nicht mit", 400);
+    beforeTurn = q.beforeTurn;
+    totalTurns = q.totalTurns;
   } else if (kind === "round_winner") {
     const round = state.rounds.find((x) => x.match_id === matchId);
     if (!round) return fail("Runde nicht gefunden", 404);
-    if (!round.open) return fail(state.windowOpen ? "Für diese Runde ist der Tipp geschlossen" : "🔒 Tippen gerade zu – wieder nach diesem Durchgang", 409);
+    if (!round.open)
+      return fail(
+        state.bestScore
+          ? "⏳ Für diesen Flipper ist der Tipp geschlossen"
+          : state.windowOpen
+          ? "Für diese Runde ist der Tipp geschlossen"
+          : "🔒 Tippen gerade zu – wieder nach diesem Durchgang",
+        409
+      );
     const { data: slot } = await sb.from("match_players").select("player_id").eq("match_id", matchId).eq("player_id", target).maybeSingle();
     if (!slot) return fail("Dieser Spieler spielt nicht an diesem Flipper", 400);
     beforeTurn = round.beforeTurn;
     totalTurns = round.total;
   } else {
     if (!state.placesOpen) {
-      return fail(state.windowOpen ? "Die Leaderboard-Tipps sind geschlossen" : "🔒 Tippen gerade zu – wieder nach diesem Durchgang", 409);
+      return fail(
+        state.windowOpen || state.bestScore ? "Die Leaderboard-Tipps sind geschlossen" : "🔒 Tippen gerade zu – wieder nach diesem Durchgang",
+        409
+      );
     }
     beforeTurn = state.current;
     totalTurns = state.total;
