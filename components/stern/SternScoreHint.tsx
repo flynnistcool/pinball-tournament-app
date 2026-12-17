@@ -142,6 +142,7 @@ export function SternPhoneHint({
   current,
   autoFill,
   onUse,
+  noLook = false,
 }: {
   code: string;
   matchId: string;
@@ -149,6 +150,8 @@ export function SternPhoneHint({
   current: number | null;
   autoFill: boolean;
   onUse: (score: number) => void;
+  /** ohne eigenen „⭐ bei Stern nachsehen“-Knopf (es gibt einen gemeinsamen fürs ganze Spiel: SternPhoneCheck) */
+  noLook?: boolean;
 }) {
   const slot = useSternSlot(code, matchId, playerId);
   // im Finale nur, wenn für genau dieses Spiel gerade eine Stern-Liste läuft (sonst käme dort nie etwas)
@@ -162,26 +165,15 @@ export function SternPhoneHint({
       onUse(slot.score);
     }
   }, [autoFill, slot, current, onUse]);
-  if (!slot && !active) return null;
+  if (!slot && (!active || noLook)) return null;
 
   // „⭐ bei Stern nachsehen“: sofort holen (Server bremst: höchstens alle 15 s für alle zusammen)
   async function lookNow() {
     setCheck({ busy: true, note: null });
-    let note: string | null = null;
-    try {
-      const j = (await (
-        await fetch("/api/public/stern-check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) })
-      ).json()) as { ok?: boolean; error?: string };
-      if (!j?.ok) note = j?.error || "Hat nicht geklappt";
-      await refresh(code);
-      if (!note && !store.get(code)?.slots[`${matchId}|${playerId}`]) note = "Noch nichts da – Stern braucht ca. 1 Minute nach Spielende.";
-    } catch {
-      note = "Server nicht erreichbar";
-    }
-    setCheck({ busy: false, note });
+    setCheck({ busy: false, note: await sternLookNow(code, [`${matchId}|${playerId}`]) });
   }
 
-  const lookButton = active ? (
+  const lookButton = active && !noLook ? (
     <button
       type="button"
       disabled={check.busy}
@@ -213,6 +205,54 @@ export function SternPhoneHint({
       )}
       {lookButton}
       {check.note ? <span className="w-full text-amber-800">{check.note}</span> : null}
+    </div>
+  );
+}
+
+/**
+ * „⭐ bei Stern nachsehen“: holt sofort die Stern-Scores des GANZEN Turniers (Server bremst: höchstens alle 15 s).
+ * Rückgabe: Hinweis-Text (null = alles gut, mind. einer der Plätze hat jetzt einen Stern-Wert).
+ */
+async function sternLookNow(code: string, slotKeys: string[]): Promise<string | null> {
+  try {
+    const j = (await (
+      await fetch("/api/public/stern-check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) })
+    ).json()) as { ok?: boolean; error?: string };
+    await refresh(code);
+    if (!j?.ok) return j?.error || "Hat nicht geklappt";
+    const slots = store.get(code)?.slots ?? {};
+    return slotKeys.some((k) => slots[k]) ? null : "Noch nichts da – Stern braucht ca. 1 Minute nach Spielende.";
+  } catch {
+    return "Server nicht erreichbar";
+  }
+}
+
+/**
+ * Handy: EIN Knopf „⭐ bei Stern nachsehen“ für ein ganzes Spiel (z. B. Finale 1 gegen 1) – ein Druck holt die
+ * Scores aller Spieler; die Werte erscheinen dann unter den einzelnen Feldern (SternPhoneHint mit noLook).
+ * Nur sichtbar, solange für dieses Spiel eine Stern-Liste läuft.
+ */
+export function SternPhoneCheck({ code, matchId, playerIds }: { code: string; matchId: string; playerIds: string[] }) {
+  useSternStore(code);
+  const [check, setCheck] = useState<{ busy: boolean; note: string | null }>({ busy: false, note: null });
+  const entry = store.get(code);
+  const active = matchId.startsWith("final:") ? Boolean(entry?.finalOpen.includes(matchId)) : Boolean(entry?.active);
+  if (!code || !active) return null;
+  const found = playerIds.some((id) => entry?.slots[`${matchId}|${id}`]);
+  return (
+    <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-amber-50/70 px-2 py-1 text-xs text-amber-900">
+      <button
+        type="button"
+        disabled={check.busy}
+        onClick={async () => {
+          setCheck({ busy: true, note: null });
+          setCheck({ busy: false, note: await sternLookNow(code, playerIds.map((id) => `${matchId}|${id}`)) });
+        }}
+        className="rounded-full border border-amber-400 bg-white px-2 py-0.5 font-semibold disabled:opacity-60"
+      >
+        {check.busy ? "⭐ …" : found ? "⭐ neu nachsehen" : "⭐ bei Stern nachsehen"}
+      </button>
+      {check.note ? <span className="text-amber-800">{check.note}</span> : null}
     </div>
   );
 }

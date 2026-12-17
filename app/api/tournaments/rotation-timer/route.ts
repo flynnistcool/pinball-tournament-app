@@ -7,6 +7,8 @@ import { withSternSync } from "@/lib/stern/tournamentHook";
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { syncRepairsWithTimer } from "@/lib/rotationRepairsServer";
+import { recordTipTurnLock } from "@/lib/tipsServer";
+import type { TipTimer } from "@/lib/tips";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -40,6 +42,8 @@ async function handlePost(req: Request) {
         };
 
   const sb = supabaseAdmin();
+  // 🔮 vorheriger Stand – fürs Tippspiel (neuer Timer → Durchgang merken); Fehler hier stören den Timer nie
+  const { data: before } = await sb.from("tournaments").select("id, format, rotation_timer").eq("code", code).maybeSingle();
   const { error } = await sb.from("tournaments").update({ rotation_timer: value }).eq("code", code);
   if (error) {
     const hint = /rotation_timer/i.test(error.message)
@@ -49,6 +53,11 @@ async function handlePost(req: Request) {
   }
   // 🔧 laufende Reparatur-Uhren mitführen (zählen nur bei laufendem Timer; Durchgang vorbei → Reparatur endet)
   await syncRepairsWithTimer(sb, code, state, value?.endAt ?? null, now);
+  // 🔮 Tippspiel: nach der Halbzeit gesperrt, bis alle Scores DIESES Durchgangs drin sind (lib/tipsServer.ts)
+  if (before) {
+    const b = before as { id: string; format?: string | null; rotation_timer?: TipTimer | null };
+    await recordTipTurnLock(sb, { id: String(b.id), format: b.format ?? null }, b.rotation_timer ?? null, state, now);
+  }
   return NextResponse.json({ ok: true, timer: value }, { headers: NO_STORE });
 }
 

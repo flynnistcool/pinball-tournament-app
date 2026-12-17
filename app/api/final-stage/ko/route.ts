@@ -12,6 +12,7 @@
 // Danach: nächste Matches anlegen/aufräumen + Status/Plätze neu schreiben.
 
 import { NextResponse } from "next/server";
+import { withMachineAt } from "@/lib/finaleMachineAt"; // 🔮 Tipp-Uhr: Zeitpunkt der Flipperwahl
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { recalcTournamentEloSafe } from "@/lib/eloRecalcServer";
 import { postFinaleFeed } from "@/lib/finaleFeedServer";
@@ -101,17 +102,22 @@ async function handlePost(req: Request) {
       if (busy.has(machineId)) return fail("Dieser Flipper ist gerade woanders belegt.", 409);
     }
     if (m.openGame) {
-      const { error } = await sb.from("final_stage_games").update({ machine_id: machineId }).eq("id", m.openGame.id);
+      const { error } = await withMachineAt(machineId, (x) =>
+        sb.from("final_stage_games").update({ machine_id: machineId, ...x }).eq("id", m.openGame!.id)
+      );
       if (error) return fail(error.message, 500);
     } else if (machineId) {
       const nextNo = Math.max(0, ...m.games.map((g) => g.gameNo)) + 1;
-      const { error } = await sb.from("final_stage_games").insert({
-        stage_id: loaded.stage.id,
-        field: row.field,
-        game_no: nextNo,
-        machine_id: machineId,
-        duel_id: seriesId,
-      });
+      const { error } = await withMachineAt(machineId, (x) =>
+        sb.from("final_stage_games").insert({
+          stage_id: loaded.stage.id,
+          field: row.field,
+          game_no: nextNo,
+          machine_id: machineId,
+          duel_id: seriesId,
+          ...x,
+        })
+      );
       if (error) return fail(error.message, 500);
     }
     return NextResponse.json({ ok: true });

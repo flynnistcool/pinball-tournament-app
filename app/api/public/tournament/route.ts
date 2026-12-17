@@ -217,9 +217,9 @@ const { data: matchPlayers, error: mpErr } = matchIds.length
     if (!fmErr) finalMarkStyle = normalizeFinalMarkStyle((fm as { value?: { style?: unknown } } | null)?.value?.style);
   }
 
-  // 🔮 Tippspiel an? (Round the Pinball; Spalte fehlt → null = Reiter am Handy bleibt aus)
+  // 🔮 Tippspiel an? (Round the Pinball + 🏆 Finale in allen Formaten; Spalte fehlt → null = Reiter am Handy bleibt aus)
   let tipsEnabled: boolean | null = null;
-  if (t.format === "rotation") {
+  if (t.format === "rotation" || finalStage) {
     const { data: tp, error: tpErr } = await sb.from("tournaments").select("tips_enabled").eq("id", t.id).maybeSingle();
     if (!tpErr) tipsEnabled = (tp as { tips_enabled?: boolean | null } | null)?.tips_enabled !== false;
   }

@@ -1,7 +1,8 @@
-// 🔮 Tippspiel (Stufe 1, Round the Pinball) – öffentlich, aber nur mit gültigem QR-Token des Spielers.
+// 🔮 Tippspiel (Stufe 1 Round the Pinball, Stufe 2 🏆 Finale) – öffentlich, aber nur mit gültigem QR-Token des Spielers.
 //
 // GET  ?code=…&t=…  → Stand (was ist gerade offen?), eigene Tipps, fremde Tipps nur für schon geschlossene Fragen
-// POST { code, t, kind, target, matchId? } → Tipp abgeben / ändern (neue Zeile; es zählt die neueste)
+// POST { code, t, kind, target, matchId?, ref? } → Tipp abgeben / ändern (neue Zeile; es zählt die neueste)
+//   Finale-Tipps (kind final_*): Chance + Zeitpunkt bestimmt allein der Server (Anteil an den Vorrunden-Punkten)
 //
 // Der Server bestimmt selbst, VOR welchem Durchgang getippt wurde – das Handy schickt nur die Wahl.
 // Punkte werden nicht gespeichert, sondern auf dem Gerät aus Tipps + Chancen berechnet (lib/tips.ts).
@@ -9,7 +10,7 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { readPlayerToken } from "@/lib/playerLink";
-import { isTipKind } from "@/lib/tips";
+import { isFinalKind, isTipKind, tipNeedsRef } from "@/lib/tips";
 import { loadTipState, tipQuestionOpen } from "@/lib/tipsServer";
 
 export const dynamic = "force-dynamic";
@@ -32,6 +33,7 @@ type TipDbRow = {
   before_turn: number;
   total_turns: number;
   chance?: number | null;
+  ref?: string | null;
   created_at: string;
 };
 
@@ -63,13 +65,14 @@ export async function GET(req: Request) {
   }
   // mit gespeicherter Chance (supabase_tournament_tips_chance.sql) – fehlt die Spalte, ohne
   const sel = (cols: string) => sb.from("tournament_tips").select(cols).eq("tournament_id", t.id).order("created_at");
-  let { data: rows, error } = await sel(`${COLS}, chance`);
+  let { data: rows, error } = await sel(`${COLS}, chance, ref`);
+  if (error && /ref/i.test(error.message)) ({ data: rows, error } = await sel(`${COLS}, chance`));
   if (error && /chance/i.test(error.message)) ({ data: rows, error } = await sel(COLS));
   if (error) return fail(error.message, 500);
 
   // fremde Tipps erst zeigen, wenn die Frage geschlossen ist (sonst könnte man abschreiben)
   const tips = ((rows ?? []) as unknown as TipDbRow[]).filter(
-    (x) => String(x.player_id) === playerId || (isTipKind(x.kind) && !tipQuestionOpen(state, x.kind, x.match_id))
+    (x) => String(x.player_id) === playerId || (isTipKind(x.kind) && !tipQuestionOpen(state, x.kind, x.match_id, x.ref))
   );
   const { tournamentId: _id, ...pub } = state;
   return NextResponse.json({ ok: true, enabled: true, me: playerId, state: pub, tips, server_now: Date.now() }, { headers: NO_STORE });
@@ -85,18 +88,52 @@ export async function POST(req: Request) {
   if (!isTipKind(kind)) return fail("Unbekannte Tipp-Art", 400);
   const target = String(body.target ?? "");
   const matchId = kind === "round_winner" ? String(body.matchId ?? "") : null;
+  const ref = tipNeedsRef(kind) ? String(body.ref ?? "") : null;
   // Chance im Moment des Tippens (vom Handy gerechnet, wie die Siegchance im Admin) – auf 1–100 % begrenzt
   const chanceRaw = Number(body.chance);
-  const chance = Number.isFinite(chanceRaw) && chanceRaw > 0 ? Math.min(1, Math.max(0.01, chanceRaw)) : null;
+  let chance = Number.isFinite(chanceRaw) && chanceRaw > 0 ? Math.min(1, Math.max(0.01, chanceRaw)) : null;
   if (kind === "round_winner" && !matchId) return fail("Runde fehlt", 400);
 
   const state = await loadTipState(sb, t);
   if (!state.enabled) return fail(state.reason ?? "Tippspiel nicht möglich", 409);
-  if (!state.humans.includes(target)) return fail("Auf diesen Spieler kann man nicht tippen", 400);
 
   let beforeTurn: number;
   let totalTurns: number;
-  if (kind === "round_winner") {
+  if (isFinalKind(kind)) {
+    // 🏆 Finale – Chance vom Server, nicht vom Handy
+    const fin = state.finale;
+    if (!fin) return fail("Das Finale hat noch nicht begonnen", 409);
+    if (tipNeedsRef(kind)) {
+      const q = fin.questions.find((x) => x.ref === ref && x.kind === kind);
+      if (!q) return fail("Spiel nicht gefunden", 404);
+      if (!q.open)
+        return fail(
+          q.closed
+            ? "Für dieses Spiel ist der Tipp geschlossen"
+            : q.scored
+            ? "✍️ Für dieses Spiel ist schon ein Ergebnis eingetragen – Tipp geschlossen"
+            : q.timeUp
+            ? "⏱️ Die Tippzeit für dieses Spiel ist abgelaufen"
+            : "🔒 Gerade wird gespielt – Tipp wieder nach diesem Spiel",
+          409
+        );
+      if (!q.players.includes(target)) return fail("Dieser Spieler spielt hier nicht mit", 400);
+      beforeTurn = q.beforeTurn;
+      totalTurns = q.totalTurns;
+      chance = q.chances[target] ?? null;
+    } else {
+      // je Platz nur die Spieler des Felds, in dem er ausgespielt wird
+      const pq = fin.places.find((x) => x.kind === kind);
+      if (!pq) return fail("Diesen Platz gibt es in diesem Finale nicht", 400);
+      if (!pq.open) return fail("Der Tipp auf diesen Platz ist geschlossen", 409);
+      if (!pq.candidates.includes(target)) return fail(`Dieser Spieler kann diesen Platz nicht holen (spielt nicht im ${pq.field}-Feld)`, 400);
+      beforeTurn = pq.beforeTurn;
+      totalTurns = pq.totalTurns;
+      chance = pq.chances[target] ?? null;
+    }
+  } else if (!state.humans.includes(target)) {
+    return fail("Auf diesen Spieler kann man nicht tippen", 400);
+  } else if (kind === "round_winner") {
     const round = state.rounds.find((x) => x.match_id === matchId);
     if (!round) return fail("Runde nicht gefunden", 404);
     if (!round.open) return fail(state.windowOpen ? "Für diese Runde ist der Tipp geschlossen" : "🔒 Tippen gerade zu – wieder nach diesem Durchgang", 409);
@@ -121,6 +158,7 @@ export async function POST(req: Request) {
       .eq("player_id", playerId)
       .eq("kind", kind);
     q = matchId ? q.eq("match_id", matchId) : q.is("match_id", null);
+    if (ref) q = q.eq("ref", ref);
     const { data: last } = await q.order("created_at", { ascending: false }).limit(1).maybeSingle();
     if (last && String((last as { target_player_id: string }).target_player_id) === target) {
       return NextResponse.json({ ok: true, unchanged: true }, { headers: NO_STORE });
@@ -136,6 +174,15 @@ export async function POST(req: Request) {
     before_turn: beforeTurn,
     total_turns: totalTurns,
   };
+  if (ref) {
+    // 🏆 Finale-Duell/-Block braucht die Spalte ref (supabase_tournament_tips_finale.sql)
+    const { data: row, error } = await sb.from("tournament_tips").insert({ ...base, chance, ref }).select(COLS).single();
+    if (error) {
+      const hint = /ref/i.test(error.message) ? " – bitte zuerst supabase_tournament_tips_finale.sql ausführen" : "";
+      return fail(error.message + hint, 500);
+    }
+    return NextResponse.json({ ok: true, tip: row }, { headers: NO_STORE });
+  }
   let { data: row, error } = await sb.from("tournament_tips").insert({ ...base, chance }).select(COLS).single();
   // Spalte "chance" fehlt noch → ohne speichern (Punkte dann aus der aktuellen Chance)
   if (error && /chance/i.test(error.message)) ({ data: row, error } = await sb.from("tournament_tips").insert(base).select(COLS).single());

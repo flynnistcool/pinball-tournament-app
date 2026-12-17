@@ -10,7 +10,7 @@ import { TvPodium } from "@/components/FinalStageTv";
 import KoBracketDiagram from "@/components/KoBracketDiagram";
 import KoPodium from "@/components/KoPodium";
 import { FINAL_STAGE_RELOAD, type PublicFinalStage } from "@/components/useFinalStageData";
-import { SternPhoneHint } from "@/components/stern/SternScoreHint"; // ⭐ Stern-Score vorausfüllen (nicht speichern)
+import { SternPhoneCheck, SternPhoneHint } from "@/components/stern/SternScoreHint"; // ⭐ Stern-Score vorausfüllen (nicht speichern)
 
 type P = { id: string; name: string; qual_rank: number | null };
 type Field = PublicFinalStage["stage"]["fields"][number];
@@ -539,6 +539,8 @@ function FinaleEntry({
           🎰 Flipper ändern
         </button>
       </div>
+      {/* ⭐ ein Knopf fürs ganze Spiel – holt die Stern-Scores aller Spieler auf einmal */}
+      <SternPhoneCheck code={code} matchId={`final:${g.kind}:${g.ref}`} playerIds={here.map((p) => p.id)} />
       {/* je Spieler untereinander: Name · Score · Sieger-Knopf (wer zuerst spielt, steht oben) */}
       <div className="space-y-3">
         {ordered.map((p) => (
@@ -558,6 +560,7 @@ function FinaleEntry({
               playerId={p.id}
               current={scores[p.id] ? Number(scores[p.id]) : null}
               autoFill
+              noLook
               onUse={(v) => setScores((s) => ({ ...s, [p.id]: String(v) }))}
             />
             {!allScores ? (

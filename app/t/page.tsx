@@ -16828,9 +16828,8 @@ const tasksById = useMemo(() => {
           onClose={() => setScorePhotosOpen(false)}
         />
       ) : null}
-      {isRotationFormat ? (
-        <TipsAdminToggle code={code} isAdmin={isAdmin} value={(data?.tournament as any)?.tips_enabled} onChanged={reloadAll} />
-      ) : null}
+      {/* 🔮 Tippspiel: Round the Pinball + 🏆 Finale (alle Formate) */}
+      <TipsAdminToggle code={code} isAdmin={isAdmin} value={(data?.tournament as any)?.tips_enabled} onChanged={reloadAll} />
 
       <label className="inline-flex items-center gap-2 text-sm text-neutral-700">
         <input

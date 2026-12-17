@@ -6,6 +6,7 @@
 //   kind 'double_knockout' = ⚔️ K.-o. mit Verliererrunde (final_duels.leg 1 Gewinner-Seite, 2 Verliererrunde, 3 Großes Finale)
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { withMachineAt } from "@/lib/finaleMachineAt"; // 🔮 Tipp-Uhr: Zeitpunkt der Flipperwahl
 import { scoreCheckLine } from "@/lib/scoreCheck";
 import { typicalScoreByName } from "@/lib/typicalScoresServer";
 import {
@@ -658,13 +659,16 @@ export async function drawGrandFinalMachine(
     for (const t of todo) {
       const pick = take();
       if (!pick) break;
-      const { error } = await sb.from("final_stage_games").insert({
-        stage_id: loaded.stage.id,
-        field: f.field,
-        game_no: 1,
-        machine_id: pick,
-        ...(t.duelId ? { duel_id: t.duelId } : {}),
-      });
+      const { error } = await withMachineAt(pick, (x) =>
+        sb.from("final_stage_games").insert({
+          stage_id: loaded.stage.id,
+          field: f.field,
+          game_no: 1,
+          machine_id: pick,
+          ...(t.duelId ? { duel_id: t.duelId } : {}),
+          ...x,
+        })
+      );
       if (!error) changed = true;
     }
   }
@@ -691,7 +695,9 @@ export async function autoAssignMachines(
       const allowed = allowedMachineIds(allIds, d, duels, loaded.games);
       if (!allowed.length) continue;
       const pick = allowed[Math.floor(Math.random() * allowed.length)];
-      const { error } = await sb.from("final_duels").update({ machine_id: pick }).eq("id", d.id).is("machine_id", null);
+      const { error } = await withMachineAt(pick, (x) =>
+        sb.from("final_duels").update({ machine_id: pick, ...x }).eq("id", d.id).is("machine_id", null)
+      );
       if (!error) {
         d.machineId = pick;
         n++;

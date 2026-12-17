@@ -6,6 +6,7 @@
 // Danach: Status/Plätze des Finales neu schreiben (lib/finalStageServer.syncStageStatus).
 
 import { NextResponse } from "next/server";
+import { withMachineAt } from "@/lib/finaleMachineAt"; // 🔮 Tipp-Uhr: Zeitpunkt der Flipperwahl
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { recalcTournamentEloSafe } from "@/lib/eloRecalcServer";
 import { postFinaleFeed } from "@/lib/finaleFeedServer";
@@ -67,7 +68,7 @@ async function handlePost(req: Request) {
       );
       if (!allowed.includes(machineId)) return fail("Dieser Flipper ist gerade in einem anderen Duell belegt.", 409);
     }
-    const { error } = await sb.from("final_duels").update({ machine_id: machineId }).eq("id", duel.id);
+    const { error } = await withMachineAt(machineId, (x) => sb.from("final_duels").update({ machine_id: machineId, ...x }).eq("id", duel.id));
     if (error) return fail(error.message, 500);
     return NextResponse.json({ ok: true });
   }

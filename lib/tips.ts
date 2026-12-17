@@ -28,8 +28,37 @@
 
 import { computeFinalOddsDetails, type FoMatch, type FoMatchPlayer, type FoPlayer } from "@/lib/finalOdds";
 
-export type TipKind = "round_winner" | "place1" | "place2" | "place3";
-export const TIP_KINDS: readonly TipKind[] = ["round_winner", "place1", "place2", "place3"];
+export type TipKind =
+  | "round_winner"
+  | "place1"
+  | "place2"
+  | "place3"
+  // 🏆 Stufe 2 – Finale (Nutzer 2026-12-17): Plätze 1–3 (A-Feld, Platz 3 ggf. B-Feld), einzelnes Duell / K.-o.-Match, Super-Finale-Block
+  | "final_place1"
+  | "final_place2"
+  | "final_place3"
+  | "final_duel"
+  | "final_block";
+export const TIP_KINDS: readonly TipKind[] = [
+  "round_winner",
+  "place1",
+  "place2",
+  "place3",
+  "final_place1",
+  "final_place2",
+  "final_place3",
+  "final_duel",
+  "final_block",
+];
+
+/** Finale-Tipp? (Chance + Tippschluss bestimmt der Server, Früh-Bonus nach Finale-Fortschritt) */
+export function isFinalKind(kind: string): boolean {
+  return kind.startsWith("final_");
+}
+/** Tipp-Art mit eigener Kennung (Spalte ref): Finale-Duell/-Match oder Super-Finale-Block */
+export function tipNeedsRef(kind: string): boolean {
+  return kind === "final_duel" || kind === "final_block";
+}
 
 export function isTipKind(v: unknown): v is TipKind {
   return typeof v === "string" && (TIP_KINDS as readonly string[]).includes(v);
@@ -49,11 +78,22 @@ export function tipAfterChanges(points: number, changes: number): number {
   return Math.max(0, points - TIP_CHANGE_PENALTY * Math.max(0, changes));
 }
 /** Tippschluss: Anteil vor dem Ende, ab dem nicht mehr getippt werden darf */
-const CLOSE_SHARE: Record<TipKind, number> = { round_winner: 0.25, place1: 0.35, place2: 0.35, place3: 0.35 };
+// (Finale: der Server rechnet den Schluss selbst aus – total_turns = Fortschritt bis zum Tippschluss)
+const CLOSE_SHARE: Record<TipKind, number> = {
+  round_winner: 0.25,
+  place1: 0.35,
+  place2: 0.35,
+  place3: 0.35,
+  final_place1: 0,
+  final_place2: 0,
+  final_place3: 0,
+  final_duel: 0,
+  final_block: 0,
+};
 
 /** Leaderboard-Platz: 0 = Platz 1, 1 = Platz 2, 2 = Platz 3 */
 export function tipPlaceIndex(kind: TipKind): number {
-  return kind === "place2" ? 1 : kind === "place3" ? 2 : 0;
+  return kind === "place2" || kind === "final_place2" ? 1 : kind === "place3" || kind === "final_place3" ? 2 : 0;
 }
 
 /** Letzter Durchgang, VOR dem noch getippt werden darf (abgerundet; 0 = gar nicht) */
@@ -69,8 +109,40 @@ export function tipIsOpen(kind: TipKind, beforeTurn: number, totalTurns: number)
   return last > 0 && beforeTurn >= 1 && beforeTurn <= last;
 }
 
+/** ⏱️ Finale-Tipp-Uhr (Nutzer 2026-12-17): ab der Flipperwahl 3 Min volle Punkte, dann in 10 Min runter auf 10 %,
+ *  danach (nach 13 Min) ist der Tipp ZU – sonst wartet man ab und holt sich bei entschiedenem Spiel noch die 10 % */
+export const FINALE_CLOCK_FULL_SEC = 3 * 60;
+export const FINALE_CLOCK_DROP_SEC = 10 * 60;
+/** Best of 3+ (mehrere Spiele): Uhr läuft 20 Min (3 voll + 17 sinkend), Ergebnis schließt NICHT (Nutzer 2026-12-17) */
+export const FINALE_CLOCK_DROP_SEC_BESTOF = 17 * 60;
+
+/** Tipp-Uhr → before_turn/total_turns (start = Flipperwahl in ms; null = noch kein Flipper; NaN = gewählt, Zeit unbekannt → zu)
+ *  timeUp = Tippzeit abgelaufen (Tipp geschlossen) */
+export function finaleClockTurn(
+  start: number | null,
+  now: number,
+  dropSec: number = FINALE_CLOCK_DROP_SEC
+): { beforeTurn: number; totalTurns: number; clockAt: number | null; timeUp: boolean } {
+  const drop = Math.max(1, Math.round(dropSec));
+  if (start == null) return { beforeTurn: 1, totalTurns: drop, clockAt: null, timeUp: false };
+  const past = Number.isFinite(start) ? Math.floor((now - start) / 1000) - FINALE_CLOCK_FULL_SEC : drop;
+  return {
+    beforeTurn: 1 + Math.min(drop, Math.max(0, past)),
+    totalTurns: drop,
+    clockAt: Number.isFinite(start) ? start : null,
+    timeUp: !Number.isFinite(start) || now - start >= (FINALE_CLOCK_FULL_SEC + drop) * 1000,
+  };
+}
+
 /** Früh-Bonus 0–1: exponentiell nach gespieltem Anteil – 100 % vor Durchgang 1, 10 % am Tippschluss; geschlossen = 0 */
 export function tipBonus(kind: TipKind, beforeTurn: number, totalTurns: number): number {
+  // 🏆 Finale: total_turns = Fortschritt bis zum Tippschluss (Duelle/Matches/Spiele), Server prüft ob offen;
+  //    100 % ganz am Anfang, 10 % genau am Schluss – nie darunter
+  if (isFinalKind(kind)) {
+    const total = Math.max(1, Number(totalTurns) || 1);
+    const done = Math.max(0, (Number(beforeTurn) || 1) - 1);
+    return Math.pow(TIP_MIN_BONUS, Math.min(1, done / total));
+  }
   if (!tipIsOpen(kind, beforeTurn, totalTurns)) return 0;
   const played = (beforeTurn - 1) / totalTurns;
   const closeAt = 1 - CLOSE_SHARE[kind];
@@ -83,9 +155,28 @@ export type TipChances = {
   place: Record<string, readonly number[]>;
   /** Rundensieger: matchId → playerId → Anteil "höchster Score in dieser Runde" */
   round: Record<string, Record<string, number>>;
+  /** 🏆 Finale (vom Server, Anteil an den Vorrunden-Punkten): "place" bzw. Duell/Block-Kennung → playerId → Anteil */
+  final?: Record<string, Record<string, number>>;
 };
 
-export type TipTarget = { kind: TipKind; target_player_id: string; match_id?: string | null };
+export type TipTarget = { kind: TipKind; target_player_id: string; match_id?: string | null; ref?: string | null };
+
+/** Schlüssel der Finale-Chancen: Platz → seine Tipp-Art (final_place1 …, je Platz eigenes Feld), Duell/Block → Kennung */
+export function finalChanceKey(t: { kind: string; ref?: string | null }): string {
+  return tipNeedsRef(t.kind) ? String(t.ref ?? "") : t.kind;
+}
+
+/**
+ * 🏆 Finale-Chance (Nutzer 2026-12-16): Anteil an den Vorrunden-Leaderboard-PUNKTEN (nicht Platz, ohne Elo/Form).
+ * 80/60/59/48 → 32/24/24/19 % · Duell 80 vs 48 → 63:38 %. Alle 0 Punkte → gleich verteilt.
+ */
+export function finalPointShares(ids: readonly string[], points: Record<string, number>): Record<string, number> {
+  const pts = ids.map((id) => Math.max(0, Number(points[id]) || 0));
+  const sum = pts.reduce((a, b) => a + b, 0);
+  const out: Record<string, number> = {};
+  ids.forEach((id, i) => (out[id] = sum > 0 ? pts[i] / sum : 1 / Math.max(1, ids.length)));
+  return out;
+}
 
 /** Chance, dass der Tipp aufgeht (fehlt sie, z. B. Nachzügler: 1 ÷ Anzahl Menschen) */
 export function tipChance(chances: TipChances, t: TipTarget & { chance?: number | null }, humans: number): number {
@@ -93,10 +184,11 @@ export function tipChance(chances: TipChances, t: TipTarget & { chance?: number 
   const saved = Number(t.chance);
   if (t.chance != null && Number.isFinite(saved) && saved > 0) return Math.min(1, saved);
   const target = String(t.target_player_id);
-  const v =
-    t.kind === "round_winner"
-      ? Number(chances.round[String(t.match_id ?? "")]?.[target])
-      : Number(chances.place[target]?.[tipPlaceIndex(t.kind)]);
+  const v = isFinalKind(t.kind)
+    ? Number(chances.final?.[finalChanceKey(t)]?.[target])
+    : t.kind === "round_winner"
+    ? Number(chances.round[String(t.match_id ?? "")]?.[target])
+    : Number(chances.place[target]?.[tipPlaceIndex(t.kind)]);
   if (Number.isFinite(v) && v > 0) return v;
   return humans > 0 ? 1 / humans : 1;
 }
@@ -123,12 +215,15 @@ export type TipRow = {
   total_turns: number;
   /** Chance im Moment des Tippens (0..1); fehlt sie (alte Zeile) → aus den aktuellen Chancen */
   chance?: number | null;
+  /** 🏆 Finale-Duell/-Match bzw. Super-Finale-Block (Spalte ref, supabase_tournament_tips_finale.sql) */
+  ref?: string | null;
   created_at?: string | null;
 };
 
 /** Schlüssel einer Frage je Tipper (Tipp-Art, beim Rundensieger + Runde) */
-export function tipQuestionKey(r: { player_id: string; kind: string; match_id?: string | null }): string {
-  return `${r.player_id}|${r.kind}|${r.kind === "round_winner" ? String(r.match_id ?? "") : ""}`;
+export function tipQuestionKey(r: { player_id: string; kind: string; match_id?: string | null; ref?: string | null }): string {
+  const sub = r.kind === "round_winner" ? String(r.match_id ?? "") : tipNeedsRef(r.kind) ? String(r.ref ?? "") : "";
+  return `${r.player_id}|${r.kind}|${sub}`;
 }
 
 /**
@@ -140,6 +235,7 @@ export function effectiveTips<T extends TipRow>(rows: readonly T[]): (T & { kind
   rows.forEach((r, i) => {
     if (!isTipKind(r.kind)) return;
     if (r.kind === "round_winner" && !r.match_id) return;
+    if (tipNeedsRef(r.kind) && !r.ref) return;
     const key = tipQuestionKey(r);
     const list = byKey.get(key) ?? [];
     list.push({ row: r, at: String(r.created_at ?? ""), i });
@@ -169,6 +265,10 @@ export type TipOutcome = {
   finished: boolean;
   /** fertige Runden: matchId → Mensch mit dem höchsten Score (Runde noch offen → fehlt) */
   roundWinner: Record<string, string>;
+  /** 🏆 Finale fertig: Gesamtstand in Endreihenfolge (Platz 1 zuerst); sonst null */
+  finalOrder?: readonly string[] | null;
+  /** 🏆 entschiedene Finale-Duelle/-Matches/-Blöcke: Kennung → Sieger (kampflos → fehlt, Tipp bleibt ohne Wertung) */
+  finalWinner?: Record<string, string>;
 };
 
 export type TipResult = TipTarget & {
@@ -200,7 +300,12 @@ export function tipStandings(rows: readonly TipRow[], chances: TipChances, outco
     const points = tipAfterChanges(tipPoints(t, chances, humans), t.changes);
     const target = String(t.target_player_id);
     let hit: boolean | null = null;
-    if (t.kind === "round_winner") {
+    if (tipNeedsRef(t.kind)) {
+      const w = outcome.finalWinner?.[String(t.ref ?? "")];
+      if (w != null) hit = w === target;
+    } else if (isFinalKind(t.kind)) {
+      if (outcome.finalOrder && outcome.finalOrder.length) hit = outcome.finalOrder[tipPlaceIndex(t.kind)] === target;
+    } else if (t.kind === "round_winner") {
       const w = outcome.roundWinner[String(t.match_id)];
       if (w != null) hit = w === target;
     } else if (outcome.finished) {
@@ -213,6 +318,7 @@ export function tipStandings(rows: readonly TipRow[], chances: TipChances, outco
       kind: t.kind,
       target_player_id: target,
       match_id: t.match_id ?? null,
+      ref: t.ref ?? null,
       before_turn: t.before_turn,
       total_turns: t.total_turns,
       points,
@@ -223,8 +329,9 @@ export function tipStandings(rows: readonly TipRow[], chances: TipChances, outco
     if (hit && points > 0) {
       s.points += points;
       s.hits += 1;
-      // Außenseiter = Chance unter dem Durchschnitt (1 ÷ Anzahl Menschen)
-      if (humans > 0 && chance < 1 / humans) s.underdogHits += 1;
+      // Außenseiter = Chance unter dem Durchschnitt (1 ÷ Anzahl Menschen; Finale: 1 ÷ Anzahl in dieser Frage)
+      const n = isFinalKind(t.kind) ? Object.keys(chances.final?.[finalChanceKey(t)] ?? {}).length || humans : humans;
+      if (n > 0 && chance < 1 / n) s.underdogHits += 1;
     }
     byTipper.set(s.player_id, s);
   }
@@ -272,8 +379,9 @@ export function tipRoundShares(siegchance: Record<string, number>, humans: Reado
 // ── ⏱️ Tipp-Fenster (Round the Pinball, Nutzer 2026-12-16) ────────────────────────────────────────────
 // Offen: in der Pause zwischen zwei Durchgängen + in der ERSTEN HÄLFTE der Timer-Zeit (zählt als "vor diesem
 // Durchgang"). Ab Halbzeit zu, bis der Durchgang fertig ist (auch Nachspielzeit). Pausiert → Restzeit zählt.
-// Abgelaufener / ausgeschalteter Timer: offen, solange im aktuellen Durchgang noch nichts eingetragen ist
-// (= der Durchgang mit dem abgelaufenen Timer ist fertig, der nächste hat noch nicht begonnen).
+// Abgelaufener / ausgeschalteter Timer (Nutzer 2026-12-17): ZU, bis alle Scores des Durchgangs eingetragen sind,
+// zu dem der Timer gehörte (lockTurn, beim Timer-Start gemerkt) – dann ist der nächste Durchgang dran → offen.
+// Ohne gemerkten Durchgang (ältere Stände): offen, solange im aktuellen Durchgang noch nichts eingetragen ist.
 
 export type TipTimer = {
   state?: string | null;
@@ -286,9 +394,17 @@ export type TipTimer = {
 export function tipTimerWindow(
   timer: TipTimer | undefined,
   now: number,
-  currentStarted: boolean
+  currentStarted: boolean,
+  turns?: { lockTurn?: number | null; current?: number | null }
 ): { open: boolean; closesAt: number | null } {
   const durMs = Math.max(0, Number(timer?.durationSec) || 0) * 1000;
+  // Timer vorbei/aus: gehörte er zum aktuellen Durchgang → zu; Durchgang danach fertig → offen
+  const afterTimer = (): { open: boolean; closesAt: number | null } => {
+    const lock = turns?.lockTurn == null ? NaN : Number(turns.lockTurn);
+    const cur = turns?.current == null ? NaN : Number(turns.current);
+    if (Number.isFinite(lock) && Number.isFinite(cur) && cur > 0 && lock <= cur) return { open: lock < cur, closesAt: null };
+    return { open: !currentStarted, closesAt: null };
+  };
   const state = String(timer?.state ?? "off");
   if (state === "prestart") {
     const startAt = Number(timer?.startAt);
@@ -300,12 +416,12 @@ export function tipTimerWindow(
       const closesAt = endAt - durMs / 2;
       return { open: now < closesAt, closesAt: now < closesAt ? closesAt : null };
     }
-    return { open: !currentStarted, closesAt: null };
+    return afterTimer();
   }
   if (state === "paused" && durMs > 0) {
     const rest = Number(timer?.remainingMs) || 0;
     if (rest > 0) return { open: rest > durMs / 2, closesAt: null };
-    return { open: !currentStarted, closesAt: null };
+    return afterTimer();
   }
-  return { open: !currentStarted, closesAt: null };
+  return afterTimer();
 }

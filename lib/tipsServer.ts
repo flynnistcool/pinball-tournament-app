@@ -1,9 +1,10 @@
 // 🔮 Tippspiel – Server-Seite: Turnier-Stand laden und daraus ableiten, was gerade getippt werden darf.
-// Rechnung + Regeln: lib/tips.ts. Nur Round the Pinball (Stufe 1).
+// Rechnung + Regeln: lib/tips.ts. Stufe 1 = Round the Pinball, Stufe 2 = 🏆 Finale (alle Formate, lib/tipsFinaleServer.ts).
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { rotationBlocksFrom, rotationProgress, rotationWaveMap, type TurnPlayer } from "@/lib/rotationTurn";
-import { tipIsOpen, tipTimerWindow, type TipKind, type TipTimer } from "@/lib/tips";
+import { isFinalKind, tipIsOpen, tipNeedsRef, tipTimerWindow, type TipKind, type TipTimer } from "@/lib/tips";
+import { loadFinaleTipState, type FinaleTipState } from "@/lib/tipsFinaleServer";
 
 export type TipRoundState = {
   match_id: string;
@@ -35,6 +36,8 @@ export type TipState = {
   rounds: TipRoundState[];
   /** Menschen (antippbar) */
   humans: string[];
+  /** 🏆 Finale-Tipps (null = kein Finale angelegt) */
+  finale: FinaleTipState | null;
 };
 
 const hasScore = (v: unknown) => v != null && v !== "" && Number.isFinite(Number(v));
@@ -57,8 +60,8 @@ export async function loadTipState(
     placesOpen: false,
     rounds: [],
     humans: [],
+    finale: null,
   };
-  if (t.format !== "rotation") return { ...base, reason: "Tippspiel gibt es bisher nur bei Round the Pinball" };
 
   const { data: sw, error: swErr } = await sb.from("tournaments").select("tips_enabled, rotation_timer").eq("id", t.id).maybeSingle();
   if (swErr) {
@@ -68,18 +71,19 @@ export async function loadTipState(
   const row = sw as { tips_enabled?: boolean | null; rotation_timer?: TipTimer } | null;
   if (row?.tips_enabled === false) return { ...base, reason: "Tippspiel ist für dieses Turnier ausgeschaltet" };
 
-  const [{ data: rounds }, { data: players }] = await Promise.all([
-    sb.from("rounds").select("id, created_at").eq("tournament_id", t.id),
+  // 🏆 Finale (alle Formate) – ohne Round the Pinball nur das
+  const finale = await loadFinaleTipState(sb, String(t.id)).catch(() => null);
+  if (t.format !== "rotation") {
+    if (!finale) return { ...base, reason: "Tippspiel gibt es bei Round the Pinball und im Finale – das Finale hat noch nicht begonnen" };
+    return { ...base, enabled: true, finale, humans: [...finale.players] };
+  }
+
+  const [turn, { data: players }, lockTurn] = await Promise.all([
+    loadRotationTurn(sb, String(t.id)),
     sb.from("players").select("id, profile_id").eq("tournament_id", t.id),
+    readTipTurnLock(sb, String(t.id)),
   ]);
-  const roundIds = (rounds ?? []).map((r: { id: string }) => r.id);
-  const { data: matches } = roundIds.length
-    ? await sb.from("matches").select("id, round_id").in("round_id", roundIds)
-    : { data: [] as { id: string; round_id: string }[] };
-  const matchIds = (matches ?? []).map((m: { id: string }) => String(m.id));
-  const { data: mps } = matchIds.length
-    ? await sb.from("match_players").select("match_id, player_id, start_position, score, absent").in("match_id", matchIds)
-    : { data: [] as TurnPlayer[] };
+  const { matchIds, all, prog, waves } = turn;
 
   // Bots herausfinden (profiles.is_bot)
   const profIds = Array.from(new Set((players ?? []).map((p: { profile_id?: string | null }) => p.profile_id).filter(Boolean))) as string[];
@@ -93,12 +97,8 @@ export async function loadTipState(
     .map((p: { id: string }) => String(p.id));
   const humanSet = new Set(humans);
 
-  const all = (mps ?? []) as (TurnPlayer & { match_id: string })[];
-  const blocks = rotationBlocksFrom(rounds ?? [], matches ?? []);
-  const prog = rotationProgress(matchIds, all, undefined, blocks);
-  const waves = rotationWaveMap(matchIds, all, undefined, blocks);
   const currentStarted = all.some((x) => waves.get(`${x.match_id}|${x.player_id}`) === prog.current && isDone(x));
-  const win = tipTimerWindow(row?.rotation_timer ?? null, now, currentStarted);
+  const win = tipTimerWindow(row?.rotation_timer ?? null, now, currentStarted, { lockTurn, current: prog.current });
   const finished = base.finished || prog.done;
   const windowOpen = !finished && prog.total > 0 && win.open;
 
@@ -134,11 +134,81 @@ export async function loadTipState(
     placesOpen: windowOpen && tipIsOpen("place1", prog.current, prog.total),
     rounds: roundsOut,
     humans,
+    finale,
   };
 }
 
+/** Runden, Matches, Scores + aktueller Durchgang eines Round-the-Pinball-Turniers */
+export async function loadRotationTurn(sb: SupabaseClient, tournamentId: string) {
+  const { data: rounds } = await sb.from("rounds").select("id, created_at").eq("tournament_id", tournamentId);
+  const roundIds = (rounds ?? []).map((r: { id: string }) => r.id);
+  const { data: matches } = roundIds.length
+    ? await sb.from("matches").select("id, round_id").in("round_id", roundIds)
+    : { data: [] as { id: string; round_id: string }[] };
+  const matchIds = (matches ?? []).map((m: { id: string }) => String(m.id));
+  const { data: mps } = matchIds.length
+    ? await sb.from("match_players").select("match_id, player_id, start_position, score, absent").in("match_id", matchIds)
+    : { data: [] as TurnPlayer[] };
+  const all = (mps ?? []) as (TurnPlayer & { match_id: string })[];
+  const blocks = rotationBlocksFrom(rounds ?? [], matches ?? []);
+  const prog = rotationProgress(matchIds, all, undefined, blocks);
+  const waves = rotationWaveMap(matchIds, all, undefined, blocks);
+  return { matchIds, all, prog, waves };
+}
+
+// ── 🔒 Tipp-Sperre nach der Timer-Halbzeit (Nutzer 2026-12-17) ───────────────────────────────────────
+// Beim Start eines NEUEN Timers wird gemerkt, zu welchem Durchgang er gehört (app_settings, Schlüssel je Turnier).
+// Nach Timer-Ende bleibt das Tippen dann zu, bis alle Scores dieses Durchgangs eingetragen sind – die Sperre
+// löst sich von selbst, sobald der nächste Durchgang dran ist. Der Timer-Eintrag selbst bleibt unverändert
+// (Displays, LED und TV lesen ihn).
+const tipLockKey = (tournamentId: string) => `tips_turn_lock:${tournamentId}`;
+
+export async function readTipTurnLock(sb: SupabaseClient, tournamentId: string): Promise<number | null> {
+  const { data, error } = await sb.from("app_settings").select("value").eq("key", tipLockKey(tournamentId)).maybeSingle();
+  if (error || !data) return null;
+  const n = Number((data as { value?: { turn?: unknown } | null }).value?.turn);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** Lief vorher schon ein Timer (Countdown, läuft noch, pausiert)? Dann ist es derselbe Durchgang. */
+function timerActive(t: TipTimer | null | undefined, now: number): boolean {
+  if (!t) return false;
+  if (t.state === "prestart" || t.state === "paused") return true;
+  return t.state === "running" && Number.isFinite(Number(t.endAt)) && Number(t.endAt) > now;
+}
+
+/**
+ * Aufruf aus der Timer-Route: wird ein NEUER Timer gestartet (vorher keiner aktiv), den aktuellen Durchgang merken.
+ * Fehler werden verschluckt – der Timer selbst darf daran nie scheitern.
+ */
+export async function recordTipTurnLock(
+  sb: SupabaseClient,
+  t: { id: string; format?: string | null },
+  oldTimer: TipTimer | null | undefined,
+  newState: string,
+  now = Date.now()
+): Promise<void> {
+  try {
+    if (t.format !== "rotation") return;
+    if (newState !== "running" && newState !== "prestart") return;
+    if (timerActive(oldTimer, now)) return; // nur verstellt/fortgesetzt → gleicher Durchgang
+    const { prog } = await loadRotationTurn(sb, String(t.id));
+    if (!(prog.current > 0)) return;
+    await sb
+      .from("app_settings")
+      .upsert({ key: tipLockKey(String(t.id)), value: { turn: prog.current, at: now }, updated_at: new Date(now).toISOString() }, { onConflict: "key" });
+  } catch {
+    /* Tippspiel-Sperre ist nur Zusatz */
+  }
+}
+
 /** Ist diese Frage noch offen? (für "fremde Tipps erst nach Tippschluss zeigen") */
-export function tipQuestionOpen(st: TipState, kind: TipKind, matchId?: string | null): boolean {
+export function tipQuestionOpen(st: TipState, kind: TipKind, matchId?: string | null, ref?: string | null): boolean {
+  if (isFinalKind(kind)) {
+    if (!st.finale) return false;
+    if (tipNeedsRef(kind)) return !(st.finale.questions.find((q) => q.ref === String(ref ?? ""))?.closed ?? true);
+    return !(st.finale.places.find((p) => p.kind === kind)?.closed ?? true);
+  }
   if (kind === "round_winner") {
     const r = st.rounds.find((x) => x.match_id === String(matchId ?? ""));
     return !!r && !st.finished && r.done < r.total && tipIsOpen("round_winner", r.done + 1, r.total);
