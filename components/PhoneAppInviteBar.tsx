@@ -1,65 +1,46 @@
 "use client";
 
-// 📲 Erinnerung „App-Konto anlegen“ (Nutzer 2026-12-18): wer in der 📱 Begrüßungskarte „⏰ Später“ drückt, bekommt
-// unten auf der Handy-Seite eine schmale Leiste – z. B. für die Turnierpause oder nach dem Turnier.
-// Merkt sich je Turnier + Spieler im Gerät (localStorage). ✕ blendet sie für dieses Turnier aus.
+// 📲 Feste Leiste „App-Konto anlegen“ unten auf der Handy-Seite (Nutzer 2026-12-18): immer, solange das Spielerprofil
+// mit keinem App-Login verknüpft ist – z. B. für eine freie Minute im Turnier oder danach. Die 📱 Begrüßungskarte
+// weist nur darauf hin (ohne Knöpfe). Daten: /api/public/me/app-invite, einmal beim Öffnen.
 
 import { useEffect, useState } from "react";
-
-const key = (code: string, me: string) => `pb-appinvite:${code}:${me}`;
-const EVT = "pb:appinvite";
 
 /** Link zur Registrier-Seite mit vorausgefülltem Namen (app/register liest ?name=) */
 export const registerHref = (name: string) => `/register?name=${encodeURIComponent(name)}`;
 
-/** aus der Begrüßungskarte: Leiste einschalten */
-export function remindAppInvite(code: string, me: string, name: string) {
-  try {
-    window.localStorage.setItem(key(code, me), JSON.stringify({ name }));
-  } catch {
-    /* privat-Modus */
-  }
-  window.dispatchEvent(new Event(EVT));
-}
-
-export default function PhoneAppInviteBar({ code, meId }: { code: string; meId: string }) {
+export default function PhoneAppInviteBar({ code, token }: { code: string; token: string }) {
   const [name, setName] = useState<string | null>(null);
 
   useEffect(() => {
-    const read = () => {
-      try {
-        const raw = window.localStorage.getItem(key(code, meId));
-        const v = raw ? (JSON.parse(raw) as { name?: string; done?: boolean }) : null;
-        setName(v && !v.done ? String(v.name ?? "") : null);
-      } catch {
-        setName(null);
-      }
+    let alive = true;
+    fetch(`/api/public/me/app-invite?code=${encodeURIComponent(code)}&t=${encodeURIComponent(token)}`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((j) => {
+        if (alive && j?.ok) setName(j.invite ? String(j.name ?? "") : null);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
     };
-    read();
-    window.addEventListener(EVT, read);
-    return () => window.removeEventListener(EVT, read);
-  }, [code, meId]);
+  }, [code, token]);
 
   if (name == null) return null;
-  const hide = () => {
-    try {
-      window.localStorage.setItem(key(code, meId), JSON.stringify({ name, done: true }));
-    } catch {
-      /* privat-Modus */
-    }
-    setName(null);
-  };
   return (
-    <div className="mt-4 flex items-center gap-2 rounded-2xl bg-violet-50 px-3 py-2 ring-1 ring-violet-200">
-      <span className="min-w-0 flex-1 text-xs text-violet-900">
-        📲 <b>App-Konto anlegen</b> – Profil bearbeiten, alle Statistiken und vergangene Turniere ansehen.
-      </span>
-      <a href={registerHref(name)} target="_blank" rel="noopener" className="shrink-0 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-bold text-white">
-        Registrieren
+    <div className="mt-4 rounded-2xl bg-violet-50 p-3 ring-1 ring-violet-200">
+      <div className="text-sm font-bold">📲 Noch kein App-Konto?</div>
+      <div className="mt-0.5 text-xs text-neutral-600">
+        Registriere dich – dann wird dein Spielerprofil mit deinem Konto verknüpft. Du kannst dein Profil bearbeiten, alle
+        Statistiken einsehen und vergangene Turniere jederzeit anschauen.
+      </div>
+      <a
+        href={registerHref(name)}
+        target="_blank"
+        rel="noopener"
+        className="mt-2 inline-block rounded-xl bg-violet-600 px-4 py-2 text-sm font-bold text-white"
+      >
+        Jetzt registrieren
       </a>
-      <button type="button" onClick={hide} className="shrink-0 px-1 text-sm text-violet-400" aria-label="Ausblenden" title="Ausblenden">
-        ✕
-      </button>
     </div>
   );
 }

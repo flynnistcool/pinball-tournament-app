@@ -70,7 +70,7 @@ import XpRankCard from "@/components/XpRankCard"; // ⭐ Rang + XP
 import XpRankList from "@/components/XpRankList"; // 🎖️ Ränge aller Spieler (Reiter Turnier)
 import XpRankRing from "@/components/XpRankRing"; // 🎖️ Rang-Ring ums Spieler-Symbol
 import PhoneWelcomeCard from "@/components/PhoneWelcomeCard"; // 📱 Begrüßung / 👋 Willkommen zurück
-import PhoneAppInviteBar from "@/components/PhoneAppInviteBar"; // 📲 „App-Konto anlegen“ nach „⏰ Später“
+import PhoneAppInviteBar from "@/components/PhoneAppInviteBar"; // 📲 „App-Konto anlegen“ (fest unten, solange nicht verknüpft)
 import PhoneTipNotices from "@/components/PhoneTipNotices"; // 🔮 Tippspiel-Einblendungen (Ergebnis, Erinnerung, Bilanz)
 import PhoneFinale, { PhoneFinaleBoard, PhoneKoTree } from "@/components/PhoneFinale"; // 🏆 neues Finale (nur anzeigen)
 import { useFinalStageData } from "@/components/useFinalStageData";
@@ -408,7 +408,7 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
         </>
       )}
 
-      <PhoneAppInviteBar code={code} meId={String(me.playerId)} />
+      <PhoneAppInviteBar code={code} token={token} />
 
       <div className="mt-6 text-center text-[11px] text-neutral-400">aktualisiert sich automatisch</div>
     </Shell>

@@ -12,6 +12,7 @@ import { loadXpTotals } from "@/lib/xpBookingServer";
 import { loadXpRankTheme } from "@/lib/xpThemeServer";
 import { loadTipsBoard } from "@/lib/adminExtraTablesServer";
 import { sternConfigured } from "@/lib/stern/client";
+import { needsAppInvite } from "@/lib/appInviteServer";
 import { loadMachineRecords, type MachineRecordsResult } from "@/lib/feedContextServer";
 import { personalKey } from "@/lib/recordWatch";
 import {
@@ -199,9 +200,7 @@ export async function loadWelcomeCard(sb: Sb, code: string, playerId: string): P
       .catch(() => null),
     loadEloField(sb, tid, Array.from(presentToday.keys()), prof).catch(() => null),
     // 📲 noch kein App-Login mit diesem Profil verknüpft (profile_links) – Fehler → nicht einladen
-    Promise.resolve(sb.from("profile_links").select("profile_id", { count: "exact", head: true }).eq("profile_id", prof))
-      .then((r) => !r.error && (r.count ?? 0) === 0)
-      .catch(() => false),
+    needsAppInvite(sb, prof),
   ]);
 
   return {

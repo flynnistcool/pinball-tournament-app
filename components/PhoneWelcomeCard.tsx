@@ -11,7 +11,6 @@ import { useNotificationSettings } from "@/components/useNotificationSettings";
 import { useRivalryDataShared } from "@/components/RivalryBadge";
 import { xpRank } from "@/lib/xpRanks";
 import type { WelcomeCard } from "@/lib/welcomeCard";
-import { remindAppInvite, registerHref } from "@/components/PhoneAppInviteBar";
 
 const fmt = (n: number) => Number(n ?? 0).toLocaleString("de-DE");
 const storeKey = (code: string, me: string) => `pb-welcome:${code}:${me}`;
@@ -235,8 +234,8 @@ export default function PhoneWelcomeCard({ code, token, data, meId }: { code: st
 
         {card.sternAsk ? <SternNameAsk code={code} token={token} /> : null}
 
-        {/* 📲 Profil noch mit keinem App-Login verknüpft → Einladung; „Später“ = schmale Leiste unten auf der Seite */}
-        {card.appInvite ? <AppInvite code={code} meId={meId} name={card.name} /> : null}
+        {/* 📲 Profil noch mit keinem App-Login verknüpft → nur Hinweis; registrieren über die feste Leiste unten */}
+        {card.appInvite ? <AppInvite /> : null}
 
         <button type="button" className="mt-4 w-full rounded-2xl bg-neutral-900 py-3 text-base font-bold text-white" onClick={close}>
           Los geht&apos;s! 🕹️
@@ -317,37 +316,13 @@ function SternNameAsk({ code, token }: { code: string; token: string }) {
   );
 }
 
-/** 📲 Einladung zum App-Konto: gleich registrieren (neuer Tab, Name vorausgefüllt) oder ⏰ später (Leiste unten) */
-function AppInvite({ code, meId, name }: { code: string; meId: string; name: string }) {
-  const [later, setLater] = useState(false);
-  if (later)
-    return (
-      <div className="mt-3 rounded-2xl bg-violet-50 p-3 text-xs text-violet-800 ring-1 ring-violet-200">
-        👍 Alles klar – unten auf der Seite findest du die Erinnerung, z. B. für die nächste Pause.
-      </div>
-    );
+/** 📲 Hinweis aufs App-Konto – ohne Knöpfe; registriert wird über die feste Leiste unten (components/PhoneAppInviteBar) */
+function AppInvite() {
   return (
-    <div className="mt-3 rounded-2xl bg-violet-50 p-3 ring-1 ring-violet-200">
-      <div className="text-sm font-bold">📲 Noch kein App-Konto?</div>
-      <div className="mt-0.5 text-xs text-neutral-600">
-        Registriere dich in der App – dann wird dein Spielerprofil mit deinem Konto verknüpft. Du kannst dein Profil bearbeiten,
-        alle Statistiken einsehen und vergangene Turniere jederzeit anschauen.
-      </div>
-      <div className="mt-2 flex flex-wrap gap-2">
-        <a href={registerHref(name)} target="_blank" rel="noopener" className="rounded-xl bg-violet-600 px-4 py-2 text-sm font-bold text-white">
-          Jetzt registrieren
-        </a>
-        <button
-          type="button"
-          onClick={() => {
-            remindAppInvite(code, meId, name);
-            setLater(true);
-          }}
-          className="rounded-xl bg-white px-4 py-2 text-sm font-bold text-violet-700 ring-1 ring-violet-300"
-        >
-          ⏰ Später
-        </button>
-      </div>
+    <div className="mt-3 rounded-2xl bg-violet-50 p-3 text-xs text-neutral-700 ring-1 ring-violet-200">
+      <div className="text-sm font-bold text-neutral-900">📲 Noch kein App-Konto?</div>
+      Registriere dich in einer freien Minute im Turnier – den Link findest du ganz unten auf der Seite. Jetzt aber volle
+      Konzentration auf deine erste Kugel!
     </div>
   );
 }
