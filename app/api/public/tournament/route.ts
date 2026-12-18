@@ -4,6 +4,7 @@ import { tournamentEndRatings } from "@/lib/eloEndServer";
 import { loadEloLast } from "@/lib/eloLastServer";
 import { finalStageSignal } from "@/lib/finalStageServer";
 import { FINAL_MARK_STYLE_KEY, normalizeFinalMarkStyle } from "@/lib/finalMark";
+import { XP_RANK_THEME_KEY, normalizeXpRankTheme } from "@/lib/xpRanks";
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
@@ -210,11 +211,17 @@ const { data: matchPlayers, error: mpErr } = matchIds.length
     if (!pqErr) photoRequired = (pq as { photo_required?: boolean | null } | null)?.photo_required === true;
   }
 
-  // 🏆 Super-Finale-Markierung (globaler Admin-Schalter) – kommt mit jedem Laden, damit Handy + TV sofort umschalten
+  // 🏆 Super-Finale-Markierung + 🎭 Rang-Thema (globale Admin-Schalter) – kommen mit jedem Laden (EINE Abfrage),
+  //    damit Handy + TV sofort umschalten
   let finalMarkStyle: string | null = null;
+  let xpRankTheme: string | null = null;
   {
-    const { data: fm, error: fmErr } = await sb.from("app_settings").select("value").eq("key", FINAL_MARK_STYLE_KEY).maybeSingle();
-    if (!fmErr) finalMarkStyle = normalizeFinalMarkStyle((fm as { value?: { style?: unknown } } | null)?.value?.style);
+    const { data: st, error: stErr } = await sb.from("app_settings").select("key, value").in("key", [FINAL_MARK_STYLE_KEY, XP_RANK_THEME_KEY]);
+    if (!stErr) {
+      const rows = (st ?? []) as { key: string; value?: { style?: unknown; theme?: unknown } | null }[];
+      finalMarkStyle = normalizeFinalMarkStyle(rows.find((r) => r.key === FINAL_MARK_STYLE_KEY)?.value?.style);
+      xpRankTheme = normalizeXpRankTheme(rows.find((r) => r.key === XP_RANK_THEME_KEY)?.value?.theme);
+    }
   }
 
   // 🔮 Tippspiel an? (alle Formate; Best-Score nur mit Endzeit oder 🏆 Finale; Spalte fehlt → null = Reiter am Handy bleibt aus)
@@ -234,6 +241,7 @@ const { data: matchPlayers, error: mpErr } = matchIds.length
     tips_enabled: tipsEnabled,
     tournament: { ...t, play_minutes: playMinutes, ...(arcade ?? {}), ...(adventure ? { adventure: true } : {}) },
     final_mark_style: finalMarkStyle,
+    xp_rank_theme: xpRankTheme,
     final,
     rotation_timer: rotationTimer,
     rotation_repairs: rotationRepairs,

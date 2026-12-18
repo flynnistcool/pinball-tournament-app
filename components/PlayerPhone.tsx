@@ -382,8 +382,11 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
         <PhoneTips code={code} token={token} data={data} meId={String(me.playerId)} />
       ) : tab === "balance" ? (
         <>
-          {/* ⭐ eigener Rang (🎭 Thema des Abends) */}
-          <XpRankCard className="mb-3" code={code} profileId={data.players.find((p) => String(p.id) === String(me.playerId))?.profile_id ?? null} />
+          {/* ⭐ eigener Rang (🎭 globales Thema kommt mit den Turnier-Daten → sofort umgeschaltet) */}
+          <XpRankCard
+            className="mb-3"
+            theme={(data as { xp_rank_theme?: string | null }).xp_rank_theme ?? null}
+            profileId={data.players.find((p) => String(p.id) === String(me.playerId))?.profile_id ?? null} />
           <PhoneScoreBalance code={code} data={data} meId={me.playerId} />
         </>
       ) : (

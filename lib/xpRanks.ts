@@ -2,7 +2,8 @@
 // Grenzen BESTÄTIGT (Nutzer 2026-12-18, nach /xp-Vorschau): Schwelle(n) = 8·n² + 22·n (n = 0…49), gerundet
 // → am Anfang schnell, später langsamer. ⚠️ Untere Grenzen nie mehr verschieben (sonst steigen Spieler ab);
 // reicht es oben nicht mehr, neue Stufen ANHÄNGEN.
-// 🎭 Rang-Themen: für einen Abend andere Namen (tournaments.xp_rank_theme) – gleiche Grenzen, nur andere Wörter.
+// 🎭 Rang-Themen: andere Namen – gleiche Grenzen, nur andere Wörter. GLOBAL (Nutzer 2026-12-18): im Admin einstellen,
+// gilt dann überall (Admin, Handy, Profil) – gespeichert in app_settings (Schlüssel XP_RANK_THEME_KEY).
 
 export const XP_RANK_NAMES = [
   "Neuling",
@@ -83,6 +84,15 @@ export const XP_RANK_THEMES: readonly XpRankTheme[] = [
     names: ["Zuhörer", "Headbanger", "Roadie", "Garagenband", "Vorband", "Hauptact", "Festival-Headliner", "Gitarrengott", "Rockstar", "Metal-Legende"],
   },
 ];
+
+/** app_settings-Schlüssel des globalen Rang-Themas (value: { theme }) */
+export const XP_RANK_THEME_KEY = "xp_rank_theme";
+
+/** gespeicherten Wert prüfen → Kennung oder null (= Standard) */
+export function normalizeXpRankTheme(v: unknown): string | null {
+  const id = typeof v === "string" ? v.trim() : "";
+  return id && id !== "standard" && XP_RANK_THEMES.some((t) => t.id === id) ? id : null;
+}
 
 /** Thema nach Kennung (unbekannt/leer → Standard) */
 export function xpRankTheme(id: string | null | undefined): XpRankTheme {

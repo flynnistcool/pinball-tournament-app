@@ -1,7 +1,7 @@
 "use client";
 
 // ⭐ XP heute (Admin, unter dem Turnier): wie viele Erfahrungspunkte jeder in DIESEM Turnier bekommt + 🎖️ Rang
-// (vorher → jetzt, ⬆️ Aufstieg) + 🎭 Rang-Thema des Abends. Gebucht wird beim Turnier-Beenden (lib/xpBookingServer),
+// (vorher → jetzt, ⬆️ Aufstieg) + 🎭 Rang-Thema (GLOBAL – gilt überall: Admin, Handy, Profil). Gebucht wird beim Turnier-Beenden (lib/xpBookingServer),
 // stimmt die Buchung nicht mehr (z. B. späte Meldung), gibt es hier den Knopf „XP neu buchen“.
 // Daten: /api/tournaments/xp (lib/xpTournamentServer.ts, Regeln lib/xpRules.ts, Ränge lib/xpRanks.ts).
 // KEIN Zeit-Takt – neu geladen wird nur bei einem Anlass:
@@ -19,7 +19,6 @@ type XpRes = TournamentXp & {
   booked?: Record<string, number>;
   missingTable?: boolean;
   theme?: string | null;
-  themeMissing?: boolean;
   hint?: string;
 };
 
@@ -160,13 +159,13 @@ export default function AdminXpToday({ code, data }: { code: string; data: any }
         <div className="flex items-center justify-between gap-2">
           <div className="font-semibold">⭐ XP heute</div>
           <div className="flex items-center gap-2">
-          {res && !res.themeMissing ? (
+          {res ? (
             <select
               className="rounded-md border bg-white px-1 py-0.5 text-xs"
               value={theme.id}
               disabled={saving}
               onChange={(e) => post({ action: "theme", theme: e.target.value })}
-              title="🎭 Rang-Namen für diesen Abend"
+              title="🎭 Rang-Namen – gilt überall (Admin, Handy, Profil), bis du es zurückstellst"
             >
               {XP_RANK_THEMES.map((th) => (
                 <option key={th.id} value={th.id}>
@@ -190,7 +189,7 @@ export default function AdminXpToday({ code, data }: { code: string; data: any }
           {finished
             ? "Erfahrungspunkte aus diesem Turnier"
             : "Stand jetzt – 🚀 Aufholjagd und 📈 Elo-Gewinner können sich noch ändern, 🥋 Flawless kommt am Ende"}
-          {theme.id !== "standard" ? ` · ${theme.icon} Ränge heute im Thema „${theme.label}“` : ""}
+          {theme.id !== "standard" ? ` · ${theme.icon} Ränge überall im Thema „${theme.label}“` : ""}
         </div>
       </CardHeader>
       <CardBody>
@@ -280,7 +279,7 @@ export default function AdminXpToday({ code, data }: { code: string; data: any }
           </div>
         )}
         {res?.notes?.length ? <div className="mt-2 text-[11px] text-amber-700">{res.notes.join(" · ")}</div> : null}
-        {res?.missingTable || res?.themeMissing ? (
+        {res?.missingTable ? (
           <div className="mt-2 text-[11px] text-amber-700">💾 {res.hint ?? "XP-Speicher fehlt noch – bitte supabase_xp.sql im Supabase SQL-Editor ausführen."}</div>
         ) : finished && rows.length ? (
           <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">

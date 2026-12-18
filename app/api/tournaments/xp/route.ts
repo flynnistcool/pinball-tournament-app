@@ -1,14 +1,14 @@
 // ⭐ XP heute (Admin): GET /api/tournaments/xp?code=XXXX → XP je Spieler in DIESEM Turnier (auch laufend, nur lesen)
 //   + before (XP je Profil OHNE dieses Turnier → Rang vorher/nachher) + booked (schon gebuchte XP dieses Turniers)
-//   + theme (🎭 Rang-Thema des Abends).
+//   + theme (🎭 globales Rang-Thema, app_settings).
 // POST { code, action: "book" }            → XP dieses (beendeten) Turniers neu buchen
-// POST { code, action: "theme", theme }    → 🎭 Rang-Thema für diesen Abend setzen ("" / "standard" = normal)
+// POST { code, action: "theme", theme }    → 🎭 Rang-Thema GLOBAL setzen ("" / "standard" = normal), gilt überall
 // Rechnung: lib/xpTournamentServer.ts + lib/xpBookingServer.ts. Admin-Login nötig (middleware).
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { computeTournamentXp } from "@/lib/xpTournamentServer";
 import { XP_SQL_HINT, bookTournamentXp, loadBookedTotals, loadXpTotals } from "@/lib/xpBookingServer";
-import { XP_RANK_THEMES } from "@/lib/xpRanks";
+import { loadXpRankTheme, saveXpRankTheme } from "@/lib/xpThemeServer";
 
 export const revalidate = 0;
 export const fetchCache = "force-no-store";
@@ -17,11 +17,9 @@ export const maxDuration = 60;
 type Sb = ReturnType<typeof supabaseAdmin>;
 
 async function loadT(sb: Sb, code: string) {
-  const r = await sb.from("tournaments").select("id, status, xp_rank_theme").eq("code", code).maybeSingle();
-  if (!r.error) return { t: r.data as { id: string; status: string | null; xp_rank_theme: string | null } | null, themeMissing: false };
-  const r2 = await sb.from("tournaments").select("id, status").eq("code", code).maybeSingle();
-  if (r2.error) throw new Error(r2.error.message);
-  return { t: r2.data ? { ...(r2.data as { id: string; status: string | null }), xp_rank_theme: null } : null, themeMissing: true };
+  const r = await sb.from("tournaments").select("id, status").eq("code", code).maybeSingle();
+  if (r.error) throw new Error(r.error.message);
+  return { t: r.data as { id: string; status: string | null } | null };
 }
 
 export async function GET(req: Request) {
@@ -29,8 +27,9 @@ export async function GET(req: Request) {
   if (!code) return NextResponse.json({ ok: false, error: "Code fehlt" }, { status: 400 });
   try {
     const sb = supabaseAdmin();
-    const { t, themeMissing } = await loadT(sb, code);
+    const { t } = await loadT(sb, code);
     if (!t) return NextResponse.json({ ok: false, error: "Turnier nicht gefunden" }, { status: 404 });
+    const theme = await loadXpRankTheme(sb);
     const res = await computeTournamentXp(sb, { id: String(t.id) });
     if (!res) return NextResponse.json({ ok: false, error: "Turnier nicht gefunden" }, { status: 404 });
 
@@ -55,8 +54,7 @@ export async function GET(req: Request) {
         before,
         booked,
         missingTable,
-        theme: t.xp_rank_theme ?? null,
-        themeMissing,
+        theme,
         ...(missingTable ? { hint: XP_SQL_HINT } : {}),
       },
       { headers: { "Cache-Control": "no-store" } }
@@ -72,7 +70,7 @@ export async function POST(req: Request) {
   if (!code) return NextResponse.json({ ok: false, error: "Code fehlt" }, { status: 400 });
   try {
     const sb = supabaseAdmin();
-    const { t, themeMissing } = await loadT(sb, code);
+    const { t } = await loadT(sb, code);
     if (!t) return NextResponse.json({ ok: false, error: "Turnier nicht gefunden" }, { status: 404 });
 
     if (body.action === "book") {
@@ -83,15 +81,9 @@ export async function POST(req: Request) {
     }
 
     if (body.action === "theme") {
-      if (themeMissing) return NextResponse.json({ ok: false, error: XP_SQL_HINT }, { status: 409 });
-      const id = String(body.theme ?? "").trim();
-      if (id && !XP_RANK_THEMES.some((x) => x.id === id)) return NextResponse.json({ ok: false, error: "Unbekanntes Thema" }, { status: 400 });
-      const { error } = await sb
-        .from("tournaments")
-        .update({ xp_rank_theme: id && id !== "standard" ? id : null })
-        .eq("id", t.id);
-      if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
-      return NextResponse.json({ ok: true, theme: id && id !== "standard" ? id : null });
+      const r = await saveXpRankTheme(sb, String(body.theme ?? "").trim());
+      if (!r.ok) return NextResponse.json({ ok: false, error: r.error }, { status: 400 });
+      return NextResponse.json({ ok: true, theme: r.theme });
     }
 
     return NextResponse.json({ ok: false, error: "Unbekannte Aktion" }, { status: 400 });

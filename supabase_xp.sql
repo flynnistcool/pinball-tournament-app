@@ -4,7 +4,7 @@
 --   * Turnier löschen → seine Buchungen verschwinden automatisch mit (on delete cascade)
 --   * Admin-Knopf „XP von Anfang an neu rechnen“ (Seite /xp) bucht alle beendeten Turniere neu
 -- Single Play / Arcade / Abenteuer werden NICHT gebucht, sondern immer frisch gezählt (+2 je Spiel, max. 20 am Tag).
--- Rein additiv: eine neue Tabelle + eine neue Spalte (leer = Standard-Rangnamen). Bestehende Daten bleiben unverändert.
+-- Rein additiv: eine neue Tabelle. Bestehende Daten bleiben unverändert.
 -- Kann gefahrlos mehrfach ausgeführt werden. Im Supabase SQL-Editor ausführen.
 
 -- 1) Buchungen: je Turnier, Spieler-Profil und XP-Art eine Zeile
@@ -29,5 +29,5 @@ create index if not exists xp_bookings_profile_idx on public.xp_bookings (profil
 -- Zugriff nur über die App (Server mit Service-Schlüssel), nicht direkt von außen
 alter table public.xp_bookings enable row level security;
 
--- 2) 🎭 Rang-Thema für einen Abend (z. B. 'starwars'); leer = normale Rangnamen
-alter table public.tournaments add column if not exists xp_rank_theme text;
+-- 🎭 Das Rang-Thema (Star Wars, Star Trek, …) braucht KEINE eigene Spalte: es gilt global und steht in app_settings
+--    (Schlüssel 'xp_rank_theme'). Eine evtl. schon angelegte Spalte tournaments.xp_rank_theme wird nicht genutzt und stört nicht.
