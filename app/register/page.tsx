@@ -2,7 +2,7 @@
 
 // 📝 Registrieren (ohne Mail): Konto wird angelegt und wartet auf Freischaltung durch den Admin.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Card, CardBody, CardHeader, Input, Button } from "@/components/ui";
 
 export default function RegisterPage() {
@@ -16,6 +16,14 @@ export default function RegisterPage() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+
+  // 📲 aus der Handy-Begrüßung (/register?name=…): Name + Hinweis fürs Verknüpfen vorausfüllen
+  useEffect(() => {
+    const n = new URLSearchParams(window.location.search).get("name")?.trim().slice(0, 60);
+    if (!n) return;
+    setName((v) => v || n);
+    setNote((v) => v || `Bitte mit meinem Spielerprofil „${n}“ verknüpfen`);
+  }, []);
 
   const pwMismatch = password2.length > 0 && password !== password2;
 

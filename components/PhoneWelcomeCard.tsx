@@ -10,7 +10,8 @@ import { notifSetting } from "@/lib/notifications";
 import { useNotificationSettings } from "@/components/useNotificationSettings";
 import { useRivalryDataShared } from "@/components/RivalryBadge";
 import { xpRank } from "@/lib/xpRanks";
-import { eloFieldTier, type WelcomeCard } from "@/lib/welcomeCard";
+import type { WelcomeCard } from "@/lib/welcomeCard";
+import { remindAppInvite, registerHref } from "@/components/PhoneAppInviteBar";
 
 const fmt = (n: number) => Number(n ?? 0).toLocaleString("de-DE");
 const storeKey = (code: string, me: string) => `pb-welcome:${code}:${me}`;
@@ -108,26 +109,16 @@ export default function PhoneWelcomeCard({ code, token, data, meId }: { code: st
       ),
     });
   if (card.eloField) {
+    // kurz (Nutzer 2026-12-18): „Mit deiner Elo von 1597 bist du heute auf Platz 2 gesetzt.“
     const ef = card.eloField;
-    // „Mit deiner Elo von 1528 bist du heute …“ (ältere Karten ohne Elo-Wert: „Nach Elo bist du heute …“)
-    const lead = ef.elo != null ? <>Mit deiner Elo von <b>{ef.elo}</b> bist du heute</> : <>Nach Elo bist du heute</>;
     lines.push({
       icon: "📈",
-      text:
-        ef.rank === 1 ? (
-          <>
-            {lead} <b>der Favorit</b> – alle wollen dich schlagen!
-          </>
-        ) : (
-          <>
-            {lead} <b>die Nr. {ef.rank} von {ef.of}</b>
-            {eloFieldTier(ef.rank, ef.of) === "underdog"
-              ? " – zeig's ihnen als Außenseiter!"
-              : ef.rank === 2
-                ? " – zeig's dem Favoriten und hol dir den Sieg!" // nur einer vor dir
-                : " – zeig's den Favoriten und hol dir den Sieg!"}
-          </>
-        ),
+      text: (
+        <>
+          {ef.elo != null ? <>Mit deiner Elo von <b>{ef.elo}</b> bist du heute</> : <>Nach Elo bist du heute</>} auf <b>Platz {ef.rank}</b> gesetzt
+          {ef.rank === 1 ? " – der Favorit!" : "."}
+        </>
+      ),
     });
   }
   if (card.recordHunt)
@@ -244,6 +235,9 @@ export default function PhoneWelcomeCard({ code, token, data, meId }: { code: st
 
         {card.sternAsk ? <SternNameAsk code={code} token={token} /> : null}
 
+        {/* 📲 Profil noch mit keinem App-Login verknüpft → Einladung; „Später“ = schmale Leiste unten auf der Seite */}
+        {card.appInvite ? <AppInvite code={code} meId={meId} name={card.name} /> : null}
+
         <button type="button" className="mt-4 w-full rounded-2xl bg-neutral-900 py-3 text-base font-bold text-white" onClick={close}>
           Los geht&apos;s! 🕹️
         </button>
@@ -319,6 +313,41 @@ function SternNameAsk({ code, token }: { code: string; token: string }) {
       </div>
       {error ? <div className="mt-1 text-xs font-semibold text-red-600">{error}</div> : null}
       <div className="mt-1 text-[11px] text-neutral-400">Kein Konto? Einfach leer lassen.</div>
+    </div>
+  );
+}
+
+/** 📲 Einladung zum App-Konto: gleich registrieren (neuer Tab, Name vorausgefüllt) oder ⏰ später (Leiste unten) */
+function AppInvite({ code, meId, name }: { code: string; meId: string; name: string }) {
+  const [later, setLater] = useState(false);
+  if (later)
+    return (
+      <div className="mt-3 rounded-2xl bg-violet-50 p-3 text-xs text-violet-800 ring-1 ring-violet-200">
+        👍 Alles klar – unten auf der Seite findest du die Erinnerung, z. B. für die nächste Pause.
+      </div>
+    );
+  return (
+    <div className="mt-3 rounded-2xl bg-violet-50 p-3 ring-1 ring-violet-200">
+      <div className="text-sm font-bold">📲 Noch kein App-Konto?</div>
+      <div className="mt-0.5 text-xs text-neutral-600">
+        Registriere dich in der App – dann wird dein Spielerprofil mit deinem Konto verknüpft. Du kannst dein Profil bearbeiten,
+        alle Statistiken einsehen und vergangene Turniere jederzeit anschauen.
+      </div>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <a href={registerHref(name)} target="_blank" rel="noopener" className="rounded-xl bg-violet-600 px-4 py-2 text-sm font-bold text-white">
+          Jetzt registrieren
+        </a>
+        <button
+          type="button"
+          onClick={() => {
+            remindAppInvite(code, meId, name);
+            setLater(true);
+          }}
+          className="rounded-xl bg-white px-4 py-2 text-sm font-bold text-violet-700 ring-1 ring-violet-300"
+        >
+          ⏰ Später
+        </button>
+      </div>
     </div>
   );
 }

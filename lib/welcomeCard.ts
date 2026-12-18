@@ -39,6 +39,8 @@ export type WelcomeCard = {
   recordHunt?: RecordHunt | null;
   /** 📈 Platz nach Elo unter den heutigen Menschen (ab 2, Nutzer 2026-12-18) */
   eloField?: { rank: number; of: number; elo?: number } | null;
+  /** 📲 Spielerprofil noch mit keinem App-Login verknüpft → Einladung zum Registrieren */
+  appInvite?: boolean;
 };
 
 export type RecordHunt =
@@ -84,14 +86,6 @@ export function recordHunt(
   }
   if (held.length) return { kind: "holder", machines: held.slice(0, 2) };
   return close ? { kind: "close", ...close } : null;
-}
-
-/** 📈 Elo-Platz → Spruch: Favorit (Nr. 1) · Außenseiter (erst ab 4 Spielern, unteres gutes Drittel: 8 → Nr. 6–8)
- *  · sonst Verfolger („zeig's dem Favoriten“) – Nutzer 2026-12-18: Nr. 2 von 2 ist kein Außenseiter */
-export function eloFieldTier(rank: number, of: number): "favorite" | "chaser" | "underdog" {
-  if (rank <= 1) return "favorite";
-  if (of >= 4 && rank > of - Math.max(1, Math.round(of * 0.35))) return "underdog";
-  return "chaser";
 }
 
 /** 📈 Platz nach Elo unter den heutigen Menschen (Gleichstand = gleicher Platz); null unter 2 Spielern mit Elo */

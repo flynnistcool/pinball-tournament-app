@@ -183,7 +183,7 @@ export async function loadWelcomeCard(sb: Sb, code: string, playerId: string): P
   }
 
   // ⭐ Stern-Name · 🎉 Jubiläum · 🏆 Rekord-Jagd · 📈 Elo im Feld (alles nur Zusatz – Fehler → Zeile fehlt)
-  const [sternAsk, jubilee, hunt, eloField] = await Promise.all([
+  const [sternAsk, jubilee, hunt, eloField, appInvite] = await Promise.all([
     needsSternName(sb, prof, t),
     countTournaments(sb, prof, tid)
       .then((n) => (isJubilee(n) ? n : null))
@@ -198,6 +198,10 @@ export async function loadWelcomeCard(sb: Sb, code: string, playerId: string): P
       })
       .catch(() => null),
     loadEloField(sb, tid, Array.from(presentToday.keys()), prof).catch(() => null),
+    // 📲 noch kein App-Login mit diesem Profil verknüpft (profile_links) – Fehler → nicht einladen
+    Promise.resolve(sb.from("profile_links").select("profile_id", { count: "exact", head: true }).eq("profile_id", prof))
+      .then((r) => !r.error && (r.count ?? 0) === 0)
+      .catch(() => false),
   ]);
 
   return {
@@ -216,6 +220,7 @@ export async function loadWelcomeCard(sb: Sb, code: string, playerId: string): P
     jubilee,
     recordHunt: hunt,
     eloField,
+    appInvite,
   };
 }
 
