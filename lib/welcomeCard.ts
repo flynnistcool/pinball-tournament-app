@@ -43,7 +43,7 @@ export type WelcomeCard = {
 
 export type RecordHunt =
   | { kind: "holder"; machines: string[] }
-  | { kind: "close"; machine: string; gap: number; pct: number };
+  | { kind: "close"; machine: string; gap: number; pct: number; mine: number };
 
 /** 🎉 runde Turnier-Zahlen: 10, 25, 50, 75, 100, danach jede 50 */
 export function isJubilee(n: number): boolean {
@@ -52,11 +52,11 @@ export function isJubilee(n: number): boolean {
   return n >= 100 && n % 50 === 0;
 }
 
-/** Ab diesem Anteil am Hausrekord gilt „knapp dran“ */
+/** Ab diesem Anteil am Allzeit-Highscore gilt „knapp dran“ */
 export const RECORD_HUNT_MIN_PCT = 0.6;
 
 /**
- * 🏆 Rekord-Jagd: hält man auf Flippern von heute den Hausrekord → „verteidige ihn“ (bis 2 Namen);
+ * 🏆 Rekord-Jagd: hält man auf Flippern von heute den Allzeit-Highscore → „verteidige ihn“ (bis 2 Namen);
  * sonst der Flipper, an dem der eigene Bestwert am nächsten am Rekord ist (mind. 60 %).
  * machines: Flipper von heute (Name wie heute geschrieben + machineKey), records: machineKey → Rekord,
  * best: machineKey → eigener Bestwert.
@@ -67,7 +67,7 @@ export function recordHunt(
   best: Readonly<Record<string, number | undefined>>
 ): RecordHunt | null {
   const held: string[] = [];
-  let close: { machine: string; gap: number; pct: number } | null = null;
+  let close: { machine: string; gap: number; pct: number; mine: number } | null = null;
   const seen = new Set<string>();
   for (const m of machines) {
     if (!m.key || seen.has(m.key)) continue;
@@ -80,7 +80,7 @@ export function recordHunt(
       continue;
     }
     const pct = mine / rec;
-    if (pct >= RECORD_HUNT_MIN_PCT && (!close || pct > close.pct)) close = { machine: m.name, gap: rec - mine, pct };
+    if (pct >= RECORD_HUNT_MIN_PCT && (!close || pct > close.pct)) close = { machine: m.name, gap: rec - mine, pct, mine };
   }
   if (held.length) return { kind: "holder", machines: held.slice(0, 2) };
   return close ? { kind: "close", ...close } : null;

@@ -126,11 +126,19 @@ export default function PhoneWelcomeCard({ code, token, data, meId }: { code: st
       text:
         card.recordHunt.kind === "holder" ? (
           <>
-            Auf <b>{card.recordHunt.machines.join(" und ")}</b> hältst du den Hausrekord – verteidige ihn!
+            Auf <b>{card.recordHunt.machines.join(" und ")}</b> hältst du den Allzeit-Highscore – verteidige ihn!
           </>
         ) : (
           <>
-            Dir fehlen nur <b>{fmt(card.recordHunt.gap)}</b> bis zum Hausrekord auf <b>{card.recordHunt.machine}</b>.
+            <b>{card.recordHunt.machine}</b>:{" "}
+            {Number(card.recordHunt.mine) > 0 ? (
+              <>
+                Dein persönlicher Highscore ist <b>{fmt(card.recordHunt.mine)}</b> – dir fehlen
+              </>
+            ) : (
+              <>Dir fehlen</>
+            )}{" "}
+            nur noch <b>{fmt(card.recordHunt.gap)}</b> bis zum Allzeit-Highscore.
           </>
         ),
     });
