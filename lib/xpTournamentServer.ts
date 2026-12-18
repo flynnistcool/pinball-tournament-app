@@ -16,6 +16,7 @@ import {
   XP_CLIMB,
   XP_ELO_WINNER,
   XP_FEED,
+  XP_ORACLE,
   XP_REPLAY,
   climbXpWinners,
   eloMilestoneEvents,
@@ -23,6 +24,7 @@ import {
   matchPlaceXp,
   tipXp,
   welcomeBackEvents,
+  xpOracleWinners,
   winsMilestoneXp,
   type XpEloStep,
   type XpEvent,
@@ -235,7 +237,7 @@ export async function computeTournamentXp(sb: Sb, filter: { code?: string; id?: 
     notes.push(`Elo: ${e instanceof Error ? e.message : String(e)}`);
   }
 
-  // ---- Ticker-Meldungen dieses Turniers (Highscores, Favoritensturz, Erzfeind, Orakel) ----
+  // ---- Ticker-Meldungen dieses Turniers (Highscores, Favoritensturz, Erzfeind) ----
   {
     const { data: feed, error } = await sb
       .from("tournament_feed")
@@ -272,7 +274,10 @@ export async function computeTournamentXp(sb: Sb, filter: { code?: string; id?: 
   // ---- 🔮 Tipps ----
   try {
     const board = await loadTipsBoard(sb, { id: tid, status: t.status, format: t.format ?? null });
-    if (board.on) for (const r of board.rows) if (r.hits > 0) push(humanProf(r.playerId), "tip", tipXp(r.hits, r.underdogHits ?? 0), `${r.hits} richtig`);
+    if (board.on) {
+      for (const r of board.rows) if (r.hits > 0) push(humanProf(r.playerId), "tip", tipXp(r.hits, r.underdogHits ?? 0), `${r.hits} richtig`);
+      for (const r of xpOracleWinners(board.rows, board.done)) push(humanProf(r.playerId), "oracle", XP_ORACLE, `${r.points} Tipp-Punkte`);
+    }
   } catch (e) {
     notes.push(`Tipps: ${e instanceof Error ? e.message : String(e)}`);
   }

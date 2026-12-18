@@ -84,8 +84,17 @@ export const XP_FEED: Record<string, { kind: XpKind; xp: number }> = {
   personal: { kind: "personal", xp: 50 },
   upset: { kind: "upset", xp: 30 },
   nemesisBeaten: { kind: "nemesis", xp: 20 },
-  tipsOracle: { kind: "oracle", xp: 20 },
+  // 🔮 Orakel NICHT hier: kommt aus der Tipp-Rangliste (xpOracleWinners) – die Meldung erscheint evtl. erst
+  // nach dem Turnierende und hängt am Ticker-Schalter.
 };
+
+/** 🔮 Orakel des Abends: wer am Ende die meisten Tipp-Punkte hat (> 0; Gleichstand: alle) – wie lib/tipsFeed tipsOracleItem */
+export const XP_ORACLE = 20;
+export function xpOracleWinners<T extends { points: number }>(rows: readonly T[], done: boolean): T[] {
+  if (!done) return [];
+  const best = rows.reduce((mx, r) => Math.max(mx, Number(r.points) || 0), 0);
+  return best > 0 ? rows.filter((r) => Number(r.points) === best) : [];
+}
 
 /** Meldungsart, die mit den TURNIERDATEN nachgerechnet wird (feedCandidates) → XP-Art + Wert (wins: je Meilenstein) */
 export const XP_REPLAY: Record<string, { kind: XpKind; xp: number }> = {
@@ -98,7 +107,7 @@ export const XP_REPLAY: Record<string, { kind: XpKind; xp: number }> = {
 
 /**
  * XP einer Ticker-Meldung (nur Arten aus XP_FEED): wer bekommt sie?
- * 😈 Erzfeind → data.winner · 🔮 Orakel → alle mit den meisten Punkten (data.top) · sonst der erste Spieler der Meldung.
+ * 😈 Erzfeind → data.winner · sonst der erste Spieler der Meldung. (🔮 Orakel: xpOracleWinners)
  * Rückgabe: Spieler-IDs (players.id) mit Art + XP.
  */
 export function feedRowXp(row: { kind: string; player_ids?: readonly string[] | null; data?: Record<string, unknown> | null }): {
@@ -112,11 +121,7 @@ export function feedRowXp(row: { kind: string; player_ids?: readonly string[] | 
   const d = (row.data ?? {}) as Record<string, unknown>;
   let receivers: string[];
   if (row.kind === "nemesisBeaten") receivers = [String(d.winner ?? ids[0] ?? "")];
-  else if (row.kind === "tipsOracle") {
-    const top = Array.isArray(d.top) ? (d.top as { id: string; points: number }[]) : [];
-    const bestPts = top.length ? Math.max(...top.map((x) => Number(x.points) || 0)) : null;
-    receivers = bestPts != null && bestPts > 0 ? top.filter((x) => Number(x.points) === bestPts).map((x) => String(x.id)) : ids.slice(0, 1);
-  } else receivers = ids.slice(0, 1);
+  else receivers = ids.slice(0, 1);
   return receivers.filter(Boolean).map((playerId) => ({ playerId, kind: rule.kind, xp: rule.xp }));
 }
 

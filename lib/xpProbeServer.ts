@@ -16,6 +16,8 @@ import {
   XP_FEED,
   feedRowXp,
   XP_REPLAY,
+  XP_ORACLE,
+  xpOracleWinners,
   XP_CLIMB,
   climbXpWinners,
   tipXp,
@@ -79,6 +81,8 @@ export type XpProbePlayer = {
     name: string;
     code: string | null;
     format: string | null;
+    /** Single Play / Arcade / Abenteuer → wird nicht gebucht, sondern immer frisch gezählt */
+    solo: boolean;
     at: string | null;
     xp: number;
     byKind: Partial<Record<XpKind, number>>;
@@ -473,6 +477,10 @@ export async function computeXpProbe(sb: Sb): Promise<XpProbeResult> {
               note: `${r.hits} richtig${r.underdogHits ? `, davon ${r.underdogHits} Außenseiter` : ""}`,
             });
         }
+        for (const r of xpOracleWinners(board.rows, board.done)) {
+          const prof = humanProf(r.playerId);
+          if (prof) events.push({ profileId: prof, kind: "oracle", xp: XP_ORACLE, tournamentId: tid, at: t.created_at, note: `${r.points} Tipp-Punkte` });
+        }
       } catch (e) {
         notes.push(`Tippspiel ${t.name ?? tid}: ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -527,6 +535,7 @@ export async function computeXpProbe(sb: Sb): Promise<XpProbeResult> {
         name: tid === "solo" ? "🕹️ Single Play / Arcade / Abenteuer" : t?.name ?? t?.code ?? "Turnier",
         code: tid === "solo" ? null : t?.code ?? null,
         format: tid === "solo" ? null : t?.format ?? null,
+        solo: tid === "solo" || !t || isSolo(t),
         notes: notesBy,
         at: tid === "solo" ? evs.reduce<string | null>((mx, e) => (e.at && (!mx || e.at > mx) ? e.at : mx), null) : t?.created_at ?? null,
         xp: evs.reduce((s, e) => s + e.xp, 0),

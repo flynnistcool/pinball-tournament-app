@@ -1,7 +1,9 @@
 "use client";
 
-// ⭐ XP heute (Admin, unter dem Turnier): wie viele Erfahrungspunkte jeder in DIESEM Turnier bekommt (nur Anzeige,
-// noch nichts verbucht). Daten: /api/tournaments/xp (lib/xpTournamentServer.ts, Regeln lib/xpRules.ts).
+// ⭐ XP heute (Admin, unter dem Turnier): wie viele Erfahrungspunkte jeder in DIESEM Turnier bekommt + 🎖️ Rang
+// (vorher → jetzt, ⬆️ Aufstieg) + 🎭 Rang-Thema des Abends. Gebucht wird beim Turnier-Beenden (lib/xpBookingServer),
+// stimmt die Buchung nicht mehr (z. B. späte Meldung), gibt es hier den Knopf „XP neu buchen“.
+// Daten: /api/tournaments/xp (lib/xpTournamentServer.ts, Regeln lib/xpRules.ts, Ränge lib/xpRanks.ts).
 // KEIN Zeit-Takt – neu geladen wird nur bei einem Anlass:
 //   beim Öffnen · ein Match/Flipper ist fertig (15 s später, damit Ticker-Meldungen wie Highscores schon stehen) ·
 //   Turnierstatus/Finale-Status ändert sich · Elo neu gerechnet („pb:eloChanged“) · Finale läuft: alle 5 Min. · Knopf ↻
@@ -10,6 +12,16 @@ import { useEffect, useRef, useState } from "react";
 import { Card, CardBody, CardHeader } from "@/components/ui";
 import { XP_KIND_INFO, type XpKind } from "@/lib/xpRules";
 import type { TournamentXp } from "@/lib/xpTournamentServer";
+import { XP_RANK_THEMES, xpRank, xpRankTheme } from "@/lib/xpRanks";
+
+type XpRes = TournamentXp & {
+  before?: Record<string, number>;
+  booked?: Record<string, number>;
+  missingTable?: boolean;
+  theme?: string | null;
+  themeMissing?: boolean;
+  hint?: string;
+};
 
 const DELAY_MS = 15_000;
 const FINALE_MS = 5 * 60_000;
@@ -38,7 +50,8 @@ function finishedMatchCount(data: any): number {
 }
 
 export default function AdminXpToday({ code, data }: { code: string; data: any }) {
-  const [res, setRes] = useState<TournamentXp | null>(null);
+  const [res, setRes] = useState<XpRes | null>(null);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
@@ -74,12 +87,27 @@ export default function AdminXpToday({ code, data }: { code: string; data: any }
       if (!j?.ok) setError(String(j?.error ?? `Fehler ${r.status}`));
       else {
         setError(null);
-        setRes(j as TournamentXp);
+        setRes(j as XpRes);
       }
     } catch {
       if (alive.current && no === reqNo.current) setError("Netzwerkfehler");
     } finally {
       if (alive.current && no === reqNo.current) setBusy(false);
+    }
+  }
+  async function post(body: Record<string, unknown>) {
+    setSaving(true);
+    try {
+      const r = await fetch("/api/tournaments/xp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, ...body }),
+      });
+      const j = await r.json().catch(() => null);
+      if (!j?.ok) alert(`⚠️ ${String(j?.error ?? `Fehler ${r.status}`)}`);
+      await load();
+    } finally {
+      if (alive.current) setSaving(false);
     }
   }
   function schedule(delay: number) {
@@ -118,12 +146,35 @@ export default function AdminXpToday({ code, data }: { code: string; data: any }
   const rows = res?.rows ?? [];
   const places = rows.map((r) => 1 + rows.filter((o) => o.total > r.total).length);
   const finished = status === "finished";
+  const themeId = res?.theme ?? null;
+  const theme = xpRankTheme(themeId);
+  const before = res?.before ?? {};
+  const hasRanks = !!res && !res.missingTable && !!res.before;
+  const sumToday = rows.reduce((s, r) => s + r.total, 0);
+  const sumBooked = rows.reduce((s, r) => s + (res?.booked?.[r.profileId] ?? 0), 0);
+  const bookedOk = rows.every((r) => (res?.booked?.[r.profileId] ?? 0) === r.total);
 
   return (
     <Card>
       <CardHeader>
         <div className="flex items-center justify-between gap-2">
           <div className="font-semibold">⭐ XP heute</div>
+          <div className="flex items-center gap-2">
+          {res && !res.themeMissing ? (
+            <select
+              className="rounded-md border bg-white px-1 py-0.5 text-xs"
+              value={theme.id}
+              disabled={saving}
+              onChange={(e) => post({ action: "theme", theme: e.target.value })}
+              title="🎭 Rang-Namen für diesen Abend"
+            >
+              {XP_RANK_THEMES.map((th) => (
+                <option key={th.id} value={th.id}>
+                  {th.icon} {th.id === "standard" ? "Ränge: Standard" : th.label}
+                </option>
+              ))}
+            </select>
+          ) : null}
           <button
             type="button"
             className="rounded-md border px-2 py-0.5 text-xs text-neutral-600 hover:bg-neutral-50 disabled:opacity-50"
@@ -133,11 +184,13 @@ export default function AdminXpToday({ code, data }: { code: string; data: any }
           >
             {busy ? "…" : "↻"}
           </button>
+          </div>
         </div>
         <div className="mt-0.5 text-xs text-neutral-500">
           {finished
-            ? "Erfahrungspunkte aus diesem Turnier (noch nicht verbucht)"
+            ? "Erfahrungspunkte aus diesem Turnier"
             : "Stand jetzt – 🚀 Aufholjagd und 📈 Elo-Gewinner können sich noch ändern, 🥋 Flawless kommt am Ende"}
+          {theme.id !== "standard" ? ` · ${theme.icon} Ränge heute im Thema „${theme.label}“` : ""}
         </div>
       </CardHeader>
       <CardBody>
@@ -154,6 +207,7 @@ export default function AdminXpToday({ code, data }: { code: string; data: any }
                   <th className="py-1 pr-2">#</th>
                   <th className="py-1 pr-2">Spieler</th>
                   <th className="py-1 pr-2 text-right">XP</th>
+                  {hasRanks ? <th className="py-1 pr-2">🎖️ Rang</th> : null}
                   <th className="py-1 pr-2">woher</th>
                 </tr>
               </thead>
@@ -171,6 +225,26 @@ export default function AdminXpToday({ code, data }: { code: string; data: any }
                       <td className="py-1 pr-2 tabular-nums text-neutral-500">{r.total > 0 ? medal(places[i]) ?? `${places[i]}.` : `${places[i]}.`}</td>
                       <td className="py-1 pr-2 whitespace-nowrap">{r.name}</td>
                       <td className="py-1 pr-2 text-right font-semibold tabular-nums">{fmt(r.total)}</td>
+                      {hasRanks
+                        ? (() => {
+                            const xb = before[r.profileId] ?? 0;
+                            const rb = xpRank(xb, themeId);
+                            const ra = xpRank(xb + r.total, themeId);
+                            const up = ra.index - rb.index;
+                            return (
+                              <td className="py-1 pr-2 text-xs whitespace-nowrap" title={`${fmt(xb + r.total)} XP gesamt${ra.next != null ? ` · noch ${fmt(ra.next - xb - r.total)} bis zum nächsten Rang` : ""}`}>
+                                <span className="font-semibold">{ra.label}</span>
+                                {up > 0 ? (
+                                  <span className="ml-1 rounded bg-emerald-100 px-1 font-semibold text-emerald-700">⬆️{up > 1 ? ` ${up}` : ""}</span>
+                                ) : null}
+                                <span className="ml-1 inline-block h-1.5 w-10 overflow-hidden rounded bg-neutral-200 align-middle">
+                                  <span className="block h-full bg-amber-400" style={{ width: `${Math.round(ra.progress * 100)}%` }} />
+                                </span>
+                                {isOpen && up > 0 ? <div className="text-[11px] text-neutral-500">vorher {rb.label}</div> : null}
+                              </td>
+                            );
+                          })()
+                        : null}
                       <td className="py-1 pr-2 text-xs text-neutral-600">
                         {!kinds.length ? (
                           <span className="text-neutral-300">—</span>
@@ -206,6 +280,29 @@ export default function AdminXpToday({ code, data }: { code: string; data: any }
           </div>
         )}
         {res?.notes?.length ? <div className="mt-2 text-[11px] text-amber-700">{res.notes.join(" · ")}</div> : null}
+        {res?.missingTable || res?.themeMissing ? (
+          <div className="mt-2 text-[11px] text-amber-700">💾 {res.hint ?? "XP-Speicher fehlt noch – bitte supabase_xp.sql im Supabase SQL-Editor ausführen."}</div>
+        ) : finished && rows.length ? (
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+            {bookedOk ? (
+              <span className="text-emerald-700">✅ {fmt(sumBooked)} XP gebucht</span>
+            ) : (
+              <>
+                <span className="text-amber-700">
+                  ⚠️ gebucht {fmt(sumBooked)} XP, nachgerechnet {fmt(sumToday)} XP
+                </span>
+                <button
+                  type="button"
+                  className="rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                  disabled={saving}
+                  onClick={() => post({ action: "book" })}
+                >
+                  {saving ? "…" : "⭐ XP neu buchen"}
+                </button>
+              </>
+            )}
+          </div>
+        ) : null}
       </CardBody>
     </Card>
   );

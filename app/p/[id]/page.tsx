@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Card, CardBody, CardHeader, Pill } from "@/components/ui";
 import { BarChart } from "@/components/charts";
 import IfpaPublicCard from "@/components/IfpaPublicCard";
+import XpRankCard from "@/components/XpRankCard";
 
 export default function ProfilePage({ params }: any) {
   const id = String(params?.id ?? "");
@@ -66,6 +67,9 @@ export default function ProfilePage({ params }: any) {
           </div>
         </CardBody>
       </Card>
+
+      {/* ⭐ Rang + XP (erscheint erst, wenn supabase_xp.sql ausgeführt ist) */}
+      <XpRankCard profileId={id} />
 
       {/* 🌍 IFPA (nur wenn eine IFPA-Nummer hinterlegt ist) */}
       {p ? <IfpaPublicCard profileId={id} ifpaId={p.ifpa_id ?? null} data={p.ifpa_data ?? null} fetchedAt={p.ifpa_fetched_at ?? null} /> : null}

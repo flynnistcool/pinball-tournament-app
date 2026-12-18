@@ -6,6 +6,11 @@ import { loadStage } from "@/lib/finalStageServer";
 // 🏆 Neue Finale-Regel (Nutzer 2026-12-15): Endstand = Finale-Tabelle, Turnierpunkte danach (lib/finaleRule.ts)
 import { usesFinaleStanding } from "@/lib/finaleRule";
 import { recalcTournamentEloSafe } from "@/lib/eloRecalcServer";
+// ⭐ XP dieses Turniers buchen (supabase_xp.sql; fehlt die Tabelle → Hinweis, Beenden klappt trotzdem)
+import { XP_SQL_HINT, bookTournamentXp } from "@/lib/xpBookingServer";
+
+// XP-Buchung rechnet das ganze Turnier nach → etwas mehr Zeit erlauben
+export const maxDuration = 60;
 
 type MPRow = {
   player_id: string;
@@ -516,6 +521,13 @@ async function handlePost(req: Request) {
     .eq("id", t.id)
     .is("finished_at", null);
   if (faErr) console.warn("finished_at nicht gesetzt (Spalte fehlt?):", faErr.message);
+
+  // ⭐ XP buchen (ersetzt nur die Buchungen DIESES Turniers – „Auswertung neu schreiben“ bucht neu)
+  const xp = await bookTournamentXp(sb, String(t.id));
+  if (!xp.ok) {
+    console.warn("XP nicht gebucht:", xp.error);
+    warning = [warning, xp.missingTable ? XP_SQL_HINT : `XP konnten nicht gebucht werden (${xp.error}).`].filter(Boolean).join(" ");
+  }
 
   return NextResponse.json({ ok: true, results: resultRows.length, ...(warning ? { warning } : {}) });
 }

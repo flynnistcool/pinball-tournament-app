@@ -66,6 +66,7 @@ import { rankChanges } from "@/lib/rankChange"; // ▲▼ Platz-Änderung
 import RankChangeBadge from "@/components/RankChangeBadge";
 import EloChangePopup from "@/components/EloChangePopup"; // 📈 eigene Elo-Änderung nach Runde / Finale-Spiel
 import PhoneTips from "@/components/PhoneTips"; // 🔮 Tippspiel
+import XpRankCard from "@/components/XpRankCard"; // ⭐ Rang + XP
 import PhoneTipNotices from "@/components/PhoneTipNotices"; // 🔮 Tippspiel-Einblendungen (Ergebnis, Erinnerung, Bilanz)
 import PhoneFinale, { PhoneFinaleBoard, PhoneKoTree } from "@/components/PhoneFinale"; // 🏆 neues Finale (nur anzeigen)
 import { useFinalStageData } from "@/components/useFinalStageData";
@@ -380,7 +381,11 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
       ) : tab === "tips" && tipsOn ? (
         <PhoneTips code={code} token={token} data={data} meId={String(me.playerId)} />
       ) : tab === "balance" ? (
-        <PhoneScoreBalance code={code} data={data} meId={me.playerId} />
+        <>
+          {/* ⭐ eigener Rang (🎭 Thema des Abends) */}
+          <XpRankCard className="mb-3" code={code} profileId={data.players.find((p) => String(p.id) === String(me.playerId))?.profile_id ?? null} />
+          <PhoneScoreBalance code={code} data={data} meId={me.playerId} />
+        </>
       ) : (
         <>
           {phFinStage ? <PhoneFinaleBoard data={phFinStage} meId={String(me.playerId)} /> : null}
