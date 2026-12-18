@@ -208,3 +208,68 @@ export function streaksToday(data: Data, finale: readonly FinaleSeriesGame[] = [
       a.name.localeCompare(b.name)
   );
 }
+
+// ── 🧮 Score-Summen: alle Scores je Spieler zusammengezählt (Vorrunde | Finale) ─────────────────────────────
+
+export type ScoreSumRow = {
+  playerId: string;
+  name: string;
+  prelim: number;
+  prelimGames: number;
+  finale: number;
+  finaleGames: number;
+};
+
+/** Finale-Scores je Spieler (alle Arten: Jeder gegen jeden, Super-Finale-Blöcke, K.-o.) – wie lib/finaleBalance, aber ohne Flipper-Zuordnung */
+export function finaleScoreSums(stage: StageView | null | undefined): Map<string, { sum: number; games: number }> {
+  const out = new Map<string, { sum: number; games: number }>();
+  if (!stage) return out;
+  const add = (scores: Record<string, number | null | undefined> | null | undefined) => {
+    for (const [pid, v] of Object.entries(scores ?? {})) {
+      if (typeof v !== "number" || !(v > 0)) continue;
+      const e = out.get(String(pid)) ?? { sum: 0, games: 0 };
+      e.sum += v;
+      e.games += 1;
+      out.set(String(pid), e);
+    }
+  };
+  for (const f of stage.fields) {
+    if (f.ko) {
+      for (const m of f.ko.matches) for (const g of m.games) add(g.scores);
+    } else if (f.race) {
+      for (const g of f.race.games) add(g.scores);
+    } else {
+      for (const d of f.duels) {
+        if (!d.winner || d.walkover) continue;
+        add({ [d.a.id]: d.score_a, [d.b.id]: d.score_b });
+      }
+    }
+  }
+  return out;
+}
+
+/** Vorrunde: alle eingetragenen Scores (> 0, nicht „nicht angetreten“) je Spieler + Finale daneben (ohne 🤖 Bots) */
+export function scoreSums(data: Data, finale: ReadonlyMap<string, { sum: number; games: number }> = new Map()): ScoreSumRow[] {
+  const rows = new Map<string, ScoreSumRow>();
+  const bots = botIds(data);
+  for (const p of data.players ?? []) {
+    if (bots.has(String(p.id))) continue;
+    rows.set(String(p.id), { playerId: String(p.id), name: String(p.name ?? "?"), prelim: 0, prelimGames: 0, finale: 0, finaleGames: 0 });
+  }
+  for (const mp of data.match_players ?? []) {
+    if ((mp as { absent?: boolean | null }).absent) continue;
+    const s = toScore(mp.score);
+    if (s == null || !(s > 0)) continue;
+    const r = rows.get(String(mp.player_id));
+    if (!r) continue;
+    r.prelim += s;
+    r.prelimGames += 1;
+  }
+  for (const [pid, f] of Array.from(finale.entries())) {
+    const r = rows.get(pid);
+    if (!r) continue;
+    r.finale += f.sum;
+    r.finaleGames += f.games;
+  }
+  return Array.from(rows.values()).filter((r) => r.prelimGames > 0 || r.finaleGames > 0);
+}

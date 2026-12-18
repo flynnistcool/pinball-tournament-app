@@ -9,6 +9,7 @@ import { supabaseAdmin } from "@/lib/supabaseServer";
 import { computeTournamentXp } from "@/lib/xpTournamentServer";
 import { XP_SQL_HINT, bookTournamentXp, loadBookedTotals, loadXpTotals } from "@/lib/xpBookingServer";
 import { loadXpRankTheme, saveXpRankTheme } from "@/lib/xpThemeServer";
+import { postRankUps } from "@/lib/xpRankUpServer";
 
 export const revalidate = 0;
 export const fetchCache = "force-no-store";
@@ -46,6 +47,9 @@ export async function GET(req: Request) {
       missingTable = tot.missingTable || mine.missingTable;
       before = Object.fromEntries(Array.from(tot.totals.entries()));
       booked = Object.fromEntries(profs.map((id) => [id, mine.perTournament.get(id)?.get(String(t.id)) ?? 0]));
+      // ⬆️ neue Ränge → Ticker + eigenes Handy (je Rang nur einmal; Fehler stören die Tabelle nicht).
+      //    Nur im LAUFENDEN Turnier – sonst würde das Ansehen alter Turniere deren Ticker nachträglich füllen.
+      if (!missingTable && t.status !== "finished") await postRankUps(sb, String(t.id), res.rows, before, theme).catch(() => 0);
     }
     return NextResponse.json(
       {

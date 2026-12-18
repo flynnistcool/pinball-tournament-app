@@ -11,9 +11,15 @@ import { welcomeBackEvents } from "@/lib/xpRules";
 import { loadXpTotals } from "@/lib/xpBookingServer";
 import { loadXpRankTheme } from "@/lib/xpThemeServer";
 import { loadTipsBoard } from "@/lib/adminExtraTablesServer";
+import { sternConfigured } from "@/lib/stern/client";
+import { loadMachineRecords, type MachineRecordsResult } from "@/lib/feedContextServer";
+import { personalKey } from "@/lib/recordWatch";
 import {
   WELCOME_HIGHLIGHT_ORDER,
+  eloFieldRank,
   favoriteMachine,
+  isJubilee,
+  recordHunt,
   lastTimeBoard,
   participationStreak,
   pickHighlight,
@@ -176,6 +182,24 @@ export async function loadWelcomeCard(sb: Sb, code: string, playerId: string): P
     }
   }
 
+  // ⭐ Stern-Name · 🎉 Jubiläum · 🏆 Rekord-Jagd · 📈 Elo im Feld (alles nur Zusatz – Fehler → Zeile fehlt)
+  const [sternAsk, jubilee, hunt, eloField] = await Promise.all([
+    needsSternName(sb, prof, t),
+    countTournaments(sb, prof, tid)
+      .then((n) => (isJubilee(n) ? n : null))
+      .catch(() => null),
+    cachedRecords(sb, t)
+      .then((rec) => {
+        if (!rec?.enabled) return null;
+        const ms = todayMachines.map((m) => ({ name: String(m.name), key: String(machineKey(m.name) ?? "") }));
+        const best: Record<string, number> = {};
+        for (const m of ms) if (m.key) best[m.key] = Number(rec.personal[personalKey(prof, m.key)] ?? 0);
+        return recordHunt(ms, rec.records, best);
+      })
+      .catch(() => null),
+    loadEloField(sb, tid, Array.from(presentToday.keys()), prof).catch(() => null),
+  ]);
+
   return {
     name: String(meRow.name ?? "?"),
     returner,
@@ -188,5 +212,86 @@ export async function loadWelcomeCard(sb: Sb, code: string, playerId: string): P
     xp,
     theme,
     tips,
+    sternAsk,
+    jubilee,
+    recordHunt: hunt,
+    eloField,
   };
+}
+
+/** 🎉 Anzahl echter Turniere des Profils inkl. heute (alle Locations; wie Location-Verlauf: beendet, kein Abenteuer/Arcade,
+ *  mind. 2 Menschen – 🏋️ Training zählt nicht) */
+async function countTournaments(sb: Sb, profileId: string, currentId: string): Promise<number> {
+  const { data: mine, error } = await sb.from("players").select("tournament_id").eq("profile_id", profileId).limit(5000);
+  if (error) throw new Error(error.message);
+  const ids = Array.from(new Set(((mine ?? []) as { tournament_id: string | null }[]).map((x) => String(x.tournament_id ?? "")).filter(Boolean)));
+  if (!ids.length) return 0;
+  type TR = { id: string; status: string | null; adventure_run_id?: string | null; arcade_mode?: boolean | null };
+  let tr = await fetchAllIn<TR>(ids, (c) => sb.from("tournaments").select("id, status, adventure_run_id, arcade_mode").in("id", c).order("id") as never);
+  if (tr.error) tr = await fetchAllIn<TR>(ids, (c) => sb.from("tournaments").select("id, status, adventure_run_id").in("id", c).order("id") as never);
+  if (tr.error) tr = await fetchAllIn<TR>(ids, (c) => sb.from("tournaments").select("id, status").in("id", c).order("id") as never);
+  if (tr.error) throw new Error(tr.error.message);
+  const real = tr.data.filter((x) => (String(x.id) === currentId || x.status === "finished") && !x.adventure_run_id && !x.arcade_mode).map((x) => String(x.id));
+  if (!real.length) return 0;
+  const ex = await loadStatsExclusions(sb);
+  const pl = await fetchAllIn<{ tournament_id: string; profile_id: string | null }>(real, (c) =>
+    sb.from("players").select("tournament_id, profile_id").in("tournament_id", c).order("tournament_id") as never
+  );
+  if (pl.error) throw new Error(pl.error.message);
+  const humans = new Map<string, Set<string>>();
+  for (const p of pl.data) {
+    if (!p.profile_id || isExcludedProfile(ex, String(p.profile_id))) continue;
+    const set = humans.get(String(p.tournament_id)) ?? new Set<string>();
+    set.add(String(p.profile_id));
+    humans.set(String(p.tournament_id), set);
+  }
+  return real.filter((id) => (humans.get(id)?.size ?? 0) >= 2 || id === currentId).length;
+}
+
+/** 🏆 Rekorde der Location – je Turnier 10 Min. zwischengespeichert (alle Begrüßungskarten eines Abends teilen sie) */
+const RECORDS_MS = 10 * 60_000;
+const recordsCache = new Map<string, { at: number; p: Promise<MachineRecordsResult | null> }>();
+function cachedRecords(sb: Sb, t: TRow): Promise<MachineRecordsResult | null> {
+  const hit = recordsCache.get(t.id);
+  if (hit && Date.now() - hit.at < RECORDS_MS) return hit.p;
+  const p = loadMachineRecords(sb, { id: t.id, location_id: t.location_id, format: t.format }).catch(() => null);
+  if (recordsCache.size > 50) recordsCache.clear();
+  recordsCache.set(t.id, { at: Date.now(), p });
+  return p;
+}
+
+/** 📈 Elo vor dem Turnier (tournament_ratings, sonst aktuelle Profil-Elo) der heutigen Menschen → eigener Platz */
+async function loadEloField(sb: Sb, tid: string, profiles: string[], me: string) {
+  if (profiles.length < 3) return null;
+  const ratings = new Map<string, number>();
+  const { data: tr } = await sb.from("tournament_ratings").select("profile_id, rating_before").eq("tournament_id", tid);
+  for (const r of (tr ?? []) as { profile_id: string | null; rating_before: number | null }[])
+    if (r.profile_id && r.rating_before != null && profiles.includes(String(r.profile_id))) ratings.set(String(r.profile_id), Number(r.rating_before));
+  const missing = profiles.filter((p) => !ratings.has(p));
+  if (missing.length) {
+    const { data: pr } = await sb.from("profiles").select("id, rating").in("id", missing);
+    for (const r of (pr ?? []) as { id: string; rating: number | null }[]) if (r.rating != null) ratings.set(String(r.id), Number(r.rating));
+  }
+  return eloFieldRank(ratings, me);
+}
+
+/** ⭐ Stern-Namen erfragen? Nur mit Stern-Zugang, wenn die Location Stern-Flipper hat (nicht Best-Score)
+ *  und der Spieler noch keinen Stern-Namen hat. Fehlt die Spalte (SQL nicht gelaufen) → nicht fragen. */
+async function needsSternName(sb: Sb, profileId: string, t: TRow): Promise<boolean> {
+  try {
+    if (!sternConfigured() || !t.location_id || String(t.format ?? "") === "best_score") return false;
+    const [pr, lm] = await Promise.all([
+      sb.from("profiles").select("stern_username, is_bot").eq("id", profileId).maybeSingle(),
+      sb
+        .from("location_machines")
+        .select("id", { count: "exact", head: true })
+        .eq("location_id", t.location_id)
+        .not("stern_machine_id", "is", null),
+    ]);
+    if (pr.error || lm.error || !pr.data) return false;
+    const p = pr.data as { stern_username: string | null; is_bot: boolean | null };
+    return !p.is_bot && !String(p.stern_username ?? "").trim() && (lm.count ?? 0) > 0;
+  } catch {
+    return false;
+  }
 }

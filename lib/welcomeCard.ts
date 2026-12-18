@@ -31,7 +31,69 @@ export type WelcomeCard = {
   theme: string | null;
   /** 🔮 letztes Turnier mit eigenen Tipps (null = nie getippt) */
   tips: { hits: number; decided: number; name: string } | null;
+  /** ⭐ nach dem Stern-Namen fragen (Location hat Stern-Flipper, Spieler hat noch keinen Stern-Namen) */
+  sternAsk?: boolean;
+  /** 🎉 Jubiläum: heute das n. Turnier (nur bei runden Zahlen, gezählt über alle Locations) */
+  jubilee?: number | null;
+  /** 🏆 Rekord-Jagd an einem Flipper von heute */
+  recordHunt?: RecordHunt | null;
+  /** 📈 Platz nach Elo unter den heutigen Menschen (ab 3) */
+  eloField?: { rank: number; of: number } | null;
 };
+
+export type RecordHunt =
+  | { kind: "holder"; machines: string[] }
+  | { kind: "close"; machine: string; gap: number; pct: number };
+
+/** 🎉 runde Turnier-Zahlen: 10, 25, 50, 75, 100, danach jede 50 */
+export function isJubilee(n: number): boolean {
+  if (!Number.isFinite(n) || n < 10) return false;
+  if ([10, 25, 50, 75].includes(n)) return true;
+  return n >= 100 && n % 50 === 0;
+}
+
+/** Ab diesem Anteil am Hausrekord gilt „knapp dran“ */
+export const RECORD_HUNT_MIN_PCT = 0.6;
+
+/**
+ * 🏆 Rekord-Jagd: hält man auf Flippern von heute den Hausrekord → „verteidige ihn“ (bis 2 Namen);
+ * sonst der Flipper, an dem der eigene Bestwert am nächsten am Rekord ist (mind. 60 %).
+ * machines: Flipper von heute (Name wie heute geschrieben + machineKey), records: machineKey → Rekord,
+ * best: machineKey → eigener Bestwert.
+ */
+export function recordHunt(
+  machines: readonly { name: string; key: string }[],
+  records: Readonly<Record<string, { score: number } | undefined>>,
+  best: Readonly<Record<string, number | undefined>>
+): RecordHunt | null {
+  const held: string[] = [];
+  let close: { machine: string; gap: number; pct: number } | null = null;
+  const seen = new Set<string>();
+  for (const m of machines) {
+    if (!m.key || seen.has(m.key)) continue;
+    seen.add(m.key);
+    const rec = Number(records[m.key]?.score ?? 0);
+    const mine = Number(best[m.key] ?? 0);
+    if (!(rec > 0) || !(mine > 0)) continue;
+    if (mine >= rec) {
+      held.push(m.name);
+      continue;
+    }
+    const pct = mine / rec;
+    if (pct >= RECORD_HUNT_MIN_PCT && (!close || pct > close.pct)) close = { machine: m.name, gap: rec - mine, pct };
+  }
+  if (held.length) return { kind: "holder", machines: held.slice(0, 2) };
+  return close ? { kind: "close", ...close } : null;
+}
+
+/** 📈 Platz nach Elo unter den heutigen Menschen (Gleichstand = gleicher Platz); null unter 3 Spielern mit Elo */
+export function eloFieldRank(ratings: ReadonlyMap<string, number>, me: string): { rank: number; of: number } | null {
+  const mine = ratings.get(me);
+  if (mine == null || !Number.isFinite(mine) || ratings.size < 3) return null;
+  let higher = 0;
+  for (const r of Array.from(ratings.values())) if (r > mine) higher++;
+  return { rank: higher + 1, of: ratings.size };
+}
 
 export const WELCOME_FAV_MIN_PLAYS = 3;
 

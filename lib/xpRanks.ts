@@ -164,3 +164,35 @@ export function xpRank(xp: number, themeId?: string | null): XpRank {
     progress: next == null ? 1 : Math.min(1, (v - from) / (next - from)),
   };
 }
+
+// ── 🎖️ Rang-Ring ums Spieler-Symbol (Nutzer 2026-12-18: am Namen ist kein Platz → Ring + Antippen) ──────────
+/** Farbe je Rang-Name (10 Stufen); Neuling = kein Ring */
+export const XP_RANK_TIER_COLORS: readonly (string | null)[] = [
+  null, // Neuling
+  "#a16207", // Lehrling – bronze
+  "#0ea5e9", // Stammgast – blau
+  "#22c55e", // Kugelschubser – grün
+  "#a855f7", // Tilt-Bändiger – lila
+  "#94a3b8", // Silberkugel – silber
+  "#f59e0b", // Goldkugel – gold
+  "#f97316", // Multiball-Profi – orange
+  "#ef4444", // Flipper-Meister – rot
+  "#facc15", // Legende – gold mit dunklem Außenring
+];
+
+/** 🔢 Eckplättchen mit der Rang-Nummer (1–50): Hintergrund in der Farbe des Rangs + gut lesbare Schrift */
+export function xpRankBadgeColors(index: number): { bg: string; fg: string } {
+  const tier = Math.max(0, Math.min(XP_RANK_TIER_COLORS.length - 1, Math.floor(index / 5)));
+  const bg = XP_RANK_TIER_COLORS[tier] ?? "#9ca3af";
+  const light = ["#94a3b8", "#f59e0b", "#facc15", "#22c55e", "#9ca3af"].includes(bg);
+  return tier === XP_RANK_TIER_COLORS.length - 1 ? { bg: "#111827", fg: "#facc15" } : { bg, fg: light ? "#111827" : "#ffffff" };
+}
+
+/** CSS box-shadow für den Ring (null = kein Ring) – braucht keinen Platz; gap = Abstand (px) für Symbole mit eigenem Rand */
+export function xpRankRingShadow(index: number | null | undefined, gap = 0): string | null {
+  if (index == null || index < 0) return null;
+  const tier = Math.min(XP_RANK_TIER_COLORS.length - 1, Math.floor(index / 5));
+  const c = XP_RANK_TIER_COLORS[tier];
+  if (!c) return null;
+  return tier === XP_RANK_TIER_COLORS.length - 1 ? `0 0 0 ${2 + gap}px ${c}, 0 0 0 ${4 + gap}px #111827` : `0 0 0 ${2 + gap}px ${c}`;
+}

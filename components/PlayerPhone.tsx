@@ -67,6 +67,8 @@ import RankChangeBadge from "@/components/RankChangeBadge";
 import EloChangePopup from "@/components/EloChangePopup"; // 📈 eigene Elo-Änderung nach Runde / Finale-Spiel
 import PhoneTips from "@/components/PhoneTips"; // 🔮 Tippspiel
 import XpRankCard from "@/components/XpRankCard"; // ⭐ Rang + XP
+import XpRankList from "@/components/XpRankList"; // 🎖️ Ränge aller Spieler (Reiter Turnier)
+import XpRankRing from "@/components/XpRankRing"; // 🎖️ Rang-Ring ums Spieler-Symbol
 import PhoneWelcomeCard from "@/components/PhoneWelcomeCard"; // 📱 Begrüßung / 👋 Willkommen zurück
 import PhoneTipNotices from "@/components/PhoneTipNotices"; // 🔮 Tippspiel-Einblendungen (Ergebnis, Erinnerung, Bilanz)
 import PhoneFinale, { PhoneFinaleBoard, PhoneKoTree } from "@/components/PhoneFinale"; // 🏆 neues Finale (nur anzeigen)
@@ -1436,6 +1438,16 @@ function InfoSection({ title, children }: { title: string; children: React.React
 
 function InfoTab({ code, data, meId }: { code: string; data: MmData; meId: string }) {
   const order = useMemo(() => liveLeaderboard(data).rows.map((r) => r.id), [data]);
+  // 🎖️ Ränge: echte Spieler (ohne 🤖 Bots / 🚫 ausgeschlossene)
+  const rankPlayers = useMemo(() => {
+    const profs = new Map(
+      (((data as { profiles?: { id?: string; icon?: string | null; color?: string | null; is_bot?: boolean | null; exclude_from_stats?: boolean | null }[] }).profiles) ?? []).map((pr) => [String(pr.id), pr])
+    );
+    return data.players
+      .map((p) => ({ p, pr: p.profile_id ? profs.get(String(p.profile_id)) : undefined }))
+      .filter(({ pr }) => !pr?.is_bot && !pr?.exclude_from_stats)
+      .map(({ p, pr }) => ({ id: String(p.id), name: String(p.name ?? "?"), icon: (pr?.icon ?? "").trim() || null, color: pr?.color ?? null }));
+  }, [data]);
   return (
     <div>
       <InfoSection title="🏆 Leaderboard">
@@ -1457,6 +1469,14 @@ function InfoTab({ code, data, meId }: { code: string; data: MmData; meId: strin
       <InfoSection title="📣 Live-Ticker">
         <LiveTicker code={code} variant="phone" maxItems={10} refreshMs={15_000} title={false} />
       </InfoSection>
+      <XpRankList
+        code={code}
+        players={rankPlayers}
+        variant="phone"
+        meId={meId}
+        theme={(data as { xp_rank_theme?: string | null }).xp_rank_theme}
+        frame={(t) => <InfoSection title="🎖️ Ränge">{t}</InfoSection>}
+      />
       <InfoSection title="🃏 Spielerkarten">
         <PlayerCardsSwipe code={code} meId={meId} order={order} />
       </InfoSection>
@@ -1558,7 +1578,10 @@ function BoardTab({ code, data, meId }: { code: string; data: MmData; meId: stri
               >
                 {r.place > 0 ? r.place : "–"}
               </span>
-              <Avatar name={r.name} icon={r.icon} color={r.color} />
+              {/* 🎖️ Rang-Nummer im Eckplättchen; Antippen zeigt den Rang */}
+              <XpRankRing playerId={r.id} tap>
+                <Avatar name={r.name} icon={r.icon} color={r.color} />
+              </XpRankRing>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
                   <span className={"truncate leading-tight " + (isMe ? "font-black" : "font-bold")}>{r.name}</span>

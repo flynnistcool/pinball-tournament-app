@@ -511,6 +511,13 @@ export const NOTIFICATIONS: readonly NotificationDef[] = [
     devices: { phone: PHONE_ME },
   },
   {
+    id: "rankUp",
+    icon: "⬆️",
+    title: "Rang-Aufstieg",
+    when: "Jemand erreicht heute einen neuen Rang (z. B. Kugelschubser II → III) – je Rang einmal; Stand wie „⭐ XP heute“ im Admin",
+    devices: { ticker: TICKER, phone: PHONE_ME },
+  },
+  {
     id: "welcomeCard",
     icon: "📱",
     title: "Begrüßung beim Turnierstart",
@@ -953,6 +960,7 @@ const SCOPE_OF: Record<string, NotifScope> = {
   tipReminder: "turnier",
   tipSummary: "spieler",
   welcomeCard: "spieler",
+  rankUp: "spieler",
   welcomeBack: "spieler",
   eloChange: "turnier",
   roundDone: "turnier",

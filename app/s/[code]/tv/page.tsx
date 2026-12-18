@@ -78,6 +78,8 @@ import { playingAt as bsPlayingAt } from "@/lib/bestScore"; // 🏆 Best-Score
 import { rankChanges } from "@/lib/rankChange"; // ▲▼ Platz-Änderung
 import RankChangeBadge from "@/components/RankChangeBadge";
 import { setTournamentFinished } from "@/lib/pollSaver"; // 🏁 nach Turnierende ruhen Feed/Ticker (2 Min. Nachlauf)
+import XpRankRing, { useXpRanks } from "@/components/XpRankRing"; // 🎖️ Rang-Nummer am Spieler-Symbol
+import XpRankList from "@/components/XpRankList"; // 🎖️ TV-Seite „Ränge“
 
 /** Highscore + 30-Tage-Highscore eines Flippers (null = nicht anzeigen, z. B. Timeplay/DYP) */
 type RecLookup = (machineName: string) => { best: ShownRecord | null; month: ShownRecord | null } | null;
@@ -91,7 +93,7 @@ type PbLookup = (
 // Modi mit "Runden aus mehreren Matches" -> Match-Ansicht (aktuelle Runde + Archiv)
 const MATCH_FORMATS = new Set(["matchplay", "swiss", "round_robin"]);
 // Ansichten (Tabs) mit Auto-Wechsel; Dauer je Ansicht
-type TvTab = "current" | "archive" | "table" | "podium" | "superfinal" | "series" | "race" | "players" | "balance" | "qr" | "finLive" | "finTable" | "finBoard";
+type TvTab = "current" | "archive" | "table" | "podium" | "superfinal" | "series" | "race" | "players" | "balance" | "ranks" | "ticker" | "qr" | "finLive" | "finTable" | "finBoard";
 const TAB_DURATION_MS: Record<TvTab, number> = {
   current: 15000, // Aktuelle Runde (laufendes Turnier: ⇄ Verlauf)
   archive: 15000, // Alle Runden
@@ -102,6 +104,8 @@ const TAB_DURATION_MS: Record<TvTab, number> = {
   race: 10000, // 📈 Verlauf (Matchplay & Co.)
   players: 30000, // 🃏 Spielerkarten (blättert innen alle 10 s)
   balance: 30000, // 📈 Bilanz (nur per Antippen, blättert innen alle 10 s)
+  ranks: 30000, // 🎖️ Ränge (nur per Antippen)
+  ticker: 30000, // 📣 nur der Live-Ticker, groß (nur per Antippen)
   qr: 30000, // 📱 QR-Codes (nur per Antippen, nicht im Auto-Wechsel)
   finLive: 16000, // 🏆 Finale: laufende Spiele
   finTable: 18000, // 🏆 Finale: Baum / Tabelle
@@ -119,6 +123,8 @@ const TAB_LABEL: Record<TvTab, string> = {
   race: "📈 Verlauf",
   players: "🃏 Spieler",
   balance: "📈 Bilanz",
+  ranks: "🎖️ Ränge",
+  ticker: "📣 Ticker",
   qr: "📱 QR-Codes",
   finLive: "🔴 Finale live",
   finTable: "🏆 Finale",
@@ -1201,6 +1207,9 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
   const hasQr = !!qrLinks && qrPlayers.some((p) => !!qrLinks[p.id]);
   // 📈 Bilanz: nur mit echten Scores (nicht Timeplay/DYP); "keine Location" meldet die Ansicht selbst
   const hasBalance = !!data && !["timeplay", "dyp_round_robin"].includes(format);
+  // 🎖️ Ränge: nur wenn die XP gespeichert sind (supabase_xp.sql) und es echte Spieler mit Rang gibt
+  const tvXpRanks = useXpRanks(code ? String(code).toUpperCase() : null);
+  const hasRanks = !!data && !!tvXpRanks?.ready && qrPlayers.some((p) => !!tvXpRanks.ranks[p.id]);
 
   const tabs: TvTab[] = useMemo(() => {
     if (!data) return [];
@@ -1214,19 +1223,23 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
       if (isMatchFormat && hasRace) t.push("race");
       t.push("players"); // 🃏 Spielerkarten (nur per Antippen)
       if (hasBalance) t.push("balance"); // 📈 Bilanz (nur per Antippen)
+      if (hasRanks) t.push("ranks"); // 🎖️ Ränge (nur per Antippen)
+      t.push("ticker"); // 📣 Live-Ticker groß (nur per Antippen)
       return t;
     }
     // 🏆 neues Finale läuft: nur Finale-Ansichten (Vorrunde ist vorbei)
-    if (finStage) return [...(finHasLive ? (["finLive"] as TvTab[]) : []), "finTable", "finBoard"];
+    if (finStage) return [...(finHasLive ? (["finLive"] as TvTab[]) : []), "finTable", "finBoard", "ticker"];
     const t: TvTab[] = [isMatchFormat ? "current" : "table"];
     if (isMatchFormat && hasArchive) t.push("archive");
     if (isMatchFormat && hasRace) t.push("race");
     if (hasSeries) t.push("series");
     t.push("players"); // 🃏 Spielerkarten (vorerst nur per Antippen)
     if (hasBalance) t.push("balance"); // 📈 Bilanz (nur per Antippen)
+    if (hasRanks) t.push("ranks"); // 🎖️ Ränge (nur per Antippen)
+    t.push("ticker"); // 📣 Live-Ticker groß (nur per Antippen)
     if (hasQr) t.push("qr"); // 📱 QR-Codes (nur per Antippen, nur mit Admin-Anmeldung)
     return t.length > 1 ? t : [];
-  }, [data, isFinished, isMatchFormat, hasArchive, superFinal, hasSeries, hasRace, hasQr, hasBalance, finStage, finHasLive]);
+  }, [data, isFinished, isMatchFormat, hasArchive, superFinal, hasSeries, hasRace, hasQr, hasBalance, hasRanks, finStage, finHasLive]);
 
   const [tvTab, setTvTab] = useState<TvTab>("current");
   const vtSupported = useViewTransitionSupport();
@@ -1342,7 +1355,7 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
       : isMatchFormat
       ? tabs.filter((t) => t === "current" || t === "race" || (betweenRounds && t === "players"))
       : tabs.filter((t) => t !== "series" && (t !== "players" || betweenRounds))
-  ).filter((t) => t !== "qr" && t !== "balance"); // 📱 QR-Codes + 📈 Bilanz nie automatisch
+  ).filter((t) => t !== "qr" && t !== "balance" && t !== "ranks" && t !== "ticker"); // 📱 QR-Codes + 📈 Bilanz + 🎖️ Ränge + 📣 Ticker nie automatisch
   // vor Runde 1 direkt die Karten zeigen; startet Runde 1, sofort zur Runde wechseln
   useEffect(() => {
     if (!data) return;
@@ -1873,6 +1886,17 @@ function TournamentTvPageInner({ params }: { params: { code: string } }) {
             <PlayerCardsTv code={code} />
           ) : activeTab === "balance" ? (
             <ScoreBalanceTv code={code} data={data as any} />
+          ) : activeTab === "ranks" ? (
+            <XpRankList code={code} players={qrPlayers} variant="tv" theme={(data as any)?.xp_rank_theme} />
+          ) : activeTab === "ticker" ? (
+            // 📣 nur der Live-Ticker, volle Breite, bis zum unteren Fensterrand
+            <div style={{ width: Math.max(1500, headerNeed) }}>
+              <FillHeightTicker minPx={600} scale={scale}>
+                {(px) => (
+                  <LiveTicker code={code} variant="tv" maxItems={50} scrollMaxPx={px} autoScroll={tickerAutoScroll} refreshMs={8000} soundOn={soundOn} />
+                )}
+              </FillHeightTicker>
+            </div>
           ) : activeTab === "qr" && qrLinks ? (
             <PlayerQrWall code={code} players={qrPlayers} links={qrLinks} />
           ) : FIN_VIEW[activeTab] && finStage ? (
@@ -2020,10 +2044,12 @@ function PlayerAvatar({
   row,
   size = "h-9 w-9 text-lg",
 }: {
-  row: { name: string; icon: string | null; color: string | null };
+  row: { id?: string; name: string; icon: string | null; color: string | null };
   size?: string;
 }) {
+  // 🎖️ Rang-Nummer 1–50 im Eckplättchen (lib/xpRanks) – braucht keinen Platz
   return (
+    <XpRankRing playerId={row.id} dark>
     <span
       className={`inline-flex shrink-0 items-center justify-center rounded-full ring-2 ring-white/20 ${size} ${
         row.color ? "" : "bg-white/10"
@@ -2032,6 +2058,7 @@ function PlayerAvatar({
     >
       {row.icon ? row.icon : <span className="text-[0.6em] font-bold text-white/80">{initials(row.name)}</span>}
     </span>
+    </XpRankRing>
   );
 }
 

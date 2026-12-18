@@ -91,6 +91,7 @@ export default function PhoneWelcomeCard({ code, token, data, meId }: { code: st
   const tipsOn = data.tips_enabled === true;
 
   const lines: { icon: string; text: React.ReactNode }[] = [];
+  if (card.jubilee) lines.push({ icon: "🎉", text: <>Heute spielst du dein <b>{card.jubilee}. Turnier</b> – Jubiläum!</> });
   if (!returner) {
     if (card.firstHere) lines.push({ icon: "🎉", text: "Dein erstes Turnier hier – viel Spaß!" });
     else if (card.streak >= 2) lines.push({ icon: "🔥", text: <><b>{card.streak}. Turnier in Folge</b> – stark!</> });
@@ -105,6 +106,33 @@ export default function PhoneWelcomeCard({ code, token, data, meId }: { code: st
           {card.last.highlight ? <> · {card.last.highlight}</> : null}
         </>
       ),
+    });
+  if (card.eloField)
+    lines.push({
+      icon: "📈",
+      text:
+        card.eloField.rank === 1 ? (
+          <>Nach Elo bist du heute <b>der Favorit</b> – alle wollen dich schlagen!</>
+        ) : (
+          <>
+            Nach Elo bist du heute <b>Nr. {card.eloField.rank} von {card.eloField.of}</b>
+            {card.eloField.rank === card.eloField.of ? " – zeig's ihnen als Außenseiter!" : "."}
+          </>
+        ),
+    });
+  if (card.recordHunt)
+    lines.push({
+      icon: "🏆",
+      text:
+        card.recordHunt.kind === "holder" ? (
+          <>
+            Auf <b>{card.recordHunt.machines.join(" und ")}</b> hältst du den Hausrekord – verteidige ihn!
+          </>
+        ) : (
+          <>
+            Dir fehlen nur <b>{fmt(card.recordHunt.gap)}</b> bis zum Hausrekord auf <b>{card.recordHunt.machine}</b>.
+          </>
+        ),
     });
   if (card.newMachines.length)
     lines.push({ icon: "🌟", text: <>Neu für dich heute: <b>{card.newMachines.join(", ")}</b></> });
@@ -196,10 +224,83 @@ export default function PhoneWelcomeCard({ code, token, data, meId }: { code: st
           </div>
         ) : null}
 
+        {card.sternAsk ? <SternNameAsk code={code} token={token} /> : null}
+
         <button type="button" className="mt-4 w-full rounded-2xl bg-neutral-900 py-3 text-base font-bold text-white" onClick={close}>
           Los geht&apos;s! 🕹️
         </button>
       </div>
+    </div>
+  );
+}
+
+/** ⭐ Stern-Namen eintragen (nur wenn die Location Stern-Flipper hat und noch keiner hinterlegt ist).
+ *  Speichern: /api/public/me/stern-name – danach ordnet der Stern-Abgleich die Scores zu (auch schon gespielte). */
+function SternNameAsk({ code, token }: { code: string; token: string }) {
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
+
+  async function save() {
+    const name = value.trim();
+    if (name.length < 2 || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await fetch("/api/public/me/stern-name", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, t: token, sternUsername: name }),
+      });
+      const j = await r.json().catch(() => null);
+      if (j?.ok) setSaved(String(j.sternUsername ?? name));
+      else setError(String(j?.error ?? `Fehler ${r.status}`));
+    } catch {
+      setError("Keine Verbindung – bitte noch einmal versuchen.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (saved)
+    return (
+      <div className="mt-3 rounded-2xl bg-emerald-50 p-3 text-sm text-emerald-800 ring-1 ring-emerald-200">
+        ✅ Stern-Name <b>{saved}</b> gespeichert – deine Scores von den Stern-Flippern werden jetzt automatisch übernommen, du musst sie nur noch bestätigen.
+      </div>
+    );
+
+  return (
+    <div className="mt-3 rounded-2xl bg-sky-50 p-3 ring-1 ring-sky-200">
+      <div className="text-sm font-bold">⭐ Hast du ein Stern Insider Connected-Konto?</div>
+      <div className="mt-0.5 text-xs text-neutral-600">
+        Dann schreib deinen Stern-Namen hier rein. Deine Scores werden dann für das Turnier automatisch übernommen – du musst sie nur noch bestätigen.
+      </div>
+      <div className="mt-2 flex gap-2">
+        <input
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void save();
+          }}
+          placeholder="Stern-Name"
+          maxLength={60}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          className="min-w-0 flex-1 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-base"
+        />
+        <button
+          type="button"
+          disabled={busy || value.trim().length < 2}
+          onClick={() => void save()}
+          className="shrink-0 rounded-xl bg-sky-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-40"
+        >
+          {busy ? "…" : "Speichern"}
+        </button>
+      </div>
+      {error ? <div className="mt-1 text-xs font-semibold text-red-600">{error}</div> : null}
+      <div className="mt-1 text-[11px] text-neutral-400">Kein Konto? Einfach leer lassen.</div>
     </div>
   );
 }

@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import type { BestMachine, PlayerCard } from "@/lib/playerCards";
 import { solidColor } from "@/lib/playerColor";
 import { useBadgeOn } from "@/components/DisplayDevice";
+import XpRankRing from "@/components/XpRankRing"; // ⭐ Rang-Stern am Symbol
 
 const REFRESH_MS = 5 * 60_000;
 const PAGE_SIZE = 4;
@@ -196,6 +197,8 @@ export function PlayerTradingCard({ card, light = false }: { card: PlayerCard; l
 
       {/* Avatar */}
       <div className="relative mx-auto mt-4">
+        {/* ⭐ Rang-Stern unten rechts am Symbol (Handy: antippen zeigt den Rang) */}
+        <XpRankRing playerId={card.isBot ? null : card.playerId} badge="xl" dark={!light} tap={light}>
         <div
           className={`flex h-36 w-36 items-center justify-center overflow-hidden rounded-full text-7xl ring-4 ${t.ring}`}
           style={{ background: card.color || accent }}
@@ -209,6 +212,7 @@ export function PlayerTradingCard({ card, light = false }: { card: PlayerCard; l
             <span className={`text-5xl font-black ${t.initials}`}>{initials(card.name)}</span>
           )}
         </div>
+        </XpRankRing>
       </div>
 
       <div className="relative mt-3 truncate text-center text-3xl font-black tracking-tight" title={card.name}>

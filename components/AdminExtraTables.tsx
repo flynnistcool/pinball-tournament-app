@@ -1,7 +1,7 @@
 "use client";
 
 // 📊 Zusatz-Tabellen unter dem Turnier (Admin, neben Turnierpunkte/Highscores):
-//   📈 Elo heute · 🎰 Flipper heute · 🔥 Serien heute · 🚀 Aufholjagd · 🔮 Tipp-Rangliste  (👥 Gleiche Turnierrunde → AdminTournamentPoints)
+//   📈 Elo heute · 🎰 Flipper heute · 🧮 Score-Summen · 🔥 Serien heute · 🚀 Aufholjagd · 🔮 Tipp-Rangliste  (👥 Gleiche Turnierrunde → AdminTournamentPoints)
 // Flipper/Serien/Aufholjagd werden aus den Turnierdaten gerechnet (kein Abruf).
 // Elo + Tipp-Rangliste kommen von /api/tournaments/extra-tables – KEIN Zeit-Takt, nur bei ihrem Anlass:
 //   📈 Elo: Signal „pb:eloChanged“ (nach Elo-Rechnung im Admin), fertige Runden, Finale-Spiel entschieden, Turnierstatus
@@ -9,7 +9,7 @@
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Card, CardBody, CardHeader } from "@/components/ui";
-import { finaleSeriesGames, machinesToday, streaksToday } from "@/lib/adminExtraTables";
+import { finaleScoreSums, finaleSeriesGames, machinesToday, scoreSums, streaksToday } from "@/lib/adminExtraTables";
 import { finaleBalanceExtras } from "@/lib/finaleBalance";
 import { useFinalStageData } from "@/components/useFinalStageData";
 import type { EloToday, TipsBoard } from "@/lib/adminExtraTablesServer";
@@ -138,6 +138,15 @@ export default function AdminExtraTables({ code, data }: { code: string; data: a
     } as MmData);
   }, [data, fin]);
   const streaks = useMemo(() => (data ? streaksToday(data as MmData, finaleGames) : []), [data, finaleGames]);
+  // 🧮 Score-Summen (Vorrunde | Finale) – Spaltenkopf antippen = danach sortieren
+  const [sumSort, setSumSort] = useState<"prelim" | "finale">("prelim");
+  const sums = useMemo(() => (data ? scoreSums(data as MmData, finaleScoreSums(fin?.stage)) : []), [data, fin]);
+  const hasFinaleSums = sums.some((r) => r.finaleGames > 0);
+  const sumKey = hasFinaleSums ? sumSort : "prelim";
+  const sumsSorted = useMemo(
+    () => sums.slice().sort((a, b) => b[sumKey] - a[sumKey] || b.prelim - a.prelim || a.name.localeCompare(b.name)),
+    [sums, sumKey]
+  );
   const fmtName = String(data?.tournament?.format ?? "").toLowerCase();
   // 🚀 Aufholjagd: schlechtester Zwischenplatz → jetzt (gleiche Rechnung wie Rückblick + XP)
   const climbs = useMemo(() => {
@@ -258,6 +267,71 @@ export default function AdminExtraTables({ code, data }: { code: string; data: a
           </CardBody>
         </Card>
       ) : null}
+
+      {/* 🧮 Score-Summen */}
+      <Card>
+        <CardHeader>
+          <div className="font-semibold">🧮 Score-Summen</div>
+          <div className="mt-0.5 text-xs text-neutral-500">
+            Alle Scores je Spieler zusammengezählt{hasFinaleSums ? " – Vorrunde und Finale getrennt (Spaltenkopf antippen = sortieren)" : " (Vorrunde)"}
+          </div>
+        </CardHeader>
+        <CardBody>
+          {!sumsSorted.length ? (
+            <div className="text-sm text-neutral-500">Noch keine Scores.</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-xs text-neutral-500 border-b">
+                    <th className="py-1 pr-2">#</th>
+                    <th className="py-1 pr-2">Spieler</th>
+                    <th
+                      className={`py-1 pr-2 text-right ${hasFinaleSums ? "cursor-pointer select-none" : ""} ${sumKey === "prelim" ? "text-neutral-800" : ""}`}
+                      onClick={() => setSumSort("prelim")}
+                      title="Summe aller Scores in der Vorrunde"
+                    >
+                      Vorrunde{hasFinaleSums && sumKey === "prelim" ? " ▼" : ""}
+                    </th>
+                    {hasFinaleSums ? (
+                      <th
+                        className={`py-1 pr-2 text-right cursor-pointer select-none ${sumKey === "finale" ? "text-neutral-800" : ""}`}
+                        onClick={() => setSumSort("finale")}
+                        title="Summe aller Scores im Finale"
+                      >
+                        🏆 Finale{sumKey === "finale" ? " ▼" : ""}
+                      </th>
+                    ) : null}
+                  </tr>
+                </thead>
+                <tbody>
+                  {sumsSorted.map((r) => {
+                    const v = r[sumKey];
+                    const place = v > 0 ? 1 + sumsSorted.filter((o) => o[sumKey] > v).length : 0;
+                    return (
+                      <tr key={r.playerId} className={`border-b last:border-0 hover:bg-neutral-50 ${rowBg(place)}`}>
+                        {place ? <PlaceCell place={place} /> : <td className="py-1 pr-2 text-neutral-300">–</td>}
+                        <td className="py-1 pr-2">{r.name}</td>
+                        <td className="py-1 pr-2 text-right tabular-nums whitespace-nowrap">
+                          <span className={sumKey === "prelim" ? "font-semibold" : "text-neutral-600"}>{r.prelimGames ? fmt(r.prelim) : "—"}</span>
+                          {r.prelimGames ? <span className="ml-1 text-[11px] text-neutral-400">({r.prelimGames})</span> : null}
+                        </td>
+                        {hasFinaleSums ? (
+                          <td className="py-1 pr-2 text-right tabular-nums whitespace-nowrap">
+                            <span className={sumKey === "finale" ? "font-semibold" : "text-neutral-600"}>{r.finaleGames ? fmt(r.finale) : "—"}</span>
+                            {r.finaleGames ? <span className="ml-1 text-[11px] text-neutral-400">({r.finaleGames})</span> : null}
+                          </td>
+                        ) : null}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              <div className="mt-1 text-[11px] text-neutral-400">In Klammern: Anzahl der Spiele mit Score.</div>
+            </div>
+          )}
+        </CardBody>
+      </Card>
 
       {/* 🔥 Serien heute */}
       <Card>

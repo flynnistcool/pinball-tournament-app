@@ -169,6 +169,7 @@ import DisplayWaveButton from "@/components/DisplayWaveButton";
 import LightControlButton from "@/components/LightControlButton";
 import MatchRecordsLine, { PersonalBestLine } from "@/components/MatchRecordsLine";
 import PlayerMachineHistory from "@/components/PlayerMachineHistory";
+import XpRankRing from "@/components/XpRankRing"; // 🎖️ Rang-Ring ums Spieler-Symbol
 import ScoreFormWatcher from "@/components/ScoreFormWatcher";
 import EloCalculator from "@/components/EloCalculator";
 import MatchAnalysis from "@/components/MatchAnalysis";
@@ -5443,12 +5444,15 @@ function MiniLeaderboard({
                     })()}
                   </div>
                   <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                    {/* 🎖️ Rang-Nummer im Eckplättchen; Antippen zeigt den Rang (braucht keinen Platz) */}
+                    <XpRankRing playerId={r.isPlaceholder ? null : String(r.id ?? r.player_id ?? "")} code={code} tap badge="sm">
                     <span
                       className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border bg-white/70 text-xs"
                       style={color ? { background: color } : {}}
                     >
                       {emoji || initials}
                     </span>
+                    </XpRankRing>
                     <span className={"truncate font-medium" + ((finalChances as any)[String(r.id)] === "out" ? " text-neutral-400" : "")}>{r.name}</span>
                     {(finalChances as any)[String(r.id)] === "safe" ? (
                       <span className="shrink-0 text-xs" title={`${oddsWhat} rechnerisch sicher – egal wie die restlichen Flipper ausgehen`}>🔒</span>

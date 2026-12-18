@@ -17,7 +17,7 @@ import { closeChancesOf } from "@/lib/closeMatch";
 import { splitFormLine } from "@/lib/scoreForm";
 
 const FOR_ALL = new Set(["record", "month", "flawless"]);
-const FOR_ME = new Set(["scoreForm", "personal", "wins", "streak", "streakEnd", "unbeaten", "unbeatenEnd", "leader", "upset", "photo", "blowout", "revenge", "premiere", "premiereWin", "eloMark", "closeMatch", "scoreThanks", "scoreHelper", "scoreTip", "titleDefender", "superfinalStart", "superfinalGame", "superfinalChampion"]);
+const FOR_ME = new Set(["scoreForm", "personal", "wins", "streak", "streakEnd", "unbeaten", "unbeatenEnd", "leader", "upset", "photo", "blowout", "revenge", "premiere", "premiereWin", "eloMark", "closeMatch", "scoreThanks", "scoreHelper", "scoreTip", "titleDefender", "superfinalStart", "superfinalGame", "superfinalChampion", "rankUp"]);
 
 const fmt = (n: unknown) => (typeof n === "number" ? n.toLocaleString("de-DE") : String(n ?? ""));
 
@@ -39,6 +39,7 @@ const TONE: Record<string, string> = {
   premiere: "border-pink-200 bg-pink-50 text-pink-900",
   premiereWin: "border-amber-200 bg-gradient-to-r from-fuchsia-50 to-amber-50 text-amber-900",
   eloMark: "border-emerald-200 bg-emerald-50 text-emerald-900",
+  rankUp: "border-amber-300 bg-gradient-to-r from-amber-50 to-yellow-100 text-amber-900",
   scoreForm: "border-indigo-200 bg-indigo-50 text-indigo-900",
   closeMatch: "border-amber-200 bg-amber-50 text-amber-900",
   titleDefender: "border-indigo-200 bg-indigo-50 text-indigo-900",
@@ -133,6 +134,11 @@ function cardText(x: FeedItem, me: boolean, meId?: string): { title: string; tex
               ? `Erstes Spiel an ${machine} und gleich gewonnen – mit ${fmt(d.score)} Punkten!`
               : `Erstes Spiel an ${machine} und gleich gewonnen!`
             : x.body,
+      };
+    case "rankUp":
+      return {
+        title: "⬆️ Aufstieg!",
+        text: d.label ? `Du bist jetzt ${String(d.label)}${d.xp != null ? ` – ${fmt(d.xp)} XP` : ""}.` : x.body,
       };
     case "eloMark":
       return {
