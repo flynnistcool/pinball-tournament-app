@@ -21,6 +21,7 @@ import { loadMachineRecords, loadPriorWins, loadStartElo } from "@/lib/feedConte
 import { NOTIFICATION_SETTINGS_KEY, normalizeNotificationSettings, notifSetting, serverFeedOn } from "@/lib/notifications";
 import type { MmData } from "@/lib/myMatch";
 import { postIfpaRankNews } from "@/lib/ifpaFeed";
+import { postWelcomeBackNews } from "@/lib/welcomeBackFeedServer";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -119,6 +120,16 @@ export async function POST(req: Request) {
   // 🌍 IFPA-Rang-Änderungen der Mitspieler (einmal je Änderung, nur laufende Turniere, nicht im Abenteuer)
   if (!dry && t.status !== "finished" && !isAdv && notifSetting(settings, "ifpaRank", "ticker").enabled) {
     await postIfpaRankNews(sb, tid, (pl.data ?? []) as { id: string; name: string | null; profile_id: string | null }[]);
+  }
+
+  // 👋 Willkommen zurück (einmal je Rückkehrer, nur laufende Turniere, nicht im Abenteuer) – reine Anzeige, XP kommen woanders her
+  if (!dry && t.status !== "finished" && !isAdv && notifSetting(settings, "welcomeBack", "ticker").enabled) {
+    await postWelcomeBackNews(
+      sb,
+      { id: tid, location_id: t.location_id ? String(t.location_id) : null },
+      (pl.data ?? []) as { id: string; name: string | null; profile_id: string | null }[],
+      existing
+    ).catch(() => 0);
   }
 
   // Zusatzdaten (Schritt 2: Highscores, Premiere, Matchsiege, Elo) – nur laden, wenn wirklich nachgerechnet wird

@@ -67,6 +67,7 @@ import RankChangeBadge from "@/components/RankChangeBadge";
 import EloChangePopup from "@/components/EloChangePopup"; // 📈 eigene Elo-Änderung nach Runde / Finale-Spiel
 import PhoneTips from "@/components/PhoneTips"; // 🔮 Tippspiel
 import XpRankCard from "@/components/XpRankCard"; // ⭐ Rang + XP
+import PhoneWelcomeCard from "@/components/PhoneWelcomeCard"; // 📱 Begrüßung / 👋 Willkommen zurück
 import PhoneTipNotices from "@/components/PhoneTipNotices"; // 🔮 Tippspiel-Einblendungen (Ergebnis, Erinnerung, Bilanz)
 import PhoneFinale, { PhoneFinaleBoard, PhoneKoTree } from "@/components/PhoneFinale"; // 🏆 neues Finale (nur anzeigen)
 import { useFinalStageData } from "@/components/useFinalStageData";
@@ -228,6 +229,8 @@ export default function PlayerPhone({ code, token }: { code: string; token: stri
       {finished ? null : (
         <PhoneFeedCards code={code} meId={String(me.playerId)} paused={phRivEvents.events.length > 0} />
       )}
+      {/* 📱 Begrüßung beim Turnierstart bzw. 👋 Willkommen zurück – einmal je Turnier, bleibt bis Wegdrücken */}
+      {finished ? null : <PhoneWelcomeCard code={code} token={token} data={data as any} meId={String(me.playerId)} />}
       {/* 🔮 Tippspiel: eigener Tipp entschieden, Erinnerung, Bilanz am Ende (auch nach Turnierende) */}
       {tipsOn ? (
         <PhoneTipNotices

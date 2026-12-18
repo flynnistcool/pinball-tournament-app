@@ -511,6 +511,23 @@ export const NOTIFICATIONS: readonly NotificationDef[] = [
     devices: { phone: PHONE_ME },
   },
   {
+    id: "welcomeCard",
+    icon: "📱",
+    title: "Begrüßung beim Turnierstart",
+    when: "Einmal je Turnier beim Öffnen des Handys: Serie, letztes Turnier, Leaderboard vom letzten Mal (nur heute Anwesende), neue Flipper, Lieblingsflipper, Erzfeind, XP bis zum nächsten Rang, Tipps",
+    devices: { phone: { where: "große Karte", seconds: null, sound: SILENT, note: "nur für einen selbst · bleibt bis Wegdrücken" } },
+  },
+  {
+    id: "welcomeBack",
+    icon: "👋",
+    title: "Willkommen zurück",
+    when: "Jemand spielt nach mind. 60 Tagen UND 6 verpassten Turnieren an dieser Location wieder mit (+20 XP – die Meldung selbst bringt keine XP)",
+    devices: {
+      ticker: TICKER,
+      phone: { where: "große Karte (statt der normalen Begrüßung)", seconds: null, sound: SILENT, note: "nur der Rückkehrer · bleibt bis Wegdrücken" },
+    },
+  },
+  {
     id: "eloChange",
     icon: "📈",
     title: "Elo-Änderungen (Popup)",
@@ -935,6 +952,8 @@ const SCOPE_OF: Record<string, NotifScope> = {
   tipResult: "spieler",
   tipReminder: "turnier",
   tipSummary: "spieler",
+  welcomeCard: "spieler",
+  welcomeBack: "spieler",
   eloChange: "turnier",
   roundDone: "turnier",
   tournamentEnd: "turnier",

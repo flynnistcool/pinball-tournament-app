@@ -11,6 +11,7 @@ import { loadEloToday, loadTipsBoard } from "@/lib/adminExtraTablesServer";
 import { loadMachineRecords, loadPriorWins, loadStartElo } from "@/lib/feedContextServer";
 import { feedCandidates, type FeedContext } from "@/lib/feedReplay";
 import { climbGains } from "@/lib/tournamentRecap";
+import { asXpLocationList, loadLocationTournaments } from "@/lib/locationHistoryServer";
 import type { MmData } from "@/lib/myMatch";
 import {
   XP_CLIMB,
@@ -29,7 +30,6 @@ import {
   type XpEloStep,
   type XpEvent,
   type XpKind,
-  type XpLocationTournament,
   type XpMatchEntry,
 } from "@/lib/xpRules";
 
@@ -285,40 +285,8 @@ export async function computeTournamentXp(sb: Sb, filter: { code?: string; id?: 
   // ---- 👋 Willkommen zurück (Turniere dieser Location; die Ticker-Meldung bringt NIE extra XP) ----
   if (t.location_id) {
     try {
-      const { data: locTs } = await sb
-        .from("tournaments")
-        .select("id, created_at, status")
-        .eq("location_id", t.location_id)
-        .lte("created_at", t.created_at ?? new Date().toISOString())
-        .order("created_at");
-      const tl = ((locTs ?? []) as { id: string; created_at: string | null; status: string | null }[]).filter(
-        (x) => String(x.id) === tid || x.status === "finished"
-      );
-      // Abenteuer/Arcade ausschließen (Spalten fehlen evtl. → dann ohne)
-      let soloIds = new Set<string>();
-      const sr = await sb.from("tournaments").select("id, adventure_run_id, arcade_mode").eq("location_id", t.location_id);
-      if (!sr.error)
-        soloIds = new Set(
-          ((sr.data ?? []) as { id: string; adventure_run_id: string | null; arcade_mode: boolean | null }[])
-            .filter((x) => x.adventure_run_id || x.arcade_mode)
-            .map((x) => String(x.id))
-        );
-      const keep = tl.filter((x) => !soloIds.has(String(x.id)));
-      const lp = await fetchAllIn<{ tournament_id: string; profile_id: string | null }>(
-        keep.map((x) => String(x.id)),
-        (chunk) => sb.from("players").select("tournament_id, profile_id").in("tournament_id", chunk).order("tournament_id")
-      );
-      const profsByT = new Map<string, Set<string>>();
-      for (const p of lp.data) {
-        if (!p.profile_id || isExcludedProfile(ex, String(p.profile_id))) continue;
-        const set = profsByT.get(String(p.tournament_id)) ?? new Set<string>();
-        set.add(String(p.profile_id));
-        profsByT.set(String(p.tournament_id), set);
-      }
-      const list: XpLocationTournament[] = keep
-        .map((x) => ({ id: String(x.id), at: x.created_at, profiles: Array.from(profsByT.get(String(x.id)) ?? []) }))
-        .filter((x) => x.profiles.length >= 2);
-      for (const e of welcomeBackEvents(list)) if (e.tournamentId === tid) push(e.profileId, "welcomeBack", e.xp, e.note);
+      const loc = await loadLocationTournaments(sb, { id: tid, location_id: String(t.location_id), created_at: t.created_at }, ex);
+      for (const e of welcomeBackEvents(asXpLocationList(loc))) if (e.tournamentId === tid) push(e.profileId, "welcomeBack", e.xp, e.note);
     } catch (e) {
       notes.push(`Willkommen zurück: ${e instanceof Error ? e.message : String(e)}`);
     }

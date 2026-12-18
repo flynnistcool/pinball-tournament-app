@@ -141,6 +141,8 @@ export type XpEvent = {
   at: string | null;
   /** kurzer Hinweis, z. B. „Platz 2 von 4“ */
   note?: string;
+  /** 👋 Willkommen zurück: Tage seit dem letzten Mal + dort verpasste Turniere */
+  meta?: { days: number; missed: number };
 };
 
 // ── 🎯 Platz je Match ────────────────────────────────────────────────────────
@@ -229,7 +231,7 @@ export function welcomeBackEvents(list: readonly XpLocationTournament[]): XpEven
         const b = new Date(String(t.at ?? "")).getTime();
         const days = Number.isFinite(a) && Number.isFinite(b) ? Math.floor((b - a) / 86_400_000) : 0;
         if (missed >= XP_WELCOME_MIN_MISSED && days >= XP_WELCOME_MIN_DAYS) {
-          out.push({ profileId: prof, kind: "welcomeBack", xp: XP_WELCOME_BACK, tournamentId: t.id, at: t.at, note: `nach ${days} Tagen, ${missed} Turniere verpasst` });
+          out.push({ profileId: prof, kind: "welcomeBack", xp: XP_WELCOME_BACK, tournamentId: t.id, at: t.at, note: `nach ${days} Tagen, ${missed} Turniere verpasst`, meta: { days, missed } });
         }
       }
       last.set(prof, i);

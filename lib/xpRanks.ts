@@ -78,6 +78,24 @@ export const XP_RANK_THEMES: readonly XpRankTheme[] = [
     names: ["Schneeflocke", "Plätzchenbäcker", "Wichtel", "Geschenke-Elf", "Oberelf", "Rentier", "Schlittenlenker", "Weihnachtsengel", "Christkind", "Weihnachtsmann"],
   },
   {
+    id: "fantasy",
+    label: "Fantasy",
+    icon: "🧙",
+    names: ["Dorftrottel", "Stallbursche", "Abenteurer", "Schwertkämpfer", "Held", "Paladin", "Magier", "Erzmagier", "Drachenreiter", "Drachentöter"],
+  },
+  {
+    id: "halloween",
+    label: "Halloween",
+    icon: "🎃",
+    names: ["Kürbis", "Verkleidetes Kind", "Süßes-Sammler", "Gespenst", "Skelett", "Werwolf", "Hexe", "Vampir", "Kürbiskönig", "Herr der Gruft"],
+  },
+  {
+    id: "silvester",
+    label: "Silvester",
+    icon: "🎆",
+    names: ["Wunderkerze", "Knallerbse", "Tischfeuerwerk", "Böller", "Rakete", "Batterie", "Sektkorken", "Bleigießer", "Mitternachtsheld", "Feuerwerksmeister"],
+  },
+  {
     id: "metal",
     label: "Heavy Metal",
     icon: "🤘",

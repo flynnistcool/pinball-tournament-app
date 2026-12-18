@@ -6,7 +6,8 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { XP_KIND_INFO, type XpKind } from "@/lib/xpRules";
 import type { XpProbePlayer, XpProbeResult } from "@/lib/xpProbeServer";
-import { XP_RANK_NAMES, XP_RANK_THEMES, XP_RANK_THRESHOLDS, xpRank, xpRankTheme } from "@/lib/xpRanks";
+import { XP_RANK_NAMES, XP_RANK_THRESHOLDS, xpRank } from "@/lib/xpRanks";
+import { XpThemePicker } from "@/components/XpAdminPanel";
 import type { XpRebuildResult } from "@/lib/xpBookingServer";
 
 const fmt = (n: number) => Number(n ?? 0).toLocaleString("de-DE");
@@ -68,7 +69,7 @@ export default function XpProbePage() {
     <div className="mx-auto max-w-[1400px] p-4 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-xl font-bold">⭐ XP-Probe-Rechnung</h1>
-        <ThemePicker />
+        <XpThemePicker />
       </div>
       <p className="mt-1 text-neutral-600">
         Alle beendeten Turniere nach den festgelegten Regeln nachgerechnet. Diese Tabelle speichert nichts – gespeichert wird beim Turnier-Beenden bzw. über „💾 XP von Anfang an neu rechnen“. Spieler antippen = Aufschlüsselung je Turnier darunter.
@@ -391,38 +392,3 @@ function RebuildCard() {
   );
 }
 
-/** 🎭 globales Rang-Thema – gilt überall (Admin, Handy, Profil) */
-function ThemePicker() {
-  const [theme, setTheme] = useState<string | null | undefined>(undefined);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    fetch(`/api/xp/theme?_ts=${Date.now()}`, { cache: "no-store" })
-      .then((r) => r.json())
-      .then((j) => j?.ok && setTheme(j.theme ?? null))
-      .catch(() => {});
-  }, []);
-  async function save(id: string) {
-    setBusy(true);
-    try {
-      const r = await fetch("/api/xp/theme", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ theme: id }) });
-      const j = await r.json().catch(() => null);
-      if (!j?.ok) alert(`⚠️ ${String(j?.error ?? `Fehler ${r.status}`)}`);
-      else setTheme(j.theme ?? null);
-    } finally {
-      setBusy(false);
-    }
-  }
-  if (theme === undefined) return null;
-  return (
-    <label className="flex items-center gap-2 text-xs text-neutral-600" title="gilt überall (Admin, Handy, Profil), bis du es zurückstellst">
-      🎭 Rang-Namen
-      <select className="rounded-md border bg-white px-2 py-1 text-sm" value={xpRankTheme(theme).id} disabled={busy} onChange={(e) => save(e.target.value)}>
-        {XP_RANK_THEMES.map((th) => (
-          <option key={th.id} value={th.id}>
-            {th.icon} {th.label}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}

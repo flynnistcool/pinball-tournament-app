@@ -7,6 +7,7 @@ import UsersAdmin from "@/components/UsersAdmin";
 import NotificationsOverview from "@/components/NotificationsOverview";
 import AdminSection, { useAccordion } from "@/components/AdminSection";
 import AdventureMapsAdmin from "@/components/AdventureMapsAdmin";
+import XpAdminPanel from "@/components/XpAdminPanel";
 
 /**
  * Admin-only tab content – als Ziehharmonika (immer nur ein Oberpunkt offen, das Gerät merkt sich welcher).
@@ -79,6 +80,17 @@ export default function AdminTab() {
           onToggle={toggle}
         >
           <NotificationsOverview />
+        </AdminSection>
+
+        <AdminSection
+          id="xp"
+          icon="⭐"
+          title="XP & Ränge"
+          hint="🎭 Rang-Namen (Star Wars, Star Trek, X-Men, …) für alle umstellen · XP-Übersicht und neu rechnen"
+          open={openId === "xp"}
+          onToggle={toggle}
+        >
+          <XpAdminPanel />
         </AdminSection>
 
         <AdminSection
