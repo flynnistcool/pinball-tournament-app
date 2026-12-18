@@ -65,6 +65,28 @@ export default function RecapPage({ params }: { params: { code: string } }) {
 
   const recap = useMemo(() => (data ? tournamentRecap(data, data.final ?? null) : null), [data]);
 
+  // 🔮 Orakel des Abends + ⭐ Meiste XP (Platz 1 der Admin-Tabellen; eine Abfrage beim Öffnen)
+  const [extras, setExtras] = useState<{
+    tips: { playerId: string; name: string; points: number; hits: number; tips: number }[] | null;
+    xp: { playerId: string; name: string; total: number; top: { icon: string; label: string; xp: number }[] }[] | null;
+  } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`/api/public/recap-extras?code=${encodeURIComponent(code)}`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((j) => {
+        if (!cancelled && j?.ok) setExtras({ tips: j.tips ?? null, xp: j.xp ?? null });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [code]);
+  const personOf = (playerId: string, name: string) => {
+    const r = recap?.standings.find((x) => x.id === playerId);
+    return r ? { id: r.id, name: r.name, icon: r.icon, color: r.color } : { id: playerId, name, icon: null, color: null };
+  };
+
   async function share() {
     const url = window.location.href;
     const title = `Rückblick: ${recap?.name ?? "Flipper-Turnier"}`;
@@ -208,15 +230,23 @@ export default function RecapPage({ params }: { params: { code: string } }) {
           </div>
 
           {recap.duel ? (
-            <Tile emoji="⚔️" title="Duell des Abends">
-              <div className="flex items-center justify-between gap-2">
-                <span className="min-w-0 flex-1 truncate text-right text-lg font-black">{recap.duel.a}</span>
-                <span className="shrink-0 rounded-lg bg-neutral-900 px-3 py-1 text-lg font-black tabular-nums text-white">
-                  {recap.duel.winsA} : {recap.duel.winsB}
-                </span>
-                <span className="min-w-0 flex-1 truncate text-lg font-black">{recap.duel.b}</span>
+            <Tile emoji="⚔️" title={(recap.duelsTied?.length ?? 0) > 1 ? "Duelle des Abends" : "Duell des Abends"}>
+              <div className="space-y-2">
+                {(recap.duelsTied?.length ? recap.duelsTied : [recap.duel]).slice(0, 3).map((d, i) => (
+                  <div key={`${d.a}|${d.b}|${i}`} className="flex items-center justify-between gap-2">
+                    <span className="min-w-0 flex-1 truncate text-right text-lg font-black">{d.a}</span>
+                    <span className="shrink-0 rounded-lg bg-neutral-900 px-3 py-1 text-lg font-black tabular-nums text-white">
+                      {d.winsA} : {d.winsB}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-lg font-black">{d.b}</span>
+                  </div>
+                ))}
               </div>
-              <div className="mt-1 text-center text-xs text-neutral-500">{recap.duel.games} direkte Begegnungen</div>
+              <div className="mt-1 text-center text-xs text-neutral-500">
+                {recap.duel.games} direkte Begegnungen
+                {(recap.duelsTied?.length ?? 0) > 1 ? " · gleiche Bilanz" : ""}
+                {(recap.duelsTied?.length ?? 0) > 3 ? ` · + ${recap.duelsTied.length - 3} weitere` : ""}
+              </div>
             </Tile>
           ) : null}
 
@@ -229,7 +259,7 @@ export default function RecapPage({ params }: { params: { code: string } }) {
             </Tile>
           ) : null}
 
-          {recap.winStreak || recap.steady ? (
+          {recap.winStreak || recap.steady || recap.constant?.players.length ? (
             <div className="grid grid-cols-2 gap-3">
               {recap.winStreak ? (
                 <Tile emoji="🔥" title="Siegesserie">
@@ -242,9 +272,29 @@ export default function RecapPage({ params }: { params: { code: string } }) {
                   </div>
                 </Tile>
               ) : null}
-              {recap.steady ? (
+              {recap.constant?.players.length ? (
+                // 🧊 nach jedem Durchgang/jeder Runde derselbe Platz im Leaderboard
                 <Tile emoji="🧊" title="Mister Konstant">
-                  <div className="text-lg font-black leading-tight">{recap.steady.name}</div>
+                  <div className="space-y-1">
+                    {recap.constant.players.map((p) => (
+                      <div key={p.id} className="leading-tight">
+                        <div className="text-lg font-black">{p.name}</div>
+                        <div className="text-sm text-neutral-500">
+                          durchgehend Platz {p.place}
+                          {p.place === 1 ? " · 🏁 Start-Ziel-Sieg" : ""}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-1 text-xs text-neutral-400">
+                    nach jedem {recap.rotation ? "Durchgang" : "Runde"} von {recap.constant.fromStep} bis {recap.constant.toStep}
+                  </div>
+                </Tile>
+              ) : recap.steady ? (
+                <Tile emoji="🧊" title="Mister Konstant">
+                  <div className="text-lg font-black leading-tight">
+                    {(recap.steadyTied?.length ? recap.steadyTied : [recap.steady]).map((p) => p.name).join(" · ")}
+                  </div>
                   <div className="text-sm text-neutral-500">
                     {recap.steady.lasts === 0 ? "nie Letzter" : `nur ${recap.steady.lasts}× Letzter`} in {recap.steady.games} Spielen
                   </div>
@@ -279,6 +329,53 @@ export default function RecapPage({ params }: { params: { code: string } }) {
                     <span className="font-bold text-emerald-600">+{recap.eloWinner.delta}</span> → Elo {recap.eloWinner.now}
                   </div>
                 </div>
+              </div>
+            </Tile>
+          ) : null}
+
+          {extras?.tips?.length ? (
+            <Tile emoji="🔮" title="Orakel des Abends">
+              <div className="space-y-2">
+                {extras.tips.map((w) => (
+                  <div key={w.playerId} className="flex items-center gap-3">
+                    <Face p={personOf(w.playerId, w.name)} />
+                    <div>
+                      <div className="text-lg font-black">{w.name}</div>
+                      <div className="text-sm text-neutral-500">
+                        <span className="font-bold text-violet-600">{w.points.toLocaleString("de-DE")} Tipp-Punkte</span> · {w.hits} von {w.tips} richtig
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Tile>
+          ) : null}
+
+          {extras?.xp?.length ? (
+            <Tile emoji="⭐" title="Meiste XP">
+              <div className="space-y-2">
+                {extras.xp.map((w) => (
+                  <div key={w.playerId} className="flex items-center gap-3">
+                    <Face p={personOf(w.playerId, w.name)} />
+                    <div className="min-w-0">
+                      <div className="text-lg font-black">{w.name}</div>
+                      <div className="text-sm text-neutral-500">
+                        <span className="font-bold text-amber-600">{w.total.toLocaleString("de-DE")} XP</span>
+                        {w.top.length ? (
+                          <span>
+                            {" "}
+                            ·{" "}
+                            {w.top.map((k) => (
+                              <span key={k.label} className="mr-1.5 whitespace-nowrap" title={k.label}>
+                                {k.icon} {k.xp}
+                              </span>
+                            ))}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+                ))}
               </div>
             </Tile>
           ) : null}

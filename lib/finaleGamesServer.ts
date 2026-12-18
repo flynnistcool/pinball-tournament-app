@@ -237,3 +237,23 @@ export async function loadFinaleGamesForElo(sb: Sb, tournamentId: string): Promi
   );
   return { enabled, games };
 }
+
+/**
+ * ⭐ XP heute (Admin): Spiele des NEUESTEN Finales eines Turniers – auch während es läuft, unabhängig vom Elo-Schalter,
+ * ohne Zwischenspeicher. Fehlende Tabellen → leer; andere Ladefehler werden geworfen.
+ */
+export async function loadFinaleGamesLive(sb: Sb, tournamentId: string): Promise<FinaleGameCore[]> {
+  const r: any = await sb
+    .from("final_stages")
+    .select("id, tournament_id, kind")
+    .eq("tournament_id", tournamentId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (r.error) {
+    if (missingTable(String(r.error.message))) return [];
+    throw new Error(`Finale laden fehlgeschlagen: ${r.error.message}`);
+  }
+  if (!r.data) return [];
+  return loadCore(sb, [{ id: String(r.data.id), tournamentId: String(r.data.tournament_id), kind: String(r.data.kind ?? "") }], true);
+}

@@ -30,6 +30,8 @@ export type TournamentRecap = {
   leadChanges: number;
   steps: number;
   duel: { a: string; b: string; winsA: number; winsB: number; games: number } | null;
+  /** ⚔️ alle Paare mit GENAU so vielen Begegnungen + gleich knapper Bilanz wie `duel` (inkl. `duel` zuerst, Führender zuerst) */
+  duelsTied: { a: string; b: string; winsA: number; winsB: number; games: number }[];
   eloWinner: (RecapPerson & { delta: number; now: number }) | null;
   facts: { players: number; games: number; machines: number; scoreSum: number };
   /** 📋 Endstand wie im Live-Leaderboard (ohne Platzhalter) */
@@ -42,6 +44,11 @@ export type TournamentRecap = {
   paused: { name: string; count: number }[];
   /** 🧊 am seltensten Letzter (mind. 3 Spiele) */
   steady: (RecapPerson & { lasts: number; games: number }) | null;
+  /** 🧊 alle gleichauf mit `steady` (gleich oft Letzter bei gleich vielen Spielen), `steady` zuerst */
+  steadyTied: (RecapPerson & { lasts: number; games: number })[];
+  /** 🧊 Mister Konstant: im Leaderboard nach JEDEM Durchgang/jeder Runde derselbe Platz (Platz-Verlauf ab meaningfulStepFrom,
+   *  mind. 3 gezählte Schritte); ohne Bots. fromStep/toStep 1-basiert */
+  constant: { fromStep: number; toStep: number; players: (RecapPerson & { place: number })[] };
   /** ⚡ die 5 knappsten Abstände zwischen zwei Nachbar-Plätzen (in % des höheren Scores, über alle Flipper) */
   closest: {
     machine: string;
@@ -67,6 +74,40 @@ function placesOf(points: Record<string, number>, ids: string[]): Map<string, nu
     out.set(id, 1 + ids.filter((o) => (points[o] ?? 0) > v).length);
   }
   return out;
+}
+
+/**
+ * Ab welchem Schritt (0-basiert) sind Zwischenplätze aussagekräftig? (Nutzer 2026-12-18)
+ * Round the Pinball: ab Durchgang 3 – nach Durchgang 1 ist jeder allein an seinem Flipper (alle „Platz 1“),
+ * nach Durchgang 2 gibt es nur Gewinner/Verlierer des ersten Duells. Matchplay & Co.: ab Runde 2.
+ * Gilt für 🚀 Aufholjagd und 🧊 Mister Konstant.
+ */
+export function meaningfulStepFrom(rotation: boolean): number {
+  return rotation ? 2 : 1;
+}
+
+/**
+ * 🚀 Aufholjagd je Spieler (gleiche Rechnung wie „Größte Aufholjagd“ unten): schlechtester Zwischenplatz nach
+ * irgendeinem Durchgang/irgendeiner Runde (ab meaningfulStepFrom, ohne den letzten) → Endplatz im Leaderboard.
+ * Ohne Platzhalter und Bots.
+ * Weniger als 2 Schritte → leer. (für die XP, lib/xpRules climbXpWinners, + Admin-Tabelle 🚀 Aufholjagd)
+ * Laufendes Turnier: `to` = aktueller Platz im Leaderboard.
+ */
+export function climbGains(data: MmData): { id: string; name: string; from: number; to: number; gain: number }[] {
+  const rotation = String(data.tournament?.format ?? "").toLowerCase() === "rotation";
+  const rows = liveLeaderboard(data).rows.filter((r) => !r.placeholder);
+  const hist = pointsHistory({ rotation, rounds: data.rounds, matches: data.matches, match_players: data.match_players });
+  const ids = rows.map((r) => r.id);
+  const placeSteps = hist.map((p) => placesOf(p, ids));
+  const between = placeSteps.slice(meaningfulStepFrom(rotation), -1);
+  if (!between.length) return [];
+  return rows
+    .filter((r) => !r.isBot)
+    .map((r) => {
+      let worst = 0;
+      for (const ps of between) worst = Math.max(worst, ps.get(r.id) ?? 0);
+      return { id: r.id, name: r.name, from: worst, to: r.place, gain: Math.max(0, worst - r.place) };
+    });
 }
 
 export function tournamentRecap(data: MmData, final: RecapFinal = null): TournamentRecap {
@@ -163,7 +204,7 @@ export function tournamentRecap(data: MmData, final: RecapFinal = null): Tournam
       if (r.isBot) continue;
       const to = finalPlaces.get(r.id) ?? 0;
       let worst = 0;
-      for (const ps of placeSteps.slice(0, -1)) worst = Math.max(worst, ps.get(r.id) ?? 0);
+      for (const ps of placeSteps.slice(meaningfulStepFrom(rotation), -1)) worst = Math.max(worst, ps.get(r.id) ?? 0);
       if (worst - to > bestGain) {
         bestGain = worst - to;
         climber = { ...person(r), from: worst, to };
@@ -209,13 +250,23 @@ export function tournamentRecap(data: MmData, final: RecapFinal = null): Tournam
       duel = { ...p };
     }
   }
-  if (duel) {
-    const a = rowById.get(duel.a)?.name ?? "?";
-    const b = rowById.get(duel.b)?.name ?? "?";
+  // gleich gute Paare (gleich viele Begegnungen, gleich knapp) – für die Anzeige „gleiche Bilanz“
+  const named = (p: { a: string; b: string; winsA: number; winsB: number; games: number }) => {
+    const a = rowById.get(p.a)?.name ?? "?";
+    const b = rowById.get(p.b)?.name ?? "?";
     // Führender zuerst
-    duel = duel.winsB > duel.winsA
-      ? { a: b, b: a, winsA: duel.winsB, winsB: duel.winsA, games: duel.games }
-      : { ...duel, a, b };
+    return p.winsB > p.winsA ? { a: b, b: a, winsA: p.winsB, winsB: p.winsA, games: p.games } : { ...p, a, b };
+  };
+  let duelsTied: TournamentRecap["duelsTied"] = [];
+  if (duel) {
+    const best = duel;
+    const bestDiff = Math.abs(best.winsA - best.winsB);
+    const others = Array.from(pairs.values())
+      .filter((p) => p !== best && p.games === best.games && Math.abs(p.winsA - p.winsB) === bestDiff && !(p.a === best.a && p.b === best.b))
+      .map(named)
+      .sort((x, y) => x.a.localeCompare(y.a) || x.b.localeCompare(y.b));
+    duel = named(duel);
+    duelsTied = [duel, ...others];
   }
 
   // 📈 Elo-Gewinner des Abends
@@ -404,6 +455,31 @@ export function tournamentRecap(data: MmData, final: RecapFinal = null): Tournam
       steady = { ...person(r), lasts: l, games: g };
     }
   }
+  const steadyTied: TournamentRecap["steadyTied"] = [];
+  if (steady) {
+    const st = steady;
+    steadyTied.push(st);
+    for (const r of rows) {
+      if (r.isBot || r.id === st.id) continue;
+      const g = gamesAll[r.id] ?? 0;
+      const l = lasts[r.id] ?? 0;
+      if (g === st.games && l === st.lasts) steadyTied.push({ ...person(r), lasts: l, games: g });
+    }
+  }
+  // 🧊 Mister Konstant: Platz nach jedem Schritt gleich (gleiche Rechnung wie Platz-Verlauf / ▲▼-Pfeile)
+  const cFrom = meaningfulStepFrom(rotation);
+  const constant: TournamentRecap["constant"] = { fromStep: cFrom + 1, toStep: placeHistory.steps, players: [] };
+  if (placeHistory.steps - cFrom >= 3) {
+    for (const ln of placeHistory.lines) {
+      if (rowById.get(ln.id)?.isBot) continue;
+      const counted = ln.places.slice(cFrom);
+      const first = counted[0];
+      if (first != null && counted.length >= 3 && counted.every((x) => x === first)) {
+        constant.players.push({ id: ln.id, name: ln.name, icon: ln.icon, color: ln.color, place: first });
+      }
+    }
+    constant.players.sort((a, b) => a.place - b.place || a.name.localeCompare(b.name));
+  }
   const closest = closeAll.sort((a, b) => a.pct - b.pct || a.gap - b.gap).slice(0, 5);
 
   // Kopf
@@ -423,6 +499,7 @@ export function tournamentRecap(data: MmData, final: RecapFinal = null): Tournam
     leadChanges,
     steps: hist.length,
     duel,
+    duelsTied,
     eloWinner,
     facts: {
       players: rows.filter((r) => !r.isBot).length,
@@ -438,6 +515,8 @@ export function tournamentRecap(data: MmData, final: RecapFinal = null): Tournam
       .map((r) => ({ name: r.name, count: pauses[r.id] ?? 0 }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
     steady,
+    steadyTied,
+    constant,
     closest,
     format: String(data.tournament?.format ?? ""),
     playMinutes: rotation && Number.isFinite(pm) && pm > 0 ? pm : null,

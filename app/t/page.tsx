@@ -108,6 +108,10 @@ import EloHistoryPanel from "@/components/EloHistoryPanel";
 import { useMyProfileId } from "@/components/useMyProfileId";
 import MyEntryButton from "@/components/MyEntryButton";
 import ScoreBalanceAdmin from "@/components/ScoreBalanceAdmin";
+import AdminExtraTables from "@/components/AdminExtraTables"; // 📊 📈 Elo · 🎰 Flipper heute · 🔥 Serien
+import AdminTournamentPoints, { AdminSameRound } from "@/components/AdminTournamentPoints"; // 🏆 Turnierpunkte: Karten Kategorie · Name (+ 📅 Turniere) · 👥 Gleiche Turnierrunde
+import AdminMachineRecords from "@/components/AdminMachineRecords"; // 🏆 Allzeit · 🥇 30 Tage · 💪 Persönliche Highscores
+import AdminXpToday from "@/components/AdminXpToday"; // ⭐ XP heute (je Spieler, noch nicht verbucht)
 import BalanceTable from "@/components/BalanceTable";
 import RoundsNavPanel, { OPEN_ROUND_EVENT as PB_OPEN_ROUND_EVENT } from "@/components/RoundsNavPanel";
 import ArcadeTower, { arcadeViewOf as pbArcadeViewOf } from "@/components/ArcadeTower";
@@ -12507,6 +12511,26 @@ useEffect(() => {
 }
 
 const tournamentPointsRef = useRef<HTMLDivElement | null>(null);
+// 🏆 Turnierpunkte (Kategorie/Name/📅 Teilnahme) zählen nur beendete Turniere → nur neu laden, wenn sich
+//    Turnier, Status, Kategorie oder Name ändern (gemeinsamer Stand für 12-s-Takt und reloadAll nach Aktionen)
+const tpLoadedKeyRef = useRef("");
+const tpKeyOf = (t: any) => (t ? `${t.id ?? ""}|${t.status ?? ""}|${t.category ?? ""}|${t.name ?? ""}` : "");
+// 🔥 Highscores pro Spieler: nur neu laden, wenn sich Scores geändert haben (Anzahl + Summe aller Scores, Finale-Stand)
+const hsLoadedKeyRef = useRef("");
+const hsKeyOf = (d: any) => {
+  if (!d?.tournament) return "";
+  let n = 0;
+  let sum = 0;
+  for (const mp of d.match_players ?? []) {
+    const v = Number(mp?.score);
+    if (mp?.score != null && mp?.score !== "" && Number.isFinite(v)) {
+      n += 1;
+      sum += v;
+    }
+  }
+  const fs = d.final_stage;
+  return `${d.tournament.id ?? ""}|${d.tournament.status ?? ""}|${n}|${sum}|${fs?.id ?? ""}|${fs?.status ?? ""}`;
+};
 // 📈 Bilanz-Karte: Sprungknopf klappt sie auf und scrollt hin
 const balanceRef = useRef<HTMLDivElement | null>(null);
 const [balanceOpenNonce, setBalanceOpenNonce] = useState(0);
@@ -13485,8 +13509,10 @@ async function registerFinalWin(playerId: string, winnerName: string, tvWin: Win
 
 // 🔄 Anzeige "Update in X s" (rechte Spalte): letzter Abruf + gerade am Laden + "jetzt aktualisieren"
 const POLL_MS = 12000;
-// Highscores + Serien-Rangliste ändern sich im Turnier kaum → nur etwa jede Minute mitladen
+// Spielerprofile (Elo) ohne Änderung nur etwa jede Minute mitladen
 const POLL_SLOW_MS = 60000;
+// 🔥 Highscores pro Spieler: sonst nur bei geänderten Scores – nur solange das neue Finale läuft zusätzlich alle 5 Minuten
+const POLL_HS_MS = 5 * 60000;
 const [pollLastAt, setPollLastAt] = useState<number | null>(null);
 const [pollBusy, setPollBusy] = useState(false);
 const pollNowRef = useRef<(() => void) | null>(null);
@@ -13505,6 +13531,7 @@ useEffect(() => {
   let lastTickAt = 0;
   let lastSig = "";
   let profilesDue = 0;
+  let lastHsAt = 0; // 🔥 Highscore-Tabellen zuletzt geladen
 
   // 🧩 Halb gespeicherte Matches: nach 2 s nur die Turnierdaten erneut laden, max. 3× hintereinander
   const RECHECK_DELAY_MS = 2000;
@@ -13608,15 +13635,32 @@ async function tick(force = false) {
     const loadProfilesNow = force || loadSlow || profilesDue > 0 || !saverIsOn();
     if (profilesDue > 0) profilesDue -= 1;
 
+    // 🏆 Turnierpunkte (Serie / Turniername) zählen nur beendete Turniere → nicht jede Minute laden,
+    //    sondern nur beim Öffnen/Zurückkommen/„jetzt aktualisieren“ und wenn sich Status, Kategorie oder Name ändern
+    const catKey = tpKeyOf(next?.tournament);
+    const loadCatNow = !!catKey && (force || catKey !== tpLoadedKeyRef.current);
+    if (catKey) tpLoadedKeyRef.current = catKey;
+
+    // 🔥 Highscores pro Spieler: nur bei neuen/geänderten Scores (oder „jetzt aktualisieren“).
+    //    Finale-Scores stehen nicht in den Turnierdaten → solange das neue Finale läuft, zusätzlich alle 5 Min.
+    const hsKey = hsKeyOf(next);
+    const finaleRunning = !!next?.final_stage && next.final_stage.status !== "finished";
+    const loadHs =
+      force ||
+      (!!hsKey && hsKey !== hsLoadedKeyRef.current) ||
+      (finaleRunning && Date.now() - lastHsAt >= POLL_HS_MS - 1000);
+    if (loadHs) {
+      lastHsAt = Date.now();
+      if (hsKey) hsLoadedKeyRef.current = hsKey;
+    }
+
     // ⚠️ KEIN Elo-Delta-Tracking hier (das passiert über den Snapshot oben)
   await Promise.all([
     ...(loadProfilesNow ? [loadProfiles()] : []),
     reloadFinal(),
-    ...(loadSlow
-      ? [
-          loadTournamentHighscores(true), // ✅ silent
-          loadCategoryTournamentLeaderboard(next?.tournament?.category, true, next?.tournament?.name), // ✅ silent
-        ]
+    ...(loadHs ? [loadTournamentHighscores(true)] : []), // ✅ silent
+    ...(loadCatNow
+      ? [loadCategoryTournamentLeaderboard(next?.tournament?.category, true, next?.tournament?.name)] // ✅ silent
       : []),
   ]);
   } catch (e) {
@@ -14114,11 +14158,20 @@ async function reloadAll() {
 
   const next = await reload();
 
+  // 🏆 Turnierpunkte nur, wenn sich Turnier/Status/Kategorie/Name geändert haben (z. B. beim Beenden)
+  const catKey = tpKeyOf(next?.tournament);
+  const loadCatNow = !!catKey && catKey !== tpLoadedKeyRef.current;
+  if (catKey) tpLoadedKeyRef.current = catKey;
+  // 🔥 Highscores nur, wenn sich Scores geändert haben (still, ohne „Lade…“)
+  const hsKey = hsKeyOf(next);
+  const loadHsNow = !!hsKey && hsKey !== hsLoadedKeyRef.current;
+  if (hsKey) hsLoadedKeyRef.current = hsKey;
+
   await Promise.all([
     loadProfiles(),
     reloadFinal(),
-    loadTournamentHighscores(false),
-    loadCategoryTournamentLeaderboard(next?.tournament?.category, false, next?.tournament?.name),
+    ...(loadHsNow ? [loadTournamentHighscores(true)] : []),
+    ...(loadCatNow ? [loadCategoryTournamentLeaderboard(next?.tournament?.category, false, next?.tournament?.name)] : []),
   ]);
 
   return next;
@@ -14276,6 +14329,10 @@ async function reloadAll() {
 
     // nach Elo-Update neu laden, damit Ratings sichtbar werden
     await reloadAll();
+    // 📈 Elo-Gewinner-Tabelle (AdminExtraTables) lädt nur auf dieses Signal bzw. bei fertigen Runden
+    try {
+      window.dispatchEvent(new Event("pb:eloChanged"));
+    } catch {}
     setNotice(j.message ?? "Elo wurde neu berechnet");
   }
 
@@ -18042,101 +18099,38 @@ const tasksById = useMemo(() => {
 ) : null}
 
 {/* --- Leaderboards unten --- */}
-<div className="mt-6 grid gap-4 lg:grid-cols-3">
+<div className="mt-6 grid gap-4 lg:grid-cols-2">
   {!pbAdventure ? (
   <>
-  {/* A) Turnierpunkte (dein Turnierleaderboard) – Reiter: Serie (Kategorie) | gleicher Turniername */}
-  {(() => {
-    const catName = String(tournament?.category ?? "").trim();
-    const tName = String(tournament?.name ?? "").trim();
-    // ohne Kategorie gibt es nur den Namens-Reiter
-    const activeTab: "category" | "name" = !catName ? "name" : tpTab;
-    const tpRows = activeTab === "name" ? nameTournamentRows : categoryTournamentRows;
-    const tpPlaces = activeTab === "name" ? nameTournamentPlaces : categoryTournamentPlaces;
-    const tabBtn = (v: "category" | "name", icon: string, label: string, value: string) => {
-      const active = activeTab === v;
-      return (
-        <button
-          type="button"
-          onClick={() => chooseTpTab(v)}
-          title={value}
-          className={
-            "min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-left text-xs transition " +
-            (active ? "bg-neutral-900 text-white shadow" : "text-neutral-600 hover:bg-neutral-200")
-          }
-        >
-          <span className="block font-semibold">{icon} {label}</span>
-          <span className={"block truncate " + (active ? "text-white/70" : "text-neutral-500")}>{value}</span>
-        </button>
-      );
-    };
-    return (
-  <Card>
-    <CardHeader>
-      <div ref={tournamentPointsRef} />
-      <div className="font-semibold">🏆 Turnierpunkte</div>
-      <div className="mt-2 flex gap-1 rounded-xl bg-neutral-100 p-1">
-        {catName ? tabBtn("category", "🏆", "Serie", catName) : null}
-        {tabBtn("name", "🏷️", "Turniername", tName || "—")}
-      </div>
-    </CardHeader>
-    <CardBody>
-      {categoryTournamentLoading ? (
-        <div className="text-sm text-neutral-500">Lade…</div>
-      ) : tpRows.length === 0 ? (
-        <div className="text-sm text-neutral-500">
-          {activeTab === "name"
-            ? `Keine Daten für Turniername "${tName || "—"}".`
-            : `Keine Daten für Kategorie "${catName || "—"}".`}{" "}
-          (Nur beendete Turniere zählen.)
-        </div>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-xs text-neutral-500 border-b">
-                <th className="py-1 pr-2">#</th>
-                <th className="py-1 pr-2">Spieler</th>
-                <th className="py-1 pr-2 text-right">Turnierpunkte</th>
-              </tr>
-            </thead>
-            <tbody>
-              {tpRows.map((r: any, idx: number) => {
-                const place = tpPlaces[idx] ?? idx + 1;
-                const medal = place === 1 ? "🥇" : place === 2 ? "🥈" : place === 3 ? "🥉" : null;
-                const rowBg =
-                  place === 1
-                    ? "bg-yellow-50"
-                    : place === 2
-                    ? "bg-neutral-100"
-                    : place === 3
-                    ? "bg-orange-50"
-                    : "";
+  {/* A) 🏆 Turnierpunkte – zwei eigene Karten: Turnierkategorie | Turniername (Sprungziel = erste Karte) */}
+  <div ref={tournamentPointsRef}>
+    <AdminTournamentPoints
+      className="h-full"
+      icon="🏆"
+      title="Turnierkategorie"
+      value={String(tournament?.category ?? "").trim()}
+      missingText="Dieses Turnier hat keine Kategorie."
+      emptyText={`Keine Daten für Kategorie „${String(tournament?.category ?? "").trim()}“.`}
+      playedHint="dieser Serie"
+      rows={categoryTournamentRows}
+      places={categoryTournamentPlaces}
+      loading={categoryTournamentLoading}
+    />
+  </div>
+  <AdminTournamentPoints
+    icon="🏷️"
+    title="Turniername"
+    value={String(tournament?.name ?? "").trim()}
+    missingText="Dieses Turnier hat keinen Namen."
+    emptyText={`Keine Daten für Turniername „${String(tournament?.name ?? "").trim()}“.`}
+    playedHint="mit diesem Turniernamen"
+    rows={nameTournamentRows}
+    places={nameTournamentPlaces}
+    loading={categoryTournamentLoading}
+  />
 
-                return (
-                  <tr
-                    key={r.profileId ?? r.profile_id ?? r.name ?? idx}
-                    className={`border-b last:border-0 hover:bg-neutral-50 ${rowBg}`}
-                  >
-                    <td className="py-1 pr-2 text-neutral-500 tabular-nums">
-                      {medal ? medal : `${place}.`}
-                    </td>
-                    <td className="py-1 pr-2">{r.name ?? "—"}</td>
-                    <td className="py-1 pr-2 text-right tabular-nums font-semibold">
-                      {Number(r.tournamentPoints ?? 0).toLocaleString("de-DE")}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </CardBody>
-
-  </Card>
-    );
-  })()}
+  {/* 👥 Gleiche Turnierrunde – eigene Karte (genau dieselben Spieler) */}
+  <AdminSameRound key={`same-${code}`} code={code} data={data} />
 
   {/* B) Highscores pro Spieler */}
   <Card>
@@ -18196,80 +18190,17 @@ const tasksById = useMemo(() => {
     </CardBody>
   </Card>
 
-{/* C) Maschinen-Highscores */}
-<Card>
-  <CardHeader>
-    <div className="font-semibold">🕹️ Maschinen-Highscores</div>
-  </CardHeader>
+{/* (C) 🕹️ Maschinen-Highscores entfernt – steckt jetzt in 🎰 Flipper heute (AdminExtraTables) */}
 
-  <CardBody>
-    {hsLoading ? (
-      <div className="text-sm text-neutral-500">Lade…</div>
-    ) : machineHighscores.length === 0 ? (
-      <div className="text-sm text-neutral-500">Noch keine Scores.</div>
-    ) : (
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-left text-xs text-neutral-500 border-b">
-              <th className="py-2 pr-3">Maschine</th>
-              <th className="py-2 pr-3">Spieler</th>
-              <th className="py-2 pr-0 text-right">Score</th>
-            </tr>
-          </thead>
+{/* 📊 Zusatz-Tabellen: 📈 Elo-Gewinner · 🎰 Flipper heute · 🔥 Serien heute · 🔮 Tipp-Rangliste
+    (Schlüssel muss sich von AdminSameRound unterscheiden – gleiche Geschwister-Schlüssel verwechselt React) */}
+<AdminExtraTables key={`extra-${code}`} code={code} data={data} />
 
-          <tbody>
-            {machineHighscores.map((r, idx) => (
-                <tr
-                  key={`${r.machine_id}-${r.profile_id}-${idx}`}
-                  className={`border-b last:border-0 hover:bg-neutral-50 ${
-                  idx === 0
-                    ? "bg-yellow-50"
-                    : idx === 1
-                    ? "bg-neutral-100"
-                    : idx === 2
-                    ? "bg-orange-50"
-                    : ""
-                }`}
-                >
-                {/* Maschine */}
-                <td className="py-2 pr-3 align-top">
-                  <div className="max-w-[180px]">
-                    <div className="font-semibold text-[12px] leading-5">
-                      {r.machine_name}
-                                          {/* optional: kleines Badge für “Top 1 insgesamt” 
-                                          {idx === 0 ? (
-                                            <span className="absolute mr-12 text-[12px] px-2 py-0.5 rounded-full bg-yellow-50 text-yellow-700 border border-yellow-200">
-                                              Top
-                                            </span>
-                                          ) : null} */}
-                    </div>
-                    {/* kleine Subline optional */}
-                    <div className=" text-[11px] text-neutral-500">
-                      Highscore #{idx + 1}
-                    </div>
-                  </div>
-                </td>
+{/* ⭐ XP heute – wie viele Erfahrungspunkte jeder in diesem Turnier bekommt (nur Anzeige) */}
+<AdminXpToday key={`xp-${code}`} code={code} data={data} />
 
-                {/* Spieler */}
-                <td className="py-2 pr-3 align-top">
-                  <span className="inline-flex items-center gap-2">
-                    <span className="font-medium  text-[12px]">{r.name}</span>
-                  </span>
-                </td>
-
-                {/* Score */}
-                <td className="py-2 pr-0  text-[12px] text-right align-top tabular-nums font-bold">
-                  {Number(r.score ?? 0).toLocaleString("de-DE")}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    )}
-  </CardBody>
-</Card>
+{/* 🏆 Allzeit- · 🥇 30-Tage-Highscores der Flipper · 💪 Persönliche Highscores (Gitter, breit) – nur mit Location, nicht Timeplay/DYP */}
+<AdminMachineRecords key={`records-${code}`} code={code} data={data} />
   </>
   ) : null}
 
@@ -18389,6 +18320,8 @@ const tasksById = useMemo(() => {
 </div>
 ) : null}
 </div>
+{/* Platz unter der letzten Tabelle, damit sie über der festen unteren Leiste komplett sichtbar ist */}
+{!pbAdventure ? <div aria-hidden className="h-36" /> : null}
 </div>
   );
 }

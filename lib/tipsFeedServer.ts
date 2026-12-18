@@ -19,8 +19,8 @@ const lastRun = new Map<string, number>();
 /** höchstens so viele Volltreffer auf einmal (z. B. alle Plätze-Tipps am Ende) */
 const MAX_HITS_PER_RUN = 6;
 
-/** Vorrunden-Leaderboard wie am Handy (gleiche Reihenfolge → gleiche Wertung der Plätze-Tipps) */
-async function loadLeaderboard(sb: SupabaseClient, tournamentId: string, status: string | null) {
+/** Vorrunden-Leaderboard wie am Handy (gleiche Reihenfolge → gleiche Wertung der Plätze-Tipps) – auch für die 🔮 Tipp-Rangliste im Admin */
+export async function loadLeaderboard(sb: SupabaseClient, tournamentId: string, status: string | null) {
   const [pl, rd] = await Promise.all([
     sb.from("players").select("id, name, profile_id").eq("tournament_id", tournamentId),
     sb.from("rounds").select("id, format, number").eq("tournament_id", tournamentId),
