@@ -262,7 +262,7 @@ function cachedRecords(sb: Sb, t: TRow): Promise<MachineRecordsResult | null> {
 
 /** 📈 Elo vor dem Turnier (tournament_ratings, sonst aktuelle Profil-Elo) der heutigen Menschen → eigener Platz */
 async function loadEloField(sb: Sb, tid: string, profiles: string[], me: string) {
-  if (profiles.length < 3) return null;
+  if (profiles.length < 2) return null;
   const ratings = new Map<string, number>();
   const { data: tr } = await sb.from("tournament_ratings").select("profile_id, rating_before").eq("tournament_id", tid);
   for (const r of (tr ?? []) as { profile_id: string | null; rating_before: number | null }[])

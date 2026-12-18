@@ -37,8 +37,8 @@ export type WelcomeCard = {
   jubilee?: number | null;
   /** 🏆 Rekord-Jagd an einem Flipper von heute */
   recordHunt?: RecordHunt | null;
-  /** 📈 Platz nach Elo unter den heutigen Menschen (ab 3) */
-  eloField?: { rank: number; of: number } | null;
+  /** 📈 Platz nach Elo unter den heutigen Menschen (ab 2, Nutzer 2026-12-18) */
+  eloField?: { rank: number; of: number; elo?: number } | null;
 };
 
 export type RecordHunt =
@@ -86,13 +86,21 @@ export function recordHunt(
   return close ? { kind: "close", ...close } : null;
 }
 
-/** 📈 Platz nach Elo unter den heutigen Menschen (Gleichstand = gleicher Platz); null unter 3 Spielern mit Elo */
-export function eloFieldRank(ratings: ReadonlyMap<string, number>, me: string): { rank: number; of: number } | null {
+/** 📈 Elo-Platz → Spruch: Favorit (Nr. 1) · Außenseiter (erst ab 4 Spielern, unteres gutes Drittel: 8 → Nr. 6–8)
+ *  · sonst Verfolger („zeig's dem Favoriten“) – Nutzer 2026-12-18: Nr. 2 von 2 ist kein Außenseiter */
+export function eloFieldTier(rank: number, of: number): "favorite" | "chaser" | "underdog" {
+  if (rank <= 1) return "favorite";
+  if (of >= 4 && rank > of - Math.max(1, Math.round(of * 0.35))) return "underdog";
+  return "chaser";
+}
+
+/** 📈 Platz nach Elo unter den heutigen Menschen (Gleichstand = gleicher Platz); null unter 2 Spielern mit Elo */
+export function eloFieldRank(ratings: ReadonlyMap<string, number>, me: string): { rank: number; of: number; elo: number } | null {
   const mine = ratings.get(me);
-  if (mine == null || !Number.isFinite(mine) || ratings.size < 3) return null;
+  if (mine == null || !Number.isFinite(mine) || ratings.size < 2) return null;
   let higher = 0;
   for (const r of Array.from(ratings.values())) if (r > mine) higher++;
-  return { rank: higher + 1, of: ratings.size };
+  return { rank: higher + 1, of: ratings.size, elo: Math.round(mine) };
 }
 
 export const WELCOME_FAV_MIN_PLAYS = 3;

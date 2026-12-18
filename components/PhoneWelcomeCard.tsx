@@ -10,7 +10,7 @@ import { notifSetting } from "@/lib/notifications";
 import { useNotificationSettings } from "@/components/useNotificationSettings";
 import { useRivalryDataShared } from "@/components/RivalryBadge";
 import { xpRank } from "@/lib/xpRanks";
-import type { WelcomeCard } from "@/lib/welcomeCard";
+import { eloFieldTier, type WelcomeCard } from "@/lib/welcomeCard";
 
 const fmt = (n: number) => Number(n ?? 0).toLocaleString("de-DE");
 const storeKey = (code: string, me: string) => `pb-welcome:${code}:${me}`;
@@ -107,19 +107,29 @@ export default function PhoneWelcomeCard({ code, token, data, meId }: { code: st
         </>
       ),
     });
-  if (card.eloField)
+  if (card.eloField) {
+    const ef = card.eloField;
+    // „Mit deiner Elo von 1528 bist du heute …“ (ältere Karten ohne Elo-Wert: „Nach Elo bist du heute …“)
+    const lead = ef.elo != null ? <>Mit deiner Elo von <b>{ef.elo}</b> bist du heute</> : <>Nach Elo bist du heute</>;
     lines.push({
       icon: "📈",
       text:
-        card.eloField.rank === 1 ? (
-          <>Nach Elo bist du heute <b>der Favorit</b> – alle wollen dich schlagen!</>
+        ef.rank === 1 ? (
+          <>
+            {lead} <b>der Favorit</b> – alle wollen dich schlagen!
+          </>
         ) : (
           <>
-            Nach Elo bist du heute <b>Nr. {card.eloField.rank} von {card.eloField.of}</b>
-            {card.eloField.rank === card.eloField.of ? " – zeig's ihnen als Außenseiter!" : "."}
+            {lead} <b>die Nr. {ef.rank} von {ef.of}</b>
+            {eloFieldTier(ef.rank, ef.of) === "underdog"
+              ? " – zeig's ihnen als Außenseiter!"
+              : ef.rank === 2
+                ? " – zeig's dem Favoriten und hol dir den Sieg!" // nur einer vor dir
+                : " – zeig's den Favoriten und hol dir den Sieg!"}
           </>
         ),
     });
+  }
   if (card.recordHunt)
     lines.push({
       icon: "🏆",
