@@ -3,9 +3,35 @@ import { supabaseAdmin } from "@/lib/supabaseServer";
 import { fetchAllIn } from "@/lib/supabaseChunks";
 import { loadStatsExclusions } from "@/lib/statsExclusions";
 import { cleanupExpiredScorePhotos } from "@/lib/scorePhotosServer";
+import { cookies } from "next/headers";
+import { createRouteHandlerClient } from "@supabase/auth-helpers-nextjs";
+import { isAdminUser } from "@/lib/authRoles";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
+
+const TOURNAMENT_COLS =
+  "id, code, name, created_at, category, format, match_size, location_id, status, extraball, adventure_run_id";
+
+/**
+ * 👤 Wer fragt? Zuschauer-Login MIT verknüpftem Spieler (profile_links) → dessen Profil-ID,
+ * sonst null (Admin, nicht verknüpft, Fehler → alle Turniere wie bisher).
+ * Liest nur die Sitzung aus dem Cookie (getSession, kein extra Auth-Aufruf – die Middleware
+ * hat sie schon geprüft/erneuert). Reiner Anzeige-Filter, keine Sperre.
+ */
+async function linkedViewerProfile(sb: ReturnType<typeof supabaseAdmin>): Promise<string | null> {
+  try {
+    const auth = createRouteHandlerClient({ cookies });
+    const { data } = await auth.auth.getSession();
+    const user = data.session?.user;
+    if (!user || isAdminUser(user)) return null;
+    const { data: link } = await sb.from("profile_links").select("profile_id").eq("auth_user_id", user.id).maybeSingle();
+    const pid = (link as { profile_id?: string | null } | null)?.profile_id;
+    return pid ? String(pid) : null;
+  } catch {
+    return null;
+  }
+}
 
 export async function GET() {
   try {
@@ -14,18 +40,38 @@ export async function GET() {
     // 🧹 nebenbei: Score-Fotos 30 Tage nach Turnierende löschen (höchstens alle 6 h, wirft nie)
     await cleanupExpiredScorePhotos(sb);
 
-    const { data, error } = await sb
-      .from("tournaments")
-      .select("id, code, name, created_at, category, format, match_size, location_id, status, extraball, adventure_run_id")
-      .order("created_at", { ascending: false })
-      .limit(100);
+    // 👤 Verknüpfter Spieler (kein Admin) sieht nur Turniere, in denen er mitspielt/mitgespielt hat
+    const ownProfile = await linkedViewerProfile(sb);
 
-    if (error) {
-      console.error("tournaments/list supabase error:", error);
-      return NextResponse.json({ error: error.message }, { status: 500 });
+    let tournaments: any[] = [];
+    if (ownProfile) {
+      const { data: mine, error: mineErr } = await sb.from("players").select("tournament_id").eq("profile_id", ownProfile);
+      if (mineErr) {
+        console.error("tournaments/list own players error:", mineErr);
+        return NextResponse.json({ error: mineErr.message }, { status: 500 });
+      }
+      const ids = Array.from(new Set((mine ?? []).map((r: any) => String(r.tournament_id)).filter(Boolean)));
+      const tRes = await fetchAllIn<any>(ids, (chunk) =>
+        sb.from("tournaments").select(TOURNAMENT_COLS).in("id", chunk).order("id")
+      );
+      if (tRes.error) {
+        console.error("tournaments/list own tournaments error:", tRes.error);
+        return NextResponse.json({ error: tRes.error.message }, { status: 500 });
+      }
+      tournaments = tRes.data.sort((a: any, b: any) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
+    } else {
+      const { data, error } = await sb
+        .from("tournaments")
+        .select(TOURNAMENT_COLS)
+        .order("created_at", { ascending: false })
+        .limit(100);
+
+      if (error) {
+        console.error("tournaments/list supabase error:", error);
+        return NextResponse.json({ error: error.message }, { status: 500 });
+      }
+      tournaments = data ?? [];
     }
-
-    const tournaments = data ?? [];
 
     // 👥 Spielerzahl je Turnier (für die Archiv-Tabelle). Fehler hier sind nicht schlimm:
     // dann fehlt nur die Zahl (player_count = null), die Liste kommt trotzdem.

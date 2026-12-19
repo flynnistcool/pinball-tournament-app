@@ -4,6 +4,7 @@
 
 import { useEffect, useState } from "react";
 import { Card, CardBody, CardHeader, Input, Button } from "@/components/ui";
+import { readPhoneBack, rememberPhoneBack, rememberRegistered } from "@/lib/phoneReturn";
 
 export default function RegisterPage() {
   const [name, setName] = useState("");
@@ -16,11 +17,18 @@ export default function RegisterPage() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  const [phoneBack, setPhoneBack] = useState<string | null>(null);
+  const [linkName, setLinkName] = useState<string | null>(null); // Spielername aus der 📲 Handy-Leiste
 
   // 📲 aus der Handy-Begrüßung (/register?name=…): Name + Hinweis fürs Verknüpfen vorausfüllen
   useEffect(() => {
-    const n = new URLSearchParams(window.location.search).get("name")?.trim().slice(0, 60);
+    const qs = new URLSearchParams(window.location.search);
+    // ↩️ Rücksprung zur Handy-Seite merken (auch für die ⏳ Warte-Seite nach dem Anmelden)
+    rememberPhoneBack(qs.get("back"));
+    setPhoneBack(readPhoneBack());
+    const n = qs.get("name")?.trim().slice(0, 60);
     if (!n) return;
+    setLinkName(n);
     setName((v) => v || n);
     setNote((v) => v || `Bitte mit meinem Spielerprofil „${n}“ verknüpfen`);
   }, []);
@@ -45,6 +53,8 @@ export default function RegisterPage() {
         setMsg(j?.error ?? "Registrierung fehlgeschlagen");
         return;
       }
+      // ⏳ Handy-Leiste zeigt danach „wartet auf Freischaltung“ statt „Jetzt registrieren“
+      if (phoneBack || linkName) rememberRegistered(phoneBack, linkName);
       setDone(true);
     } catch {
       setMsg("Netzwerkfehler – bitte erneut versuchen");
@@ -72,6 +82,14 @@ export default function RegisterPage() {
               <a href="/login" className="block w-full rounded-xl bg-neutral-900 px-4 py-2 text-center text-sm font-semibold text-white">
                 Zur Anmeldung
               </a>
+              {phoneBack ? (
+                <a
+                  href={phoneBack}
+                  className="block w-full rounded-xl bg-violet-600 px-4 py-2 text-center text-sm font-semibold text-white"
+                >
+                  ↩️ Zurück zum Turnier
+                </a>
+              ) : null}
             </div>
           ) : (
             <div className="space-y-3">

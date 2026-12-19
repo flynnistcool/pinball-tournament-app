@@ -3,14 +3,18 @@
 // ⏳ Warte-Seite für selbst registrierte Logins, die der Admin noch nicht freigeschaltet hat.
 // "Erneut prüfen" holt eine frische Anmeldung (mit der neuen Rolle) und versucht es noch einmal.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabaseBrowser";
+import { readPhoneBack } from "@/lib/phoneReturn";
 import { Card, CardBody, CardHeader, Button } from "@/components/ui";
 
 export default function WartetPage() {
   const sb = supabaseBrowser();
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  // ↩️ über die 📲 Handy-Leiste registriert → zurück zur eigenen Handy-Seite (lib/phoneReturn.ts)
+  const [phoneBack, setPhoneBack] = useState<string | null>(null);
+  useEffect(() => setPhoneBack(readPhoneBack()), []);
 
   async function recheck() {
     setBusy(true);
@@ -51,6 +55,14 @@ export default function WartetPage() {
               {busy ? "Prüfe …" : "🔄 Erneut prüfen"}
             </Button>
             {msg ? <div className="text-center text-sm text-neutral-600">{msg}</div> : null}
+            {phoneBack ? (
+              <a
+                href={phoneBack}
+                className="block w-full rounded-xl bg-violet-600 px-4 py-2.5 text-center text-sm font-bold text-white"
+              >
+                ↩️ Zurück zum Turnier
+              </a>
+            ) : null}
             <button type="button" onClick={logout} className="w-full text-center text-xs text-neutral-500 hover:underline">
               Abmelden
             </button>

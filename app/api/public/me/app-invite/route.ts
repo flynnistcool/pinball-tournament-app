@@ -1,6 +1,7 @@
 // 📲 Handy: soll unten die Leiste „App-Konto anlegen“ stehen? GET /api/public/me/app-invite?code=XXXX&t=<QR-Token>
 // → { ok, invite, name }  invite = Spielerprofil mit keinem App-Login verknüpft (lib/appInviteServer).
-// Das Handy fragt einmal beim Öffnen; Zwischenspeicher 5 Min. je Spieler.
+// Das Handy fragt beim Öffnen und beim Zurückkehren zur Seite (höchstens 1×/Min.); Zwischenspeicher je Spieler:
+// 5 Min. ohne Leiste, 1 Min. mit Leiste (damit sie nach dem Verknüpfen im 👥 Admin bald verschwindet).
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseServer";
 import { readPlayerToken } from "@/lib/playerLink";
@@ -12,6 +13,7 @@ export const revalidate = 0;
 export const fetchCache = "force-no-store";
 
 const CACHE_MS = 5 * 60_000;
+const CACHE_INVITE_MS = 60_000;
 const cache = new Map<string, { at: number; body: Record<string, unknown> }>();
 
 export async function GET(req: Request) {
@@ -23,7 +25,7 @@ export async function GET(req: Request) {
 
   const key = `${code}|${playerId}`;
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_MS) return NextResponse.json(hit.body, { headers: { "Cache-Control": "no-store" } });
+  if (hit && Date.now() - hit.at < (hit.body.invite ? CACHE_INVITE_MS : CACHE_MS)) return NextResponse.json(hit.body, { headers: { "Cache-Control": "no-store" } });
   try {
     const sb = supabaseAdmin();
     const { data: t, error: tErr } = await sb.from("tournaments").select("id").eq("code", code).maybeSingle();
