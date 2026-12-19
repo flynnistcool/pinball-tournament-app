@@ -88,6 +88,16 @@ export function recordHunt(
   return close ? { kind: "close", ...close } : null;
 }
 
+/** 📈 Knapp vor der nächsten Hunderter-Marke? (Nutzer 2026-12-18: „kurz vor der 1600“) – höchstens ELO_MARK_GAP entfernt */
+export const ELO_MARK_GAP = 20;
+export function eloNextMark(elo: number | null | undefined, maxGap = ELO_MARK_GAP): { mark: number; gap: number } | null {
+  if (elo == null || !Number.isFinite(elo)) return null;
+  const e = Math.round(elo);
+  const mark = Math.floor(e / 100) * 100 + 100;
+  const gap = mark - e;
+  return gap >= 1 && gap <= maxGap ? { mark, gap } : null;
+}
+
 /** 📈 Platz nach Elo unter den heutigen Menschen (Gleichstand = gleicher Platz); null unter 2 Spielern mit Elo */
 export function eloFieldRank(ratings: ReadonlyMap<string, number>, me: string): { rank: number; of: number; elo: number } | null {
   const mine = ratings.get(me);

@@ -46,6 +46,8 @@ type Notice = {
   text: string;
   tone: string;
   action?: boolean;
+  /** ⏰ Erinnerung: die einzelnen offenen Fragen – fällt eine weg (Runde vorbei / getippt), verschwindet ihr Teil */
+  rem?: { key: string; text: string }[];
 };
 
 const FINALE_POLL_MS = 45_000;
@@ -222,6 +224,17 @@ export default function PhoneTipNotices({
           });
         }
       }
+      // ⏰ schon angezeigte Erinnerungen: Fragen, die nicht mehr offen sind (Runde vorbei, inzwischen getippt), weg –
+      // ist keine mehr übrig, verschwindet die ganze Mitteilung (Nutzer 2026-12-19)
+      const stillOpen = new Map(reminders.map((r) => [r.key, r]));
+      setQueue((q) =>
+        q.flatMap((n) => {
+          if (n.kind !== "tipReminder" || !n.rem) return [n];
+          const rest = n.rem.filter((r) => stillOpen.has(r.key)).map((r) => stillOpen.get(r.key)!);
+          if (!rest.length) return [];
+          return [{ ...n, rem: rest, text: rest.map((r) => r.text).join(" ") }];
+        })
+      );
       const newRem = reminders.filter((r) => !seen.has(`rem|${r.key}`));
       newRem.forEach((r) => seen.add(`rem|${r.key}`));
       if (newRem.length && !activeRef.current && on("tipReminder")) {
@@ -233,6 +246,7 @@ export default function PhoneTipNotices({
           text: newRem.map((r) => r.text).join(" "),
           tone: "border-violet-200 bg-gradient-to-r from-violet-50 to-fuchsia-50 text-violet-900",
           action: true,
+          rem: newRem,
         });
       }
 

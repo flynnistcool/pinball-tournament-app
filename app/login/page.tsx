@@ -22,7 +22,14 @@ export default function LoginPage() {
     setBusy(true); setMsg(null);
     const { error } = await sb.auth.signInWithPassword({ email, password });
     setBusy(false);
-    if (error) return setMsg(error.message);
+    if (error) {
+      const status = Number((error as { status?: number }).status ?? 0);
+      const code = String((error as { code?: string }).code ?? "");
+      if (status === 429 || code.includes("rate_limit") || /rate limit/i.test(error.message)) {
+        return setMsg("⏳ Zu viele Anmeldeversuche – bitte ca. 5 Minuten warten und dann nochmal probieren.");
+      }
+      return setMsg(error.message);
+    }
     location.href = "/";
   }
 

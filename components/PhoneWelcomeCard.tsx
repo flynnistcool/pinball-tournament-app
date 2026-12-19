@@ -10,7 +10,8 @@ import { notifSetting } from "@/lib/notifications";
 import { useNotificationSettings } from "@/components/useNotificationSettings";
 import { useRivalryDataShared } from "@/components/RivalryBadge";
 import { xpRank } from "@/lib/xpRanks";
-import type { WelcomeCard } from "@/lib/welcomeCard";
+import XpRankRing from "@/components/XpRankRing";
+import { eloNextMark, type WelcomeCard } from "@/lib/welcomeCard";
 
 const fmt = (n: number) => Number(n ?? 0).toLocaleString("de-DE");
 const storeKey = (code: string, me: string) => `pb-welcome:${code}:${me}`;
@@ -22,7 +23,8 @@ const dateDe = (iso: string | null) => {
 
 type Data = {
   tournament?: { status?: string | null } | null;
-  players?: { id: string; name?: string | null }[];
+  players?: { id: string; name?: string | null; profile_id?: string | null }[];
+  profiles?: { id?: string; icon?: string | null; color?: string | null }[];
   tips_enabled?: boolean | null;
   xp_rank_theme?: string | null;
 };
@@ -110,12 +112,18 @@ export default function PhoneWelcomeCard({ code, token, data, meId }: { code: st
   if (card.eloField) {
     // kurz (Nutzer 2026-12-18): „Mit deiner Elo von 1597 bist du heute auf Platz 2 gesetzt.“
     const ef = card.eloField;
+    const near = eloNextMark(ef.elo); // „– nur noch 12 bis zur 1600!“
     lines.push({
       icon: "📈",
       text: (
         <>
           {ef.elo != null ? <>Mit deiner Elo von <b>{ef.elo}</b> bist du heute</> : <>Nach Elo bist du heute</>} auf <b>Platz {ef.rank}</b> gesetzt
-          {ef.rank === 1 ? " – der Favorit!" : "."}
+          {ef.rank === 1 ? " – der Favorit!" : near ? "" : "."}
+          {near ? (
+            <>
+              {ef.rank === 1 ? " Und" : " –"} nur noch <b>{near.gap} Elo</b> bis zur <b>{near.mark}</b>!
+            </>
+          ) : null}
         </>
       ),
     });
@@ -166,13 +174,29 @@ export default function PhoneWelcomeCard({ code, token, data, meId }: { code: st
       ),
     });
 
+  // 🙂 eigenes Spieler-Symbol mit ⭐ Rang-Stern – zwischen „Hallo“ und Namen
+  const mePl = data.players?.find((p) => String(p.id) === String(meId));
+  const mePr = mePl?.profile_id ? data.profiles?.find((x) => String(x.id) === String(mePl.profile_id)) : undefined;
+  const meIcon = (mePr?.icon ?? "").trim();
+  const meInitials = card.name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("") || "?";
+  const meAvatar = (
+    <XpRankRing playerId={meId} code={code} badge="sm">
+      <span
+        className={`inline-flex h-8 w-8 items-center justify-center rounded-full text-xl ring-2 ring-white ${mePr?.color ? "" : "bg-neutral-200"}`}
+        style={mePr?.color ? { background: mePr.color } : undefined}
+      >
+        {meIcon || <span className="text-xs font-bold text-neutral-600">{meInitials}</span>}
+      </span>
+    </XpRankRing>
+  );
+
   return (
     <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/50 p-3 sm:items-center" onClick={close}>
       <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl bg-white p-4 shadow-2xl" onClick={(e) => e.stopPropagation()}>
         {returner ? (
           <>
             <div className="text-3xl">👋</div>
-            <div className="mt-1 text-xl font-black">Willkommen zurück, {card.name}!</div>
+            <div className="mt-2 flex flex-wrap items-center gap-x-2 text-xl font-black"><span>Willkommen zurück,</span>{meAvatar}<span>{card.name}!</span></div>
             <div className="mt-1 text-sm text-neutral-700">
               Nach <b>{returner.days} Tagen</b> wieder dabei – seit deinem letzten Besuch wurden <b>{returner.missed} Turniere</b> ohne dich gespielt.
             </div>
@@ -181,8 +205,8 @@ export default function PhoneWelcomeCard({ code, token, data, meId }: { code: st
         ) : (
           <>
             <div className="text-3xl">👋</div>
-            <div className="mt-1 text-xl font-black">Hallo {card.name}!</div>
-            <div className="text-sm text-neutral-700">Schön, dass du heute dabei bist.</div>
+            <div className="mt-2 flex flex-wrap items-center gap-x-2 text-xl font-black"><span>Hallo</span>{meAvatar}<span>{card.name}!</span></div>
+            <div className="mt-1 text-sm text-neutral-700">Schön, dass du heute dabei bist.</div>
           </>
         )}
 

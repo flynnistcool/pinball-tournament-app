@@ -68,6 +68,7 @@ import EloChangePopup from "@/components/EloChangePopup"; // 📈 eigene Elo-Än
 import PhoneTips from "@/components/PhoneTips"; // 🔮 Tippspiel
 import XpRankCard from "@/components/XpRankCard"; // ⭐ Rang + XP
 import XpRankList from "@/components/XpRankList"; // 🎖️ Ränge aller Spieler (Reiter Turnier)
+import XpRulesInfo from "@/components/XpRulesInfo"; // ℹ️ Wie bekomme ich XP?
 import XpRankRing from "@/components/XpRankRing"; // 🎖️ Rang-Ring ums Spieler-Symbol
 import PhoneWelcomeCard from "@/components/PhoneWelcomeCard"; // 📱 Begrüßung / 👋 Willkommen zurück
 import PhoneAppInviteBar from "@/components/PhoneAppInviteBar"; // 📲 „App-Konto anlegen“ (fest unten, solange nicht verknüpft)
@@ -1478,7 +1479,12 @@ function InfoTab({ code, data, meId }: { code: string; data: MmData; meId: strin
         variant="phone"
         meId={meId}
         theme={(data as { xp_rank_theme?: string | null }).xp_rank_theme}
-        frame={(t) => <InfoSection title="🎖️ Ränge">{t}</InfoSection>}
+        frame={(t) => (
+          <InfoSection title="🎖️ Ränge">
+            {t}
+            <XpRulesInfo />
+          </InfoSection>
+        )}
       />
       <InfoSection title="🃏 Spielerkarten">
         <PlayerCardsSwipe code={code} meId={meId} order={order} />
